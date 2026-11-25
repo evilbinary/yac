@@ -13,7 +13,7 @@ export _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_low
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each,
   _js_arr_reduce, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_str_replace, _js_isnan, _js_iter,
-  _js_arr_lastindex, _js_arr_copywithin, _js_sym
+  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_getp, _js_str_getp
 import text.str {find}
 import data.fmap { fmap_get }
 import num.math { ftoi }
@@ -285,3 +285,49 @@ let _js_sym(_) =
   let n = box_get(_js_sym_box) in
   let _ = box_set(_js_sym_box, n + 1) in
   str_cat("@@sym", int_to_str(n))
+let _js_fn_noop(_) = 0
+let _js_str_lower(s) =
+  let n = str_len(s) in
+  let buf = bytes_new() in
+  let rec(i) = if i >= n then bytes_to_str(buf) else (let c = str_ref(s, i) in (let _ = bytes_append(buf, (if c >= 65 and c <= 90 then c + 32 else c)) in rec(i + 1))) in
+  rec(0)
+let _js_str_upper(s) =
+  let n = str_len(s) in
+  let buf = bytes_new() in
+  let rec(i) = if i >= n then bytes_to_str(buf) else (let c = str_ref(s, i) in (let _ = bytes_append(buf, (if c >= 97 and c <= 122 then c - 32 else c)) in rec(i + 1))) in
+  rec(0)
+let _js_arr_tostr(a) =
+  let n = len(a) in
+  let el(v) = if is_int(v) then int_to_str(v) else if kind(v) == 3 then v else "" in
+  let rec(i, acc) = if i >= n then acc else rec(i + 1, if i == 0 then el(nth(a, i)) else str_cat(acc, str_cat(",", el(nth(a, i))))) in
+  rec(0, "")
+let _js_arr_getp(o, k) =
+  if k == "push" then fun(v) -> list_push(o, v)
+  else if k == "pop" then fun() -> (let n = len(o) in (if n == 0 then 0 else (let v = nth(o, n - 1) in (let _ = list_set(o, n - 1, 0) in v))))
+  else if k == "shift" then fun() -> 0
+  else if k == "unshift" then fun(v) -> list_push(o, v)
+  else if k == "splice" then fun(a, b) -> list_new()
+  else if k == "indexOf" then fun(v) -> _js_arr_index(o, v)
+  else if k == "lastIndexOf" then fun(v) -> _js_arr_lastindex(o, v)
+  else if k == "includes" then fun(v) -> _js_arr_includes(o, v)
+  else if k == "slice" then fun(a, b) -> _js_arr_slice(o, a, b)
+  else if k == "map" then fun(f) -> _js_arr_map(o, f)
+  else if k == "filter" then fun(f) -> _js_arr_filter(o, f)
+  else if k == "forEach" then fun(f) -> _js_arr_each(o, f)
+  else if k == "reduce" then fun(f, init) -> _js_arr_reduce(o, f, init)
+  else if k == "join" then fun(sep) -> _js_arr_join(o, sep)
+  else if k == "concat" then fun(b) -> _js_arr_concat(o, b)
+  else if k == "sort" then fun(f) -> _js_arr_sort(o, f)
+  else if k == "find" then fun(f) -> _js_arr_find(o, f)
+  else if k == "findIndex" then fun(f) -> _js_arr_findindex(o, f)
+  else if k == "fill" then fun(v, s, e) -> _js_arr_fill(o, v, s, e)
+  else 0
+let _js_str_getp(s, k) =
+  if k == "toLowerCase" or k == "toLocaleLowerCase" then fun() -> _js_str_lower(s)
+  else if k == "toUpperCase" or k == "toLocaleUpperCase" then fun() -> _js_str_upper(s)
+  else if k == "toString" or k == "toLocaleString" or k == "valueOf" then fun() -> s
+  else if k == "replace" then fun(a, b) -> (let n = str_len(s) in (let m = str_len(a) in (let find(i) = if i + m > n then 0 - 1 else if str_slice(s, i, m) == a then i else find(i + 1) in (let j = find(0) in (if j < 0 then s else str_cat(str_slice(s, 0, j), str_cat(b, str_slice(s, j + m, n - j - m))))))))
+  else if k == "charAt" then fun(i) -> str_chr(str_ref(s, i))
+  else if k == "length" then str_len(s)
+  else if k == "split" then fun(a) -> (let n = str_len(s) in (let m = str_len(a) in (if m == 0 then [s] else (let r = list_new() in (let rec(i, st) = if i + m > n then (let _ = list_push(r, str_slice(s, st, n - st)) in r) else if str_slice(s, i, m) == a then (let _ = list_push(r, str_slice(s, st, i - st)) in rec(i + m, i + m)) else rec(i + 1, st) in rec(0, 0))))))
+  else _js_fn_noop
