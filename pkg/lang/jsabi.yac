@@ -1,0 +1,34 @@
+/* jsabi.yac — JavaScript call ABI helpers.
+ *
+ * Positional packing / rest trimming / indirect calls shared by every
+ * generated JavaScript program. Kept out of lang.js's inline header so the
+ * translator and runtime have a clean boundary. */
+
+package lang.jsabi
+export _js_chk, _js_apply, _js_pre4, _js_pre16, _js_list_cat4
+
+let _js_chk(f, t) = f
+
+let _js_apply(f0, xs) =
+  let f = _js_chk(f0, "apply") in
+  f(nth(xs, 0), nth(xs, 1), nth(xs, 2), nth(xs, 3), nth(xs, 4), nth(xs, 5), nth(xs, 6), nth(xs, 7), nth(xs, 8), nth(xs, 9), nth(xs, 10), nth(xs, 11), nth(xs, 12), nth(xs, 13), nth(xs, 14), nth(xs, 15))
+
+let _js_pre4(p0, p1, p2, p3) =
+  let n = (if p3 != 0 then 4 else (if p2 != 0 then 3 else (if p1 != 0 then 2 else (if p0 != 0 then 1 else 0)))) in
+  let r = list_new() in
+  let rec(i) = if i >= n then r else (let _ = list_push(r, (if i == 0 then p0 else (if i == 1 then p1 else (if i == 2 then p2 else p3)))) in rec(i + 1)) in
+  rec(0)
+
+let _js_pre16(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15) =
+  let all = [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15] in
+  let rec(n) = if n <= 0 then 0 else if nth(all, n - 1) != 0 then n else rec(n - 1) in
+  let k = rec(16) in
+  let r = list_new() in
+  let rec2(i) = if i >= k then r else (let _ = list_push(r, nth(all, i)) in rec2(i + 1)) in
+  rec2(0)
+
+let _js_list_cat4(pre, b0, b1, b2, b3) =
+  let r = list_new() in
+  let np = len(pre) in
+  let rec(i) = if i >= np + 4 then r else (let _ = list_push(r, (if i < np then nth(pre, i) else (if i == np then b0 else (if i == np + 1 then b1 else (if i == np + 2 then b2 else b3))))) in rec(i + 1)) in
+  rec(0)
