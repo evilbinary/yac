@@ -6,7 +6,7 @@ export obj_tag, obj_acc_tag, obj_proto_key, obj_unk_key,
   obj_this, obj_exc, obj_fnprops, obj_statics, obj_ctors,
   obj_gone, obj_new, obj_noop, obj_unknown, obj_acc,
   obj_acc_get, obj_acc_set, obj_acc_put, obj_getp, obj_get, obj_setp, obj_set,
-  obj_del, obj_has, obj_keys, obj_proto, obj_proto_put
+  obj_del, obj_has, obj_keys, obj_proto, obj_proto_put, obj_statics_m, obj_static_set, obj_static_acc, obj_static_get, obj_ctor, obj_reg, obj_find_proto
 
 let obj_tag = "$o"
 let obj_acc_tag = "$acc"
@@ -156,3 +156,33 @@ let obj_proto_put(nm, p) =
   let m2 = if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_protos, x) in x)) else m in
   let _ = fmap_put(m2, nm, p) in
   p
+let obj_statics_m(_) =
+  let m = box_get(obj_statics) in
+  if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_statics, x) in x)) else m
+let obj_static_set(nm, k, v) =
+  let m = obj_statics_m(0) in
+  let _ = fmap_put(m, str_cat(nm, str_cat(":", k)), v) in v
+let obj_static_acc(nm, k, isget, f) =
+  let key = str_cat(nm, str_cat(":", k)) in
+  let m = obj_statics_m(0) in
+  let cur = fmap_get(m, key) in
+  let g = if isget then f else (if obj_acc(cur) then nth(cur, 1) else 0) in
+  let s = if isget then (if obj_acc(cur) then nth(cur, 2) else 0) else f in
+  let _ = fmap_put(m, key, [obj_acc_tag, g, s]) in 0
+let obj_static_get(nm, k) =
+  let m = box_get(obj_statics) in
+  if m == 0 then 0
+  else (let v = fmap_get(m, str_cat(nm, str_cat(":", k))) in if obj_acc(v) then obj_acc_get(v, 0, 0) else v)
+let obj_ctor(fn, proto) =
+  let o = obj_new(0) in
+  let _ = fmap_put(nth(o, 1), "$ctor", fn) in
+  let _ = fmap_put(nth(o, 1), "prototype", proto) in
+  o
+let obj_reg(fn, proto) =
+  let m = box_get(obj_ctors) in
+  let m2 = if m == 0 then list_new() else m in
+  let _ = box_set(obj_ctors, m2) in
+  let _ = list_push(m2, [fn, proto]) in 0
+let obj_find_proto(xs, c, i) =
+  if i >= len(xs) then 0
+  else (let e = nth(xs, i) in if nth(e, 0) == c then nth(e, 1) else obj_find_proto(xs, c, i + 1))
