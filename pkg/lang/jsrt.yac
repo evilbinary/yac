@@ -13,10 +13,10 @@ export _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_low
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each,
   _js_arr_reduce, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_str_replace, _js_isnan, _js_iter,
-  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_ires, _js_gen
+  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_ires, _js_gen, _js_proto_alias
 import text.str {find}
 import data.fmap { fmap_get, fmap_new, fmap_put }
-import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
+import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
 import lang.jsabi { _js_chk, _js_apply, _js_pre4, _js_list_cat4 }
 import num.math { ftoi }
 
@@ -452,3 +452,6 @@ let _js_gen(start) =
   let o = _js_obj(0) in
   let nxt = fun(_a) -> (let r = _js_apply(_js_chk(box_get(k), "gen"), [_a]) in (if nth(r, 0) == "$sus" then (let _ = box_set(k, nth(r, 2)) in _js_ires(nth(r, 1), false)) else _js_ires(nth(r, 1), true))) in
   let _ = fmap_put(nth(o, 1), "next", nxt) in o
+let _js_proto_alias(nm, v) =
+  let p = _js_ctor_proto(v) in
+  if p != 0 then _js_proto_put(nm, p) else 0
