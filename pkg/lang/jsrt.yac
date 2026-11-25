@@ -13,10 +13,10 @@ export _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_low
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each,
   _js_arr_reduce, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_str_replace, _js_isnan, _js_iter,
-  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop
+  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set
 import text.str {find}
 import data.fmap { fmap_get, fmap_new, fmap_put }
-import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_find_proto as _js_find_proto, obj_new as _js_obj }
+import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
 import lang.jsabi { _js_apply, _js_pre4, _js_list_cat4 }
 import num.math { ftoi }
 
@@ -368,3 +368,25 @@ let _js_fn_getp(f, k) =
   else if k == "prototype" then _js_fnproto_early(f)
   else if k == "name" then ""
   else 0
+let _js_obj_getp(o, self, k) =
+  let v = _js_obj_getp0(o, self, k, box_get(_js_this)) in
+  if v != 0 then v
+  else if k == "toString" or k == "toLocaleString" then fun() -> "[object Object]"
+  else if k == "toNumber" then fun() -> fmap_get(nth(o, 1), "_int")
+  else if obj_unknown(o) then _js_fn_noop
+  else 0
+let _js_obj_setp(o, self, k, x) = _js_obj_setp0(o, self, k, x, box_get(_js_this))
+let _js_acc_get(v, o) = _js_acc_get0(v, o, box_get(_js_this))
+let _js_acc_set(v, o, x) = _js_acc_set0(v, o, x, box_get(_js_this))
+let _js_idx_num(k) =
+  if kind(k) != 3 then k
+  else (let n = str_len(k) in (let rec(i, acc) = if i >= n then acc else (let c = str_ref(k, i) in (if c >= 48 and c <= 57 then rec(i + 1, acc * 10 + (c - 48)) else (0 - 1))) in (let v = rec(0, 0) in if v < 0 then 0 else v)))
+let _js_idx_get(o, k) =
+  let kk = _js_idx_num(k) in
+  if kind(o) == 3 then str_chr(str_ref(o, k))
+  else if kind(o) == 2 and len(o) > 0 and nth(o, 0) == "$o" then _js_obj_getp(o, o, k)
+  else nth(o, kk)
+let _js_idx_set(o, k, x) =
+  let kk = _js_idx_num(k) in
+  if kind(o) == 2 and len(o) > 0 and nth(o, 0) == "$o" then _js_obj_setp(o, o, k, x)
+  else (let _ = list_set(o, kk, x) in x)
