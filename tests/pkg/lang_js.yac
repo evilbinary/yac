@@ -584,3 +584,7 @@ let _ = check("gopd", "let o={a:1}; let d=Object.getOwnPropertyDescriptors(o); c
 /* Regression: rest parameters are not capped at four positional extras. */
 let _ = check("rest_many", "function f(a,b,c,d,...xs){ return a+b+c+d+xs.length; } console.log(f(1,2,3,4,5,6,7,8,9,10));", "16")
 let _ = check("rest_many_method", "let o={m:function(a,...xs){return a+xs.length;}}; console.log(o.m(1,2,3,4,5,6,7,8,9,10,11));", "17")
+/* Regression: class-expression instances created during static setup must see
+ * methods installed on the canonical prototype (Color.shared / Pixi init). */
+let _ = check("class_expr_static_instance", "const A = class { constructor(){ this.v=7; } m(){ return this.v; } }; A.shared = new A(); console.log(A.shared.m());", "7")
+let _ = check("class_expr_static_factory", "const A = class { constructor(){ this.v=3; } m(){return this.v;} static make(){ return new A(); } }; console.log(A.make().m());", "3")
