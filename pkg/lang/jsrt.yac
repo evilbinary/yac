@@ -13,9 +13,11 @@ export _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_low
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each,
   _js_arr_reduce, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_str_replace, _js_isnan, _js_iter,
-  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_getp, _js_str_getp
+  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop
 import text.str {find}
-import data.fmap { fmap_get }
+import data.fmap { fmap_get, fmap_new, fmap_put }
+import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_find_proto as _js_find_proto, obj_new as _js_obj }
+import lang.jsabi { _js_apply, _js_pre4, _js_list_cat4 }
 import num.math { ftoi }
 
 /* TEMP diagnostics: name the callback before the runtime rejects it. */
@@ -331,3 +333,38 @@ let _js_str_getp(s, k) =
   else if k == "length" then str_len(s)
   else if k == "split" then fun(a) -> (let n = str_len(s) in (let m = str_len(a) in (if m == 0 then [s] else (let r = list_new() in (let rec(i, st) = if i + m > n then (let _ = list_push(r, str_slice(s, st, n - st)) in r) else if str_slice(s, i, m) == a then (let _ = list_push(r, str_slice(s, st, i - st)) in rec(i + m, i + m)) else rec(i + 1, st) in rec(0, 0))))))
   else _js_fn_noop
+let _js_fnprops_find(o) =
+  let xs = box_get(_js_fnprops) in
+  let n = if xs == 0 then 0 else len(xs) in
+  let rec(i) = if i >= n then 0 else (let p = nth(xs, i) in (if nth(p, 0) == o then nth(p, 1) else rec(i + 1))) in
+  rec(0)
+let _js_fnprops_m(o) =
+  let m = _js_fnprops_find(o) in
+  if m != 0 then m
+  else (let x = fmap_new(0) in (let xs = box_get(_js_fnprops) in (let _ = box_set(_js_fnprops, if xs == 0 then [[o, x]] else cons([o, x], xs)) in x)))
+let _js_fn_call2(f, t, a0, a1, a2, a3) =
+  let s = box_get(_js_this) in
+  let _ = box_set(_js_this, t) in
+  let r = _js_apply(f, _js_pre4(a0, a1, a2, a3)) in
+  let _ = box_set(_js_this, s) in r
+let _js_fn_apply2(f, t, xs) =
+  let s = box_get(_js_this) in
+  let _ = box_set(_js_this, t) in
+  let r = _js_apply(f, xs) in
+  let _ = box_set(_js_this, s) in r
+let _js_fnproto_early(v) =
+  let m = box_get(_js_ctors) in
+  let m2 = if m == 0 then (let x = list_new() in (let _ = box_set(_js_ctors, x) in x)) else m in
+  let p = _js_find_proto(m2, v, 0) in
+  if p != 0 then p else (let x = _js_obj(0) in (let _ = list_push(m2, [v, x]) in x))
+let _js_fn_getp(f, k) =
+  let pm = _js_fnprops_find(f) in
+  let pv = if pm == 0 then 0 else fmap_get(pm, k) in
+  if pv != 0 then pv
+  else if k == "call" then fun(t, a0, a1, a2, a3) -> _js_fn_call2(f, t, a0, a1, a2, a3)
+  else if k == "apply" then fun(t, xs) -> _js_fn_apply2(f, t, xs)
+  else if k == "bind" then fun(t, p0, p1, p2, p3) -> (let pre = _js_pre4(p0, p1, p2, p3) in fun(b0, b1, b2, b3) -> _js_apply(f, _js_list_cat4(pre, b0, b1, b2, b3)))
+  else if k == "toString" then fun() -> "function"
+  else if k == "prototype" then _js_fnproto_early(f)
+  else if k == "name" then ""
+  else 0

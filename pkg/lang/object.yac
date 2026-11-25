@@ -6,7 +6,7 @@ export obj_tag, obj_acc_tag, obj_proto_key, obj_unk_key,
   obj_this, obj_exc, obj_fnprops, obj_statics, obj_ctors,
   obj_gone, obj_new, obj_noop, obj_unknown, obj_acc,
   obj_acc_get, obj_acc_set, obj_acc_put, obj_getp, obj_get, obj_setp, obj_set,
-  obj_del, obj_has, obj_keys, obj_proto, obj_proto_put, obj_statics_m, obj_static_set, obj_static_acc, obj_static_get, obj_ctor, obj_reg, obj_find_proto, obj_ctor_fn, obj_fn_proto, obj_fn_proto_set
+  obj_del, obj_has, obj_keys, obj_proto, obj_proto_put, obj_statics_m, obj_static_set, obj_static_acc, obj_static_get, obj_ctor, obj_reg, obj_find_proto, obj_ctor_fn, obj_fn_proto, obj_fn_proto_set, obj_omit
 
 let obj_tag = "$o"
 let obj_acc_tag = "$acc"
@@ -201,3 +201,13 @@ let obj_fn_proto_set(v, p) =
   let m2 = if m == 0 then (let x = list_new() in (let _ = box_set(obj_ctors, x) in x)) else m in
   let rec(i) = if i >= len(m2) then 0 else if nth(nth(m2, i), 0) == v then (let _ = list_set(m2, i, [v, p]) in 1) else rec(i + 1) in
   let _ = if rec(0) == 1 then 0 else list_push(m2, [v, p]) in p
+let obj_omit(o, keys) =
+  if is_int(o) then obj_new(0)
+  else
+    let r = obj_new(0) in
+    let ks = obj_keys(o) in
+    let skip(k, i) = if i >= len(keys) then false else if nth(keys, i) == k then true else skip(k, i + 1) in
+    let rec(i) =
+      if i >= len(ks) then r
+      else (let k = nth(ks, i) in (let _ = if skip(k, 0) then 0 else fmap_put(nth(r, 1), k, obj_getp(o, o, k, 0)) in rec(i + 1))) in
+    rec(0)
