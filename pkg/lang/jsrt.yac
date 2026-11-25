@@ -13,11 +13,11 @@ export _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_low
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each,
   _js_arr_reduce, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_str_replace, _js_isnan, _js_iter,
-  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set
+  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_ires, _js_gen
 import text.str {find}
 import data.fmap { fmap_get, fmap_new, fmap_put }
-import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
-import lang.jsabi { _js_apply, _js_pre4, _js_list_cat4 }
+import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
+import lang.jsabi { _js_chk, _js_apply, _js_pre4, _js_list_cat4 }
 import num.math { ftoi }
 
 /* TEMP diagnostics: name the callback before the runtime rejects it. */
@@ -390,3 +390,65 @@ let _js_idx_set(o, k, x) =
   let kk = _js_idx_num(k) in
   if kind(o) == 2 and len(o) > 0 and nth(o, 0) == "$o" then _js_obj_setp(o, o, k, x)
   else (let _ = list_set(o, kk, x) in x)
+let _js_noop(...a) = 0
+let _js_unkobj(proto2) =
+  let o = _js_obj(proto2) in
+  let _ = fmap_put(nth(o, 1), "$unk", 1) in o
+let _js_objproto = _js_obj(0)
+let _ = fmap_put(nth(_js_objproto, 1), "hasOwnProperty", fun(k) -> (let o = box_get(_js_this) in (if o == 0 or is_int(o) then "false" else (if kind(o) == 3 then (if k == "length" then "true" else "false") else (if kind(o) == 6 then (if k == "call" or k == "apply" or k == "bind" then "true" else "false") else (if fmap_get(nth(o, 1), k) != 0 then "true" else "false"))))))
+let _ = fmap_put(nth(_js_objproto, 1), "toString", fun() -> "[object Object]")
+let _ = fmap_put(nth(_js_objproto, 1), "toLocaleString", fun() -> "[object Object]")
+let _js_Object0 = _js_obj(0)
+let _ = fmap_put(nth(_js_Object0, 1), "prototype", _js_objproto)
+let _js_nzeros(n) =
+  let r = list_new() in
+  let rec(i) = if i >= n then r else (let _ = list_push(r, 0) in rec(i + 1)) in rec(0)
+let _js_arrmake(a) =
+  if len(a) == 0 then list_new()
+  else if len(a) == 1 then (let x = nth(a, 0) in (if is_int(x) then _js_nzeros(x) else x))
+  else a
+let _js_errobj(m) =
+  let o = _js_obj(0) in
+  let _ = fmap_put(nth(o, 1), "message", m) in
+  let _ = fmap_put(nth(o, 1), "name", "Error") in
+  let _ = fmap_put(nth(o, 1), "stack", "") in o
+let _js_dvnew(b) =
+  let o = _js_unkobj(0) in
+  let _ = fmap_put(nth(o, 1), "buffer", b) in o
+let _js_rest1(a) =
+  let n = len(a) in let r = list_new() in
+  let rec(i) = if i >= n then r else (let _ = list_push(r, nth(a, i)) in rec(i + 1)) in rec(1)
+let _js_bindf(f, t, pre) =
+  fun(b0, b1, b2, b3) -> (let s = box_get(_js_this) in (let _ = box_set(_js_this, t) in (let r = _js_apply(f, _js_list_cat4(pre, b0, b1, b2, b3)) in (let _ = box_set(_js_this, s) in r))))
+let _js_getp(o, self, k) =
+  if o == 0 then (if k == "appendChild" or k == "insertBefore" or k == "removeChild" or k == "replaceChild" or k == "call" or k == "apply" or k == "bind" then _js_fn_noop else 0)
+  else if kind(o) == 3 then _js_str_getp(o, k)
+  else if kind(o) == 6 then _js_fn_getp(o, k)
+  else if nth(o, 0) == "$proxy" then (let h = nth(o, 2) in (let g = fmap_get(nth(h, 1), "get") in (if g == 0 then _js_getp(nth(o, 1), self, k) else _js_apply(_js_chk(g, "proxy.get"), [nth(o, 1), k]))))
+  else if kind(o) == 5 then (if k == "length" then len(o) else (if k == "toString" or k == "join" then fun(sep) -> _js_arr_tostr(o) else _js_arr_getp(o, k)))
+  else if kind(o) == 2 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" then (if k == "length" then len(o) else (if k == "toString" or k == "join" then fun(sep) -> _js_arr_tostr(o) else _js_arr_getp(o, k)))
+  else _js_obj_getp(o, self, k)
+let _js_get(o, k) = _js_getp(o, o, k)
+let _js_setp(o, self, k, x) =
+  if o == 0 then x
+  else if kind(o) == 6 then (let _ = fmap_put(_js_fnprops_m(o), k, x) in x)
+  else if nth(o, 0) == "$proxy" then (let h = nth(o, 2) in (let sfn = fmap_get(nth(h, 1), "set") in (if sfn == 0 then _js_setp(nth(o, 1), nth(o, 1), k, x) else _js_apply(_js_chk(sfn, "proxy.set"), [nth(o, 1), k, x]))))
+  else _js_obj_setp(o, self, k, x)
+let _js_set(o, k, x) = _js_setp(o, o, k, x)
+let _js_unkfn(...a) = _js_unkobj(0)
+let _js_ctorfn2(c) = (let f = _js_ctor_fn(c) in if f == 0 then _js_unkfn else f)
+let _js_ctor_proto(c) =
+  if is_int(c) then 0
+  else if kind(c) == 6 then (let m = box_get(_js_ctors) in (let p = if m == 0 then 0 else _js_find_proto(m, c, 0) in (if p != 0 then p else _js_get(c, "prototype"))))
+  else if kind(c) != 2 then (let m = box_get(_js_ctors) in if m == 0 then 0 else _js_find_proto(m, c, 0))
+  else if nth(c, 0) != "$o" then (let m = box_get(_js_ctors) in if m == 0 then 0 else _js_find_proto(m, c, 0))
+  else fmap_get(nth(c, 1), "prototype")
+let _js_ires(v, d) =
+  let o = _js_obj(0) in
+  let _ = fmap_put(nth(o, 1), "value", v) in
+  let _ = fmap_put(nth(o, 1), "done", d) in o
+let _js_gen(start) =
+  let k = box_new() in let _ = box_set(k, start) in
+  let o = _js_obj(0) in
+  let nxt = fun(_a) -> (let r = _js_apply(_js_chk(box_get(k), "gen"), [_a]) in (if nth(r, 0) == "$sus" then (let _ = box_set(k, nth(r, 2)) in _js_ires(nth(r, 1), false)) else _js_ires(nth(r, 1), true))) in
+  let _ = fmap_put(nth(o, 1), "next", nxt) in o
