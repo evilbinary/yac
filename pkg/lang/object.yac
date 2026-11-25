@@ -6,7 +6,7 @@ export obj_tag, obj_acc_tag, obj_proto_key, obj_unk_key,
   obj_this, obj_exc, obj_fnprops, obj_statics, obj_ctors,
   obj_gone, obj_new, obj_noop, obj_unknown, obj_acc,
   obj_acc_get, obj_acc_set, obj_acc_put, obj_getp, obj_get, obj_setp, obj_set,
-  obj_del, obj_has, obj_keys, obj_proto, obj_proto_put, obj_statics_m, obj_static_set, obj_static_acc, obj_static_get, obj_ctor, obj_reg, obj_find_proto
+  obj_del, obj_has, obj_keys, obj_proto, obj_proto_put, obj_statics_m, obj_static_set, obj_static_acc, obj_static_get, obj_ctor, obj_reg, obj_find_proto, obj_ctor_fn, obj_fn_proto, obj_fn_proto_set
 
 let obj_tag = "$o"
 let obj_acc_tag = "$acc"
@@ -186,3 +186,18 @@ let obj_reg(fn, proto) =
 let obj_find_proto(xs, c, i) =
   if i >= len(xs) then 0
   else (let e = nth(xs, i) in if nth(e, 0) == c then nth(e, 1) else obj_find_proto(xs, c, i + 1))
+let obj_ctor_fn(c) =
+  if is_int(c) then c
+  else if kind(c) != 2 then c
+  else if nth(c, 0) != obj_tag then c
+  else fmap_get(nth(c, 1), "$ctor")
+let obj_fn_proto(v) =
+  let m = box_get(obj_ctors) in
+  let m2 = if m == 0 then (let x = list_new() in (let _ = box_set(obj_ctors, x) in x)) else m in
+  let p = obj_find_proto(m2, v, 0) in
+  if p != 0 then p else (let x = obj_new(0) in (let _ = list_push(m2, [v, x]) in x))
+let obj_fn_proto_set(v, p) =
+  let m = box_get(obj_ctors) in
+  let m2 = if m == 0 then (let x = list_new() in (let _ = box_set(obj_ctors, x) in x)) else m in
+  let rec(i) = if i >= len(m2) then 0 else if nth(nth(m2, i), 0) == v then (let _ = list_set(m2, i, [v, p]) in 1) else rec(i + 1) in
+  let _ = if rec(0) == 1 then 0 else list_push(m2, [v, p]) in p
