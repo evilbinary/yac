@@ -4232,7 +4232,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
         let strs3 = if js_is_str_expr(init, strs2) then cons(nm, strs2) else strs2 in
         let cont = go(rest, vars3, funcs2, strs3, brk2, k2, top) in
         let _ = if sg == 0 then 0 else js_arity_pop(st) in
-        let alias = if topg and (nth(init, 0) == "classexpr" or nth(init, 0) == "id") then js_cat(["let _ = _js_proto_alias(\"", js_esc(nm), "\", box_get(", m, ")) in "]) else "" in
+        let alias = if (nth(init, 0) == "classexpr" or nth(init, 0) == "id") then js_cat(["let _ = _js_proto_alias(\"", js_esc(nm), "\", box_get(", m, ")) in "]) else "" in
         if hoisted then js_cat(["(let _ = box_set(", m, ", ", ie, ") in ", alias, cont, ")"])
         else js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", ", ie, ") in ", alias, cont, "))"])
       else
