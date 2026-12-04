@@ -537,15 +537,16 @@ let _ = check("arrow_pat", "let f = ({a}) => a + 1; console.log(f({a: 4}));", "5
 let _ = check("del_key", "let o = {a: 1, b: 2}; delete o.a; console.log(Object.keys(o).join(','));", "b")
 let _ = check("re_test", "if (/a+/.test('xaa')) console.log('yes'); else console.log('no');", "yes")
 let _ = check("re_anch", "if (/^b/.test('ab')) console.log('yes'); else console.log('no');", "no")
-let _ = check("re_group", "console.log(/a(b|c)/.exec('xacy'));", "ac")
+let _ = check("re_group", "console.log(/a(b|c)/.exec('xacy')[0]); console.log(/a(b|c)/.exec('xacy')[1]);", "ac\nc")
 let _ = check("re_flag", "if (/A+/i.test('xa')) console.log('yes'); else console.log('no');", "yes")
-let _ = check("re_back", "console.log(/(a+)b\\1/.exec('zaabaa'));", "aabaa")
+let _ = check("re_back", "console.log(/(a+)b\\1/.exec('zaabaa')[0]); console.log(/(a+)b\\1/.exec('zaabaa')[1]);", "aabaa\naa")
 let _ = check("re_back_yes", "if (/(a|b)\\1/.test('aa')) console.log('yes'); else console.log('no');", "yes")
 let _ = check("re_back_no", "if (/(a|b)\\1/.test('ab')) console.log('yes'); else console.log('no');", "no")
-let _ = check("re_nocap", "console.log(/(?:ab)(c)\\1/.exec('abcc'));", "abcc")
+let _ = check("re_nocap", "console.log(/(?:ab)(c)\\1/.exec('abcc')[0]); console.log(/(?:ab)(c)\\1/.exec('abcc')[1]);", "abcc\nc")
 let _ = check("re_ahead", "if (/a(?=b)/.test('ab')) console.log('yes'); else console.log('no');", "yes")
 let _ = check("re_ahead_no", "if (/a(?=b)c/.test('abc')) console.log('yes'); else console.log('no');", "no")
-let _ = check("re_ahead_eat", "console.log(/a(?=b)b/.exec('zab'));", "ab")
+let _ = check("re_ahead_eat", "console.log(/a(?=b)b/.exec('zab')[0]);", "ab")
+let _ = check("re_brace", "let m=/^#([0-9a-f]{3,8})$/i.exec('#ffffff'); console.log(m[1]); let n=/^[0-9]{3}$/.exec('123'); console.log(n[0]);", "ffffff\n123")
 let _ = check("re_neg", "if (/a(?!b)/.test('ac')) console.log('yes'); else console.log('no');", "yes")
 let _ = check("re_neg_no", "if (/a(?!b)/.test('ab')) console.log('yes'); else console.log('no');", "no")
 let _ = check("export_fn", "export function f(){ return 2; } console.log(f());", "2")
@@ -601,3 +602,20 @@ let _ = check("accessor_this_nested", "const o = { _v: 1, set v(x){ this._v = x 
  * (Pixi's `return this.handle(...)` threw "extension already has a handler"). */
 let _ = check("return_eval_once", "let n = 0; function inc(){ n = n + 1; return n; } function f(){ return inc(); } console.log(f()); console.log(n);", "1\n1")
 let _ = check("return_eval_once_method", "let n = 0; const o = { bump(){ n = n + 1; return n; }, m(){ return this.bump(); } }; console.log(o.m()); console.log(n);", "1\n1")
+/* Regression: a Proxy is transparent to array operations. Array helpers used
+ * to read the runtime's ["$proxy", target, handler] wrapper as the array
+ * itself, leaking the "$proxy" tag into callbacks and sort comparisons. */
+let _ = check("proxy_array_ops", "const a=[]; const p=new Proxy(a,{}); p.push(3); p.push(1); p.push(2); console.log(p.length); console.log(p.includes(1)); p.sort(function(x,y){ return x-y; }); console.log(p[0]); console.log(a[2]);", "3\ntrue\n1\n2")
+let _ = check("proxy_array_iter", "const p=new Proxy([4,5],{}); let s=0; for (const x of p){ s=s+x; } console.log(s); console.log(p.length);", "9\n2")
+let _ = check("proxy_index_trap", "let n=0; const a=[]; const p=new Proxy(a,{set:function(t,k,v){ n=n+1; t[k]=v; return true; }}); p[0]=7; console.log(a[0]); console.log(n);", "7\n1")
+let _ = check("proxy_get_trap", "const p=new Proxy({v:1},{get:function(t,k){ return k==='v' ? 9 : t[k]; }}); console.log(p.v); console.log(p.other);", "9\n0")
+/* Regression: dynamic string receivers must expose the full String API.
+ * `x.trim()` on a parameter used to fall through to a noop, so color-name
+ * parsing saw 0 and aborted Pixi module init. */
+let _ = check("str_dyn_methods", "function f(x){ return x.trim().toLowerCase(); } console.log(f('  BLACK  '));", "black")
+let _ = check("str_dyn_ops", "function f(x){ console.log(x.substring(1,4)); console.log(x.slice(1,3)); console.log(x.indexOf('c')); console.log(x.includes('bc')); console.log(x.padStart(6,'0')); console.log(x.lastIndexOf('b')); } f('abcd');", "bcd\nbc\n1\ntrue\n00abcd\n1")
+/* Regression: numeric receivers and parseInt radix. Pixi's color hex parser
+ * uses parseInt(s,16), and toHex uses number.toString(16). */
+let _ = check("num_tostring_radix", "function f(n){ console.log(n.toString(16)); } f(255); console.log(15.5.toFixed(1));", "ff\n15.5")
+let _ = check("parse_int_radix", "console.log(parseInt('ff',16)); console.log(parseInt('101',2)); console.log(parseInt('10'));", "255\n5\n10")
+let _ = check("zero_int_methods", "let z=0; console.log(z.toString(16)); let r=Math.round(255.4); console.log(r.toString(16));", "0\nff")
