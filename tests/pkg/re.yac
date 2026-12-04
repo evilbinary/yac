@@ -1,20 +1,22 @@
-/* text.re package regression: captures, ranges, braces, backrefs, flags. */
+/* text.re package regression: captures, ranges, braces, backrefs, flags.
+ * Note: compare with `not (a == b)`; the core `!=` on computed strings is
+ * pointer-based, while `==` compares contents. */
 import text.re
 
 let m = re_exec("^#([0-9a-f]{3,8})$", "i", "#ffffff") in
 if m == 0 then 0
-else if nth(m, 0) != "#ffffff" then 0
-else if nth(m, 1) != "ffffff" then 0
+else if not (nth(m, 0) == "#ffffff") then 0
+else if not (nth(m, 1) == "ffffff") then 0
 else
   let g = re_exec("a(b|c)", "", "xacy") in
   if g == 0 then 0
-  else if nth(g, 0) != "ac" then 0
-  else if nth(g, 1) != "c" then 0
+  else if not (nth(g, 0) == "ac") then 0
+  else if not (nth(g, 1) == "c") then 0
   else
     let b = re_exec("(a+)b\\1", "", "zaabaa") in
     if b == 0 then 0
-    else if nth(b, 0) != "aabaa" then 0
-    else if nth(b, 1) != "aa" then 0
+    else if not (nth(b, 0) == "aabaa") then 0
+    else if not (nth(b, 1) == "aa") then 0
     else if re_test("^[0-9]{3}$", "", "123") == false then 0
     else if re_test("^[0-9]{3}$", "", "12a") then 0
     else if re_test("^[a-f]+$", "i", "ABC") == false then 0

@@ -619,3 +619,6 @@ let _ = check("str_dyn_ops", "function f(x){ console.log(x.substring(1,4)); cons
 let _ = check("num_tostring_radix", "function f(n){ console.log(n.toString(16)); } f(255); console.log(15.5.toFixed(1));", "ff\n15.5")
 let _ = check("parse_int_radix", "console.log(parseInt('ff',16)); console.log(parseInt('101',2)); console.log(parseInt('10'));", "255\n5\n10")
 let _ = check("zero_int_methods", "let z=0; console.log(z.toString(16)); let r=Math.round(255.4); console.log(r.toString(16));", "0\nff")
+/* Regression: `x !== void 0` must accept a computed numeric zero. Pixi's
+ * Color._normalize rejects black when its red channel (0.0) looks undefined. */
+let _ = check("void_undefined_computed", "let z = 0 / 255; let u; console.log(z !== void 0); console.log(u === void 0); console.log(1 !== void 0);", "true\ntrue\ntrue")

@@ -9,7 +9,7 @@
  * `_js_str_replace` needs text.str.find, so this package pulls text.str. */
 
 package lang.jsrt
-export _js_unwrap, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat,
+export _js_unwrap, _js_undef, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat,
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each,
   _js_arr_reduce, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_str_replace, _js_isnan, _js_iter,
@@ -118,6 +118,10 @@ let _js_truth(x) =
 let _js_unwrap(o) =
   if kind(o) == 2 and len(o) > 0 and nth(o, 0) == "$proxy" then _js_unwrap(nth(o, 1))
   else o
+
+/* `x === void 0`: undefined is integer 0 here, but a computed numeric zero is
+ * a float (JS / always emits `1.0 * a / b`), so 0.0 is a real value. */
+let _js_undef(x) = kind(x) != 7 and x == 0
 
 let _js_char_at(s, i) = str_chr(str_ref(s, i))
 

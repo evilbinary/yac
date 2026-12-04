@@ -123,7 +123,16 @@ let re_exec(pat0, flags0, s0) =
       if j >= pn or str_ref(pat, j) == 93 then ok
       else if str_ref(pat, j) == 92 and j + 1 < pn then rec(j + 2, ok or re_esc(str_ref(pat, j + 1), ch, ign))
       else if j + 2 < pn and str_ref(pat, j + 1) == 45 and str_ref(pat, j + 2) != 93 then
-        rec(j + 3, ok or (ch >= str_ref(pat, j) and ch <= str_ref(pat, j + 2)))
+        let lo = str_ref(pat, j) in
+        let hi = str_ref(pat, j + 2) in
+        let hit =
+          if ign then
+            let c2 = if ch >= 65 and ch <= 90 then ch + 32 else ch in
+            let l2 = if lo >= 65 and lo <= 90 then lo + 32 else lo in
+            let h2 = if hi >= 65 and hi <= 90 then hi + 32 else hi in
+            c2 >= l2 and c2 <= h2
+          else ch >= lo and ch <= hi in
+        rec(j + 3, ok or hit)
       else rec(j + 1, ok or re_eq(str_ref(pat, j), ch, ign)) in
     let hit = rec(p0, false) in
     if neg then not hit else hit in
