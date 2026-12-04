@@ -369,15 +369,15 @@ let _js_fn_getp(f, k) =
   else if k == "name" then ""
   else 0
 let _js_obj_getp(o, self, k) =
-  let v = _js_obj_getp0(o, self, k, box_get(_js_this)) in
+  let v = _js_obj_getp0(o, self, k, _js_this) in
   if v != 0 then v
   else if k == "toString" or k == "toLocaleString" then fun() -> "[object Object]"
   else if k == "toNumber" then fun() -> fmap_get(nth(o, 1), "_int")
   else if obj_unknown(o) then _js_fn_noop
   else 0
-let _js_obj_setp(o, self, k, x) = _js_obj_setp0(o, self, k, x, box_get(_js_this))
-let _js_acc_get(v, o) = _js_acc_get0(v, o, box_get(_js_this))
-let _js_acc_set(v, o, x) = _js_acc_set0(v, o, x, box_get(_js_this))
+let _js_obj_setp(o, self, k, x) = _js_obj_setp0(o, self, k, x, _js_this)
+let _js_acc_get(v, o) = _js_acc_get0(v, o, _js_this)
+let _js_acc_set(v, o, x) = _js_acc_set0(v, o, x, _js_this)
 let _js_idx_num(k) =
   if kind(k) != 3 then k
   else (let n = str_len(k) in (let rec(i, acc) = if i >= n then acc else (let c = str_ref(k, i) in (if c >= 48 and c <= 57 then rec(i + 1, acc * 10 + (c - 48)) else (0 - 1))) in (let v = rec(0, 0) in if v < 0 then 0 else v)))

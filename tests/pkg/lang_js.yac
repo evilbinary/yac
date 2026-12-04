@@ -587,4 +587,17 @@ let _ = check("rest_many_method", "let o={m:function(a,...xs){return a+xs.length
 /* Regression: class-expression instances created during static setup must see
  * methods installed on the canonical prototype (Color.shared / Pixi init). */
 let _ = check("class_expr_static_instance", "const A = class { constructor(){ this.v=7; } m(){ return this.v; } }; A.shared = new A(); console.log(A.shared.m());", "7")
-let _ = check("class_expr_static_factory", "const A = class { constructor(){ this.v=3; } m(){return this.v;} static make(){ return new A(); } }; console.log(A.make().m());", "3")let _ = check("early_class_instance", "const early = new Color(); const _Color = class { m(){ return 7; } }; let Color = _Color; console.log(early.m());", "7")let _ = check("early_class_local_alias", "function f(){ const early = new C(); const _C = class { m(){return 7;} }; let C = _C; return early.m ? early.m() : -1; } console.log(f());", "7")
+let _ = check("class_expr_static_factory", "const A = class { constructor(){ this.v=3; } m(){return this.v;} static make(){ return new A(); } }; console.log(A.make().m());", "3")
+let _ = check("early_class_instance", "const early = new Color(); const _Color = class { m(){ return 7; } }; let Color = _Color; console.log(early.m());", "7")
+let _ = check("early_class_local_alias", "function f(){ const early = new C(); const _C = class { m(){return 7;} }; let C = _C; return early.m ? early.m() : -1; } console.log(f());", "7")
+let _ = check("early_class_decl", "const early = new C(); class C { m(){ return 7; } } console.log(early.m());", "7")
+/* Regression: accessors must receive the receiver through the runtime's
+ * this box, not through a plain value. A setter used to overwrite the
+ * receiver's "$o" tag, so the next method lookup treated it as an array. */
+let _ = check("accessor_this_tag", "class A { set v(x){ this._x = x; } get v(){ return this._x; } m(){ return this.v + 1; } } const a = new A(); a.v = 4; console.log(a.m());", "5")
+let _ = check("accessor_this_nested", "const o = { _v: 1, set v(x){ this._v = x * 2; }, get v(){ return this._v; }, m(){ return this.v + 1; } }; o.v = 5; console.log(o.m());", "11")
+/* Regression: `return expr` must evaluate expr once. It used to be spliced
+ * into both the result box and the statement value, doubling side effects
+ * (Pixi's `return this.handle(...)` threw "extension already has a handler"). */
+let _ = check("return_eval_once", "let n = 0; function inc(){ n = n + 1; return n; } function f(){ return inc(); } console.log(f()); console.log(n);", "1\n1")
+let _ = check("return_eval_once_method", "let n = 0; const o = { bump(){ n = n + 1; return n; }, m(){ return this.bump(); } }; console.log(o.m()); console.log(n);", "1\n1")

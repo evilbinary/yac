@@ -3999,7 +3999,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let _ = box_set(st_jslib(st), 1) in
       let te = js_emit_expr(nth(s, 1), ctx2, st) in
       let tid = js_fresh(st, "thr") in
-      js_cat(["(let _ = box_set(_js_exc, ", te, ") in 0)"])
+      js_cat(["(let ", tid, " = ", te, " in (let _ = print(str_cat(\"THROW \", _js_str(", tid, "))) in (let _ = box_set(_js_exc, ", tid, ") in 0)))"])
     else if tag == "try" then
       let tryXs = nth(s, 1) in
       let cn = nth(s, 2) in
@@ -4057,7 +4057,12 @@ let js_emit_stmts(stmts, ctx, k, st) =
        * The statement value is `v` so an early-stop spine returns it. */
       let v = js_emit_expr(nth(s, 1), ctx2, st) in
       if retf == 0 then v
-      else js_cat(["(let _ = box_set(", retf, ", true) in (let _ = box_set(", retv, ", ", v, ") in ", v, "))"])
+      else
+        /* Evaluate the value ONCE: splicing the same source into both the
+         * result box and the statement value ran every side effect twice
+         * (Pixi's `return this.handle(...)` registered an extension twice). */
+        let rv = js_fresh(st, "rv") in
+        js_cat(["(let ", rv, " = ", v, " in (let _ = box_set(", retf, ", true) in (let _ = box_set(", retv, ", ", rv, ") in ", rv, ")))"])
     else "0" in
   /* Function declarations use the shared js_func_body. */
   let go(xs, vars2, funcs2, strs2, brk2, k2, top) =
@@ -4178,8 +4183,8 @@ let js_emit_stmts(stmts, ctx, k, st) =
         let defs2 = if superlink == "" then defs else js_cat(["(let _ = ", superlink, " in ", defs, ")"]) in
         let cont = go(rest, vars3, funcs3, strs2, brk2, k2, top) in
         let _ = js_arity_pop(st) in
-        let close = if topc then "))))" else ")))" in
-        let core = js_cat(["(let ", mm, "(", nth(fb, 0), ") = ", nth(fb, 1), " in (let _ = _js_reg(", mm, ", _js_proto(\"", js_esc(nm), "\")) in ", (if topc then js_cat(["(let _ = box_set(", js_mangle(nm), ", ", mm, ") in "]) else ""), "(let _ = ", defs2, " in ", cont, close]) in
+        let close = if topc then ")))))" else "))))" in
+        let core = js_cat(["(let ", mm, "(", nth(fb, 0), ") = ", nth(fb, 1), " in (let _ = _js_reg(", mm, ", _js_proto(\"", js_esc(nm), "\")) in ", (if topc then js_cat(["(let _ = box_set(", js_mangle(nm), ", ", mm, ") in "]) else ""), "(let _ = _js_proto_alias(\"", js_esc(nm), "\", ", mm, ") in (let _ = ", defs2, " in ", cont, close]) in
         if sp == "" then core
         else
           let pv = js_emit_expr(sup, [vars2, funcs2, retf, retv, strs2, brk2], st) in
