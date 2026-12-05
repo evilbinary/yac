@@ -673,3 +673,7 @@ let _ = check("function_ctor_proto", "function F(){ this.x=1; } F.prototype.m=fu
 /* Regression: `var h=F.prototype; h.m=...` followed by `F.prototype.n=...`
  * must keep m (ClojureScript's global protocol loop overwrote prototypes). */
 let _ = check("prototype_keep_methods", "function F(){} var h=F.prototype; h.m=function(){ return 1; }; F.prototype.n=function(){ return 2; }; let f=new F(); console.log(f.m()); console.log(f.n());", "1\n2")
+/* Regression: stringifying yac nil must produce a string. `_js_str` used to
+ * return the nil value itself, so Array.join passed it to yac_str_cat and
+ * crashed (main.js/reagent module init). */
+let _ = check("stringify_nil", "let a=[]; console.log('a[' + a[9] + ']'); console.log([a[9], 1].join(','));", "a[]\n,1")

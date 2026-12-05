@@ -49,6 +49,12 @@ let _js_str(x) =
   let go(v) =
     if is_int(v) then int_to_str(v)
     else if kind(v) == 7 then _js_f64_str(v)
+    else if kind(v) == 3 then v
+    /* yac nil/empty list: JS `String(null)` is "null", but ClojureScript
+     * `(str nil)` is "". Keep it empty so Array.join and string building do
+     * not pass a non-string into str_cat (crashes in yac_str_cat). */
+    else if kind(v) == 1 then ""
+    else if kind(v) == 6 then "function"
     else if kind(v) == 5 then
       let n = len(v) in
       let rec(i, acc) =
@@ -81,7 +87,7 @@ let _js_str(x) =
               if first then rec(i + 1, piece, false)
               else rec(i + 1, str_cat(acc, str_cat(", ", piece)), false) in
       str_cat("{", str_cat(rec(0, "", true), "}"))
-    else v in
+    else "" in
   go(x)
 
 /* Boolean -> "true"/"false" (yac's own bool prints as 1/0). */
