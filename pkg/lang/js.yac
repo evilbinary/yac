@@ -1333,6 +1333,20 @@ let js_lab_here =
   let b = box_new() in
   let _ = box_set(b, 0) in
   b
+/* 1 while emitting a labelled block body. Loops inside such a block share
+ * the block's status box so `break label` reaches it; loops nested in an
+ * ordinary loop keep their own box (sharing every nested loop with the
+ * outer loop changes the old, tested control flow). */
+let js_lab_block =
+  let b = box_new() in
+  let _ = box_set(b, 0) in
+  b
+/* 1 while emitting a labelled loop body. Nested loops share that loop's
+ * status box so `break outer` propagates out of the inner loop. */
+let js_lab_loop =
+  let b = box_new() in
+  let _ = box_set(b, 0) in
+  b
 let js_stream_st =
   let b = box_new() in
   let _ = box_set(b, 0) in
@@ -3956,8 +3970,10 @@ let js_emit_stmts(stmts, ctx, k, st) =
     let outer = nth(ctx2, 5) in
     let mine = box_get(js_lab_here) in
     let _ = box_set(js_lab_here, 0) in
-    let sc = if outer == 0 then js_fresh(st, "sc") else outer in
-    [sc, outer, mine] in
+    let in_lab = if mine != 0 then true else if box_get(js_lab_block) != 0 then true else box_get(js_lab_loop) != 0 in
+    let use_outer = if in_lab then outer else 0 in
+    let sc = if use_outer == 0 then js_fresh(st, "sc") else use_outer in
+    [sc, use_outer, mine] in
   let wrap_sc(outer, sc, core) =
     if outer == 0 then js_cat(["(let ", sc, " = box_new() in ", core, ")"]) else core in
   /* One statement, with its own continuation k2 (only loops use k2). */
@@ -3992,8 +4008,11 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let test = nth(s, 2) in
       let upd = nth(s, 3) in
       let body = nth(s, 4) in
+      let lab = take_lab(ctx2) in
+      let sc = nth(lab, 0) in
+      let outer = nth(lab, 1) in
+      let mine = nth(lab, 2) in
       let w = js_fresh(st, "w") in
-      let sc = js_fresh(st, "sc") in
       let iv = js_fresh(st, "iv") in
       let is_let = nth(init, 0) == "let" in
       let ib = if is_let then js_fresh(st, js_mangle(nth(init, 2))) else "" in
@@ -4014,26 +4033,70 @@ let js_emit_stmts(stmts, ctx, k, st) =
            else js_cat(["(let _ = ", js_emit_expr(upd, c3, st), " in ", w, "(0))"])) in
       let body_e = js_emit_stmts(body, c3, "0", st) in
       let testc = js_emit_expr(test, c3, st) in
-      let loopbody = js_cat(["(if ", js_truth(testc, st), " then (let _ = box_set(", sc, ", 0) in (let _ = ", body_e, " in ", after_loop(sc, 0, nxt), ")) else 0)"]) in
+      let loopbody = js_cat(["(if ", js_truth(testc, st), " then (let _ = box_set(", sc, ", 0) in (let _ = ", body_e, " in ", after_loop(sc, mine, nxt), ")) else 0)"]) in
       if is_let then
         let wbody = js_cat(["(let ", ib, " = box_new() in (let _ = box_set(", ib, ", ", iv, ") in (let ", bb, " = box_new() in (let _ = box_set(", bb, ", box_get(", ib, ")) in ", loopbody, "))))"]) in
-        js_cat(["(let ", sc, " = box_new() in (let ", w, "(", iv, ") = ", wbody, " in ", w, "(", js_emit_expr(nth(init, 3), ctx2, st), ")))"])
+        wrap_sc(outer, sc, js_cat(["(let ", w, "(", iv, ") = ", wbody, " in ", w, "(", js_emit_expr(nth(init, 3), ctx2, st), "))"]))
       else
-      let loop = js_cat(["(let ", sc, " = box_new() in (let ", w, "(_) = ", loopbody, " in ", w, "(0)))"]) in
+      let loop = wrap_sc(outer, sc, js_cat(["(let ", w, "(_) = ", loopbody, " in ", w, "(0))"])) in
       if nth(init, 0) == "expr" then js_emit_stmts([init], ctx2, loop, st)
       else loop
+    else if tag == "label" then
+      /* `a: stmt` — a labelled block gets a status box; `break a` sets this
+       * label's code in it and the block wrapper clears it. A label on a
+       * loop/switch is passed to the loop via js_lab_here (loops stop on any
+       * non-zero code other than continue). */
+      let nm = nth(s, 1) in
+      let body = nth(s, 2) in
+      let btag = if len(body) == 0 then "" else nth(body, 0) in
+      let is_loop = btag == "while" or btag == "do" or btag == "for" or btag == "forin" or btag == "forof" or btag == "switch" in
+      let code = box_get(js_lab_n) in
+      let _ = box_set(js_lab_n, code + 2) in
+      let oldlabs = box_get(js_labs) in
+      let _ = box_set(js_labs, cons([nm, code], oldlabs)) in
+      let _ = if is_loop then box_set(js_lab_here, code) else 0 in
+      let bodyE =
+        if is_loop then
+          let oldloop = box_get(js_lab_loop) in
+          let _ = box_set(js_lab_loop, 1) in
+          let be = js_emit_stmts([body], ctx2, "0", st) in
+          let _ = box_set(js_lab_loop, oldloop) in
+          be
+        else
+          let outer = nth(ctx2, 5) in
+          let sc = if outer == 0 then js_fresh(st, "sc") else outer in
+          let c3 = with_brk(ctx2, sc) in
+          let oldblk = box_get(js_lab_block) in
+          let _ = box_set(js_lab_block, 1) in
+          let be = js_emit_stmts([body], c3, "0", st) in
+          let _ = box_set(js_lab_block, oldblk) in
+          let step = js_cat(["(if box_get(", sc, ") == ", int_to_str(code), " then (let _ = box_set(", sc, ", 0) in 0) else 0)"]) in
+          wrap_sc(outer, sc, js_cat(["(let _ = ", be, " in ", step, ")"])) in
+      let _ = box_set(js_labs, oldlabs) in
+      bodyE
     else if tag == "break" then
       /* Dump prints a loop body before the loop, so the break box is not
        * wired yet. Do not record that as a program error. */
+      let lab = if len(s) > 1 then nth(s, 1) else "" in
+      let code = if lab == "" then 1 else js_lab_find(box_get(js_labs), lab) in
       if brk == 0 then
         (if box_get(js_stream_box) != 0 then "0"
          else (let _ = js_fail(st, "'break' outside loop or switch") in "0"))
-      else js_cat(["(let _ = box_set(", brk, ", 1) in 0)"])
+      else if code == 0 then
+        (if box_get(js_stream_box) != 0 then "0"
+         else (let _ = js_fail(st, str_cat("undefined label '", str_cat(lab, "'"))) in "0"))
+      else js_cat(["(let _ = box_set(", brk, ", ", int_to_str(code), ") in 0)"])
     else if tag == "continue" then
+      let lab = if len(s) > 1 then nth(s, 1) else "" in
+      let lc = if lab == "" then 0 else js_lab_find(box_get(js_labs), lab) in
+      let code = if lab == "" then 2 else (if lc == 0 then 0 else lc + 1) in
       if brk == 0 then
         (if box_get(js_stream_box) != 0 then "0"
          else (let _ = js_fail(st, "'continue' outside loop") in "0"))
-      else js_cat(["(let _ = box_set(", brk, ", 2) in 0)"])
+      else if code == 0 then
+        (if box_get(js_stream_box) != 0 then "0"
+         else (let _ = js_fail(st, str_cat("undefined label '", str_cat(lab, "'"))) in "0"))
+      else js_cat(["(let _ = box_set(", brk, ", ", int_to_str(code), ") in 0)"])
     else if tag == "switch" then
       /* JS fallthrough: the matched case runs its body then every later case's
        * body in source order (a `break` stops it via the status box). For each
@@ -4098,7 +4161,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let p = js_fresh(st, "i") in
       let c3 = [cons([nm, m], nth(ctx2, 0)), nth(ctx2, 1), nth(ctx2, 2), nth(ctx2, 3), cons(nm, nth(ctx2, 4)), sc] in
       let bodyE = js_emit_stmts(body, c3, "0", st) in
-      let thenP = js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", nth(", ks, ", ", p, ")) in (let _ = box_set(", sc, ", 0) in (let _ = ", bodyE, " in (if box_get(_js_exc) != 0 then 0 else (if box_get(", sc, ") == 1 then 0 else ", w, "(", p, " + 1)))))))"]) in
+      let thenP = js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", nth(", ks, ", ", p, ")) in (let _ = box_set(", sc, ", 0) in (let _ = ", bodyE, " in (if box_get(_js_exc) != 0 then 0 else (if box_get(", sc, ") == 0 then ", w, "(", p, " + 1) else (if box_get(", sc, ") == 2 then ", w, "(", p, " + 1) else 0)))))))"]) in
       let lb = js_cat(["(if ", p, " < len(", ks, ") then ", thenP, " else 0)"]) in
       js_cat(["(let ", ks, " = _js_keys(", js_emit_expr(obj, ctx2, st), ") in (let ", sc, " = box_new() in (let ", w, "(", p, ") = ", lb, " in ", w, "(0))))"])
     else if tag == "forof" then
@@ -4115,7 +4178,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let arr = js_cat(["_js_iter(", js_emit_expr(obj, ctx2, st), ")"]) in
       let c3 = [cons([nm, m], nth(ctx2, 0)), nth(ctx2, 1), nth(ctx2, 2), nth(ctx2, 3), nth(ctx2, 4), sc] in
       let bodyE = js_emit_stmts(body, c3, "0", st) in
-      let thenP = js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", nth(", av, ", ", p, ")) in (let _ = box_set(", sc, ", 0) in (let _ = ", bodyE, " in (if box_get(_js_exc) != 0 then 0 else (if box_get(", sc, ") == 1 then 0 else ", w, "(", p, " + 1)))))))"]) in
+      let thenP = js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", nth(", av, ", ", p, ")) in (let _ = box_set(", sc, ", 0) in (let _ = ", bodyE, " in (if box_get(_js_exc) != 0 then 0 else (if box_get(", sc, ") == 0 then ", w, "(", p, " + 1) else (if box_get(", sc, ") == 2 then ", w, "(", p, " + 1) else 0)))))))"]) in
       let lb = js_cat(["(if ", p, " < len(", av, ") then ", thenP, " else 0)"]) in
       js_cat(["(let ", av, " = ", arr, " in (let ", sc, " = box_new() in (let ", w, "(", p, ") = ", lb, " in ", w, "(0))))"])
     else if tag == "ret" then
@@ -4551,6 +4614,8 @@ let js_to_yac(src) =
   let _ = box_set(js_labs, []) in
   let _ = box_set(js_lab_n, 3) in
   let _ = box_set(js_lab_here, 0) in
+  let _ = box_set(js_lab_block, 0) in
+  let _ = box_set(js_lab_loop, 0) in
   let _ = box_set(js_globals, list_new()) in
   let _ = box_set(js_boolvars, list_new()) in
   let _ = box_set(js_userdefs, list_new()) in
@@ -4838,6 +4903,8 @@ let js_dump_src(src) =
   let _ = box_set(js_labs, []) in
   let _ = box_set(js_lab_n, 3) in
   let _ = box_set(js_lab_here, 0) in
+  let _ = box_set(js_lab_block, 0) in
+  let _ = box_set(js_lab_loop, 0) in
   let _ = box_set(js_globals, list_new()) in
   let _ = box_set(js_boolvars, list_new()) in
   let _ = box_set(js_userdefs, list_new()) in

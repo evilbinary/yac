@@ -12,6 +12,9 @@ let obj_tag = "$o"
 let obj_acc_tag = "$acc"
 let obj_proto_key = "__proto__"
 let obj_unk_key = "$unk"
+/* JS object keys are strings: `o[0]` and `o["0"]` are the same property.
+ * data.fmap is a string map, so normalise numeric keys at this boundary. */
+let obj_key(k) = if is_int(k) then int_to_str(k) else k
 
 let obj_this = box_new()
 let obj_exc = box_new()
@@ -76,48 +79,74 @@ let obj_acc_put(m, k, isget, f) =
   let s = if isget then (if obj_acc(cur) then nth(cur, 2) else 0) else f in
   let _ = fmap_put(m, k, [obj_acc_tag, g, s]) in 0
 
-let obj_getp(o, self, k, th) =
-  let m = nth(o, 1) in
-  let v = fmap_get(m, k) in
-  if fmap_has(m, k) then
-    if v == obj_gone then
-      let p = fmap_get(m, obj_proto_key) in
-      if p == 0 then 0 else obj_getp(p, self, k, th)
-    else if obj_acc(v) then obj_acc_get(v, self, th)
-    else v
-  else
-    let p = fmap_get(m, obj_proto_key) in
-    if p == 0 then 0 else obj_getp(p, self, k, th)
-
-let obj_get(o, k) = obj_getp(o, o, k, 0)
-
-let obj_setp(o, self, k, x, th) =
-  if o == 0 then x
-  else
-    let m = nth(o, 1) in
-    let cur = fmap_get(m, k) in
-    if obj_acc(cur) then obj_acc_set(cur, self, x, th)
+let obj_getp(o, self, k0, th) =
+  let k = obj_key(k0) in
+  /* A cyclic `__proto__` chain would recurse forever; real JS rejects such
+   * cycles. Stop at a generous depth instead of exhausting the stack. */
+  let rec(w, n) =
+    if w == 0 or n > 100 then 0
     else
-      let p = fmap_get(m, obj_proto_key) in
-      if p == 0 then
-        let _ = fmap_put(nth(self, 1), k, x) in x
-      else obj_setp(p, self, k, x, th)
-
-let obj_set(o, k, x) = obj_setp(o, o, k, x, 0)
-
-let obj_del(o, k) = (let _ = fmap_put(nth(o, 1), k, obj_gone) in true)
-
-let obj_has(o, k) =
-  if is_int(o) then false
-  else
-    let rec(w) =
       let m = nth(w, 1) in
       let v = fmap_get(m, k) in
       if fmap_has(m, k) then
-        (if v == obj_gone then (let p = fmap_get(m, obj_proto_key) in if p == 0 then false else rec(p))
+        if v == obj_gone then
+          let p = fmap_get(m, obj_proto_key) in
+          if p == 0 then 0 else rec(p, n + 1)
+        else if obj_acc(v) then obj_acc_get(v, self, th)
+        else v
+      else
+        let p = fmap_get(m, obj_proto_key) in
+        if p == 0 then 0 else rec(p, n + 1) in
+  rec(o, 0)
+
+let obj_get(o, k) = obj_getp(o, o, k, 0)
+
+let obj_setp(o, self, k0, x, th) =
+  let k = obj_key(k0) in
+  let rec(w, n) =
+    if w == 0 or n > 100 then x
+    else
+      let m = nth(w, 1) in
+      let cur = fmap_get(m, k) in
+      if obj_acc(cur) then obj_acc_set(cur, self, x, th)
+      else
+        let p = fmap_get(m, obj_proto_key) in
+        if p == 0 then
+          let _ = fmap_put(nth(self, 1), k, x) in x
+        else rec(p, n + 1) in
+  rec(o, 0)
+
+let obj_set(o, k, x) = obj_setp(o, o, k, x, 0)
+
+let obj_del(o, k0) = (let k = obj_key(k0) in (let _ = fmap_put(nth(o, 1), k, obj_gone) in true))
+
+let obj_has(o, k0) =
+  let k = obj_key(k0) in
+  if is_int(o) then false
+  else
+    let rec(w, n) =
+      if w == 0 or n > 100 then false
+      else
+      let m = nth(w, 1) in
+      let v = fmap_get(m, k) in
+      if fmap_has(m, k) then
+        (if v == obj_gone then (let p = fmap_get(m, obj_proto_key) in if p == 0 then false else rec(p, n + 1))
          else true)
-      else (let p = fmap_get(m, obj_proto_key) in if p == 0 then false else rec(p)) in
-    rec(o)
+      else (let p = fmap_get(m, obj_proto_key) in if p == 0 then false else rec(p, n + 1)) in
+    rec(o, 0)
+
+let obj_keys_go(vec, cap, i, r, m) =
+  if i >= cap then r
+  else
+    let e = nth(vec, i) in
+    let _ =
+      if e == 0 then 0
+      else
+        let kk = nth(e, 0) in
+        if kk == obj_proto_key then 0
+        else if fmap_get(m, kk) == obj_gone then 0
+        else list_push(r, kk) in
+    obj_keys_go(vec, cap, i + 1, r, m)
 
 let obj_keys(o) =
   if is_int(o) then list_new()
@@ -129,20 +158,7 @@ let obj_keys(o) =
   let m = nth(o, 1) in
   let vec = nth(m, 0) in
   let cap = nth(m, 2) in
-  let r = list_new() in
-  let rec(i) =
-    if i >= cap then r
-    else
-      let e = nth(vec, i) in
-      let _ =
-        if e == 0 then 0
-        else
-          let kk = nth(e, 0) in
-          if kk == obj_proto_key then 0
-          else if fmap_get(m, kk) == obj_gone then 0
-          else list_push(r, kk) in
-      rec(i + 1) in
-  rec(0)
+  obj_keys_go(vec, cap, 0, list_new(), m)
 
 let obj_protos = box_new()
 let obj_init_protos = box_set(obj_protos, 0)

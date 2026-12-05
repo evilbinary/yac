@@ -39,17 +39,26 @@ let fmap_cap_ok(cap) =
   else false
 
 let fmap_probe(vec, k, h, i, mask) =
-  let e = nth(vec, i) in
-  if e == 0 then i
-  else
-    let hit =
-      if nth(e, 2) == h then nth(e, 0) == k
-      else false in
-    if hit then i
+  /* Bound the probe walk. A full table with a missing key would otherwise
+   * recurse once per slot; with a 1M-slot table that overflows the machine
+   * stack. Normal open-addressing probes are short, and a capped miss is
+   * still a miss. */
+  let rec(i, n) =
+    if n <= 0 then 0 - 1
     else
-      let i2 = band(i + 1, mask) in
-      if i2 == band(h, mask) then 0 - 1
-      else fmap_probe(vec, k, h, i2, mask)
+    let e = nth(vec, i) in
+    if e == 0 then i
+    else
+      let ek = nth(e, 0) in
+      let hit =
+        if kind(ek) == 3 and nth(e, 2) == h then ek == k
+        else false in
+      if hit then i
+      else
+        let i2 = band(i + 1, mask) in
+        if i2 == band(h, mask) then 0 - 1
+        else rec(i2, n - 1) in
+  rec(i, 65536)
 
 let fmap_get_h(m, k, h) =
   let cap = nth(m, 2) in
@@ -62,12 +71,19 @@ let fmap_get_h(m, k, h) =
   else 0
 
 let fmap_get(m, k) =
+  /* data.fmap is a string map (object property tables). A non-string key
+   * here is a caller type confusion; hashing it would call toString and can
+   * recurse back into this lookup. Treat it as a miss. */
+  if kind(k) != 3 then 0
+  else
   let cap = nth(m, 2) in
   if cap == 0 then 0
   else fmap_get_h(m, k, str_hash(k))
 
 /* Presence, independent of the stored value: a present 0 is not a miss. */
 let fmap_has(m, k) =
+  if kind(k) != 3 then false
+  else
   let cap = nth(m, 2) in
   if fmap_cap_ok(cap) then
     let h = str_hash(k) in
@@ -75,7 +91,8 @@ let fmap_has(m, k) =
     if p < 0 then false
     else
       let e = nth(nth(m, 0), p) in
-      if e == 0 then false else nth(e, 0) == k
+      if e == 0 then false
+      else (let ek = nth(e, 0) in if kind(ek) == 3 then ek == k else false)
   else false
 
 let fmap_put_at(m, k, v, h, i) =
@@ -125,4 +142,4 @@ let fmap_put_h(m, k, v, h) =
   let _ = fmap_maybe_grow(m) in
   fmap_install_hash(m, k, v, h)
 
-let fmap_put(m, k, v) = fmap_put_h(m, k, v, str_hash(k))
+let fmap_put(m, k, v) = if kind(k) != 3 then 0 else fmap_put_h(m, k, v, str_hash(k))

@@ -142,6 +142,13 @@ let _ = check("dowhile", "let d=0; do { d=d+1; } while(d<3); console.log(d);", "
 let _ = check("switch", "let x=2; switch(x){ case 1: console.log('a'); break; case 2: console.log('b'); break; default: console.log('c'); }", "b")
 let _ = check("switchdef", "let x=9; switch(x){ case 1: console.log('a'); break; default: console.log('c'); }", "c")
 let _ = check("nestedbreak", "let s=0; for(let i=0;i<3;i++){ for(let j=0;j<3;j++){ if(j===1){break;} s=s+1; } } console.log(s);", "3")
+let _ = check("label_block", "let x=0; a:{ x=1; if(x===1){break a;} x=2; } console.log(x);", "1")
+let _ = check("label_break", "let n=0; outer: for(let i=0;i<3;i++){ for(let j=0;j<3;j++){ n=n+1; if(j===1){break outer;} } } console.log(n);", "2")
+let _ = check("label_continue", "let s=0; outer: for(let i=0;i<3;i++){ for(let j=0;j<3;j++){ if(j===1){continue outer;} s=s+1; } } console.log(s);", "3")
+let _ = check("label_switch", "let r=0; a: switch(1){ case 1: r=1; break a; case 2: r=2; } console.log(r);", "1")
+let _ = check("label_block_value", "function A(a,b,c,d){this.ia=c} function Vi(a,b){ if(b instanceof A)a:{var c=a.length;b=b.ia;for(var d=0;;){if(c<=d){a=-1;break a}if(a[d]instanceof A&&b===a[d].ia){a=d;break a}d+=2}a=void 0} return a; } console.log(Vi([],new A(null,'hierarchy','hierarchy',1)));", "-1")
+let _ = check("numkey", "var o={}; o[0]=42; console.log(o[0], o['0']);", "42 42")
+let _ = check("proto_cycle", "var o={}; o.__proto__=o; console.log(o.x);", "0")
 let _ = check("retloop", "function f(){ let i=0; while(true){ i=i+1; if(i===4){ return i*10; } } } console.log(f());", "40")
 let _ = check("ifchain", "let x=3; if(x==1){ console.log('a'); } else if(x==3){ console.log('b'); } else { console.log('c'); }", "b")
 
