@@ -2571,6 +2571,16 @@ let js_collect_vars(stmts) =
             else acc in
           append(a0, js_collect_vars(nth(s, 4)))
         else if tag == "forin" or tag == "forof" then append(acc, js_collect_vars(nth(s, 3)))
+        else if tag == "switch" then
+          /* `switch (x) { case 1: var v = ...; }` must hoist its `var`s into
+           * the enclosing function, otherwise a free `v` resolves to an
+           * unrelated outer box (ClojureScript/Pixi name collisions). */
+          let cls = nth(s, 2) in
+          let nc = len(cls) in
+          let rec2(j, a3) =
+            if j >= nc then a3
+            else rec2(j + 1, append(a3, js_collect_vars(nth(nth(cls, j), 1)))) in
+          rec2(0, acc)
         else if tag == "try" then
           append(acc, append(js_collect_vars(nth(s, 1)), append(js_collect_vars(nth(s, 3)), js_collect_vars(nth(s, 4)))))
         else if tag == "label" then

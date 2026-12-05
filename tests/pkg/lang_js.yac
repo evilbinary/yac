@@ -677,3 +677,7 @@ let _ = check("prototype_keep_methods", "function F(){} var h=F.prototype; h.m=f
  * return the nil value itself, so Array.join passed it to yac_str_cat and
  * crashed (main.js/reagent module init). */
 let _ = check("stringify_nil", "let a=[]; console.log('a[' + a[9] + ']'); console.log([a[9], 1].join(','));", "a[]\n,1")
+/* Regression: `var` inside a switch case is function-scoped. Missing this
+ * made a free `v` resolve to an unrelated outer box (Pixi/ClojureScript
+ * deref collision in main.js). */
+let _ = check("var_in_switch", "var v='outer'; function f(x){ switch(x){ case 1: var a=1, v='temp'; break; } return function(){ return v; }; } console.log(f(1)());", "temp")
