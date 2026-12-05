@@ -177,15 +177,30 @@ let _js_arr_slice(a, s0, e0) =
   let rec(i) = if i >= en then b else (let _ = list_push(b, nth(a, i)) in rec(i + 1)) in
   if st >= en then b else rec(st)
 
+/* Holes in `new Array(n)` / sparse arrays. JS array iteration methods skip
+ * holes (a hole is not `undefined`). ClojureScript's `object-array` creates
+ * holes; treating them as nil made `(map deref ...)` call `deref(nil)`. */
+let _js_hole = ["$hole"]
+let _js_is_hole(v) = kind(v) == 2 and len(v) > 0 and nth(v, 0) == "$hole"
+let _js_arr_read(a, i) = (let v = nth(a, i) in if _js_is_hole(v) then 0 else v)
+
 let _js_arr_index(a, x) = let a = _js_unwrap(a) in
   let n = len(a) in
-  let rec(i) = if i >= n then 0 - 1 else if nth(a, i) == x then i else rec(i + 1) in
+  let rec(i) = if i >= n then 0 - 1
+    else if _js_is_hole(nth(a, i)) then rec(i + 1)
+    else if nth(a, i) == x then i else rec(i + 1) in
   rec(0)
 
 let _js_arr_map(a, f) = let a = _js_unwrap(a) in
   let r = list_new() in
   let n = len(a) in
-  let rec(i) = if i >= n then r else (let _ = list_push(r, (_js_ck(f, "arr.map"))(nth(a, i), i, a)) in rec(i + 1)) in
+  let rec(i) =
+    if i >= n then r
+    else
+      let v = nth(a, i) in
+      let _ = if _js_is_hole(v) then list_push(r, _js_hole)
+              else list_push(r, (_js_ck(f, "arr.map"))(v, i, a)) in
+      rec(i + 1) in
   rec(0)
 
 let _js_arr_filter(a, f) = let a = _js_unwrap(a) in
@@ -195,28 +210,41 @@ let _js_arr_filter(a, f) = let a = _js_unwrap(a) in
     if i >= n then r
     else
       let v = nth(a, i) in
-      let _ = if (_js_ck(f, "arr.filter"))(v, i, a) then list_push(r, v) else 0 in
+      let _ = if _js_is_hole(v) then 0
+              else if (_js_ck(f, "arr.filter"))(v, i, a) then list_push(r, v) else 0 in
       rec(i + 1) in
   rec(0)
 
 let _js_arr_every(a, f) =
   let a = _js_unwrap(a) in
   let n = len(a) in
-  let rec(i) = if i >= n then true else (if _js_truth((_js_ck(f, "arr.every"))(nth(a, i), i, a)) then rec(i + 1) else false) in
+  let rec(i) =
+    if i >= n then true
+    else if _js_is_hole(nth(a, i)) then rec(i + 1)
+    else (if _js_truth((_js_ck(f, "arr.every"))(nth(a, i), i, a)) then rec(i + 1) else false) in
   rec(0)
 let _js_arr_some(a, f) =
   let a = _js_unwrap(a) in
   let n = len(a) in
-  let rec(i) = if i >= n then false else (if _js_truth((_js_ck(f, "arr.some"))(nth(a, i), i, a)) then true else rec(i + 1)) in
+  let rec(i) =
+    if i >= n then false
+    else if _js_is_hole(nth(a, i)) then rec(i + 1)
+    else (if _js_truth((_js_ck(f, "arr.some"))(nth(a, i), i, a)) then true else rec(i + 1)) in
   rec(0)
 let _js_arr_each(a, f) = let a = _js_unwrap(a) in
   let n = len(a) in
-  let rec(i) = if i >= n then 0 else (let _ = (_js_ck(f, "arr.each"))(nth(a, i), i, a) in rec(i + 1)) in
+  let rec(i) =
+    if i >= n then 0
+    else (let _ = if _js_is_hole(nth(a, i)) then 0
+                  else (_js_ck(f, "arr.each"))(nth(a, i), i, a) in rec(i + 1)) in
   rec(0)
 
 let _js_arr_reduce(a, f, init) = let a = _js_unwrap(a) in
   let n = len(a) in
-  let rec(i, acc) = if i >= n then acc else rec(i + 1, (_js_ck(f, "arr.reduce"))(acc, nth(a, i), i, a)) in
+  let rec(i, acc) =
+    if i >= n then acc
+    else if _js_is_hole(nth(a, i)) then rec(i + 1, acc)
+    else rec(i + 1, (_js_ck(f, "arr.reduce"))(acc, nth(a, i), i, a)) in
   rec(0, init)
 
 let _js_arr_join(a, sep) = let a = _js_unwrap(a) in
@@ -225,7 +253,7 @@ let _js_arr_join(a, sep) = let a = _js_unwrap(a) in
     if i >= n then acc
     else
       let v = nth(a, i) in
-      let s = _js_str(v) in
+      let s = if _js_is_hole(v) then "" else _js_str(v) in
       let acc2 = if i == 0 then s else str_cat(acc, str_cat(sep, s)) in
       rec(i + 1, acc2) in
   rec(0, "")
@@ -271,6 +299,7 @@ let _js_arr_find(a, f) = let a = _js_unwrap(a) in
   let n = len(a) in
   let rec(i) =
     if i >= n then 0
+    else if _js_is_hole(nth(a, i)) then rec(i + 1)
     else
       let v = nth(a, i) in
       if _js_truth((_js_ck(f, "arr.find"))(v, i, a)) then v else rec(i + 1) in
@@ -280,6 +309,7 @@ let _js_arr_findindex(a, f) = let a = _js_unwrap(a) in
   let n = len(a) in
   let rec(i) =
     if i >= n then 0 - 1
+    else if _js_is_hole(nth(a, i)) then rec(i + 1)
     else if _js_truth((_js_ck(f, "arr.findIndex"))(nth(a, i), i, a)) then i
     else rec(i + 1) in
   rec(0)
@@ -290,7 +320,7 @@ let _js_arr_fill(a, v, s, e) = let a = _js_unwrap(a) in
 
 let _js_arr_includes(a, v) = let a = _js_unwrap(a) in
   let n = len(a) in
-  let rec(i) = if i >= n then false else if nth(a, i) == v then true else rec(i + 1) in
+  let rec(i) = if i >= n then false else if _js_arr_read(a, i) == v then true else rec(i + 1) in
   rec(0)
 
 /* for...of normalisation: strings -> char list, Map -> entries, Set -> values,
@@ -316,7 +346,9 @@ let _js_iter(x) =
   else x
 
 let _js_arr_lastindex(a, v) = let a = _js_unwrap(a) in
-  let rec(i) = if i < 0 then 0 - 1 else if nth(a, i) == v then i else rec(i - 1) in
+  let rec(i) = if i < 0 then 0 - 1
+    else if _js_is_hole(nth(a, i)) then rec(i - 1)
+    else if nth(a, i) == v then i else rec(i - 1) in
   rec(len(a) - 1)
 
 let _js_arr_copywithin(a, target, s, e) = let a = _js_unwrap(a) in
@@ -346,7 +378,7 @@ let _js_str_upper(s) =
   rec(0)
 let _js_arr_tostr(a) = let a = _js_unwrap(a) in
   let n = len(a) in
-  let el(v) = if is_int(v) then int_to_str(v) else if kind(v) == 3 then v else "" in
+  let el(v) = if _js_is_hole(v) then "" else if is_int(v) then int_to_str(v) else if kind(v) == 3 then v else "" in
   let rec(i, acc) = if i >= n then acc else rec(i + 1, if i == 0 then el(nth(a, i)) else str_cat(acc, str_cat(",", el(nth(a, i))))) in
   rec(0, "")
 let _js_arr_push(o, v) =
@@ -360,7 +392,7 @@ let _js_arr_setfrom(o, src, off) =
 let _js_arr_getp(o, k) =
   if k == "set" then fun(src, off) -> _js_arr_setfrom(o, src, off)
   else if k == "push" then fun(v) -> list_push(o, v)
-  else if k == "pop" then fun() -> (let n = len(o) in (if n == 0 then 0 else (let v = nth(o, n - 1) in (let _ = list_set(o, n - 1, 0) in v))))
+  else if k == "pop" then fun() -> (let n = len(o) in (if n == 0 then 0 else (let v = _js_arr_read(o, n - 1) in (let _ = list_trunc(o, n - 1) in v))))
   else if k == "shift" then fun() -> 0
   else if k == "unshift" then fun(v) -> list_push(o, v)
   else if k == "splice" then fun(a, b) -> list_new()
@@ -485,7 +517,7 @@ let _js_Object0 = _js_obj(0)
 let _ = fmap_put(nth(_js_Object0, 1), "prototype", _js_objproto)
 let _js_nzeros(n) =
   let r = list_new() in
-  let rec(i) = if i >= n then r else (let _ = list_push(r, 0) in rec(i + 1)) in rec(0)
+  let rec(i) = if i >= n then r else (let _ = list_push(r, _js_hole) in rec(i + 1)) in rec(0)
 let _js_arrmake(a) =
   if len(a) == 0 then list_new()
   else if len(a) == 1 then (let x = nth(a, 0) in (if is_int(x) then _js_nzeros(x) else x))
@@ -550,8 +582,11 @@ let _js_get(o, k) = _js_getp(o, o, k)
 let _js_arr_setlen(a, n0) =
   let n = if kind(n0) == 7 then ftoi(n0) else n0 in
   let n = if n < 0 then 0 else n in
-  let _ = list_trunc(a, n) in
-  a
+  let old = len(a) in
+  if n <= old then (let _ = list_trunc(a, n) in a)
+  else
+    (let rec(i) = if i >= n then a else (let _ = list_push(a, _js_hole) in rec(i + 1)) in
+     rec(old))
 let _js_setp(o, self, k, x) =
   if o == 0 then x
   else if kind(o) == 6 then (let _ = fmap_put(_js_fnprops_m(o), k, x) in x)
@@ -568,7 +603,7 @@ let _js_idx_get(o, k) =
   if kk < 0 then _js_getp(o, o, k)
   else if kind(o) == 3 then str_chr(str_ref(o, k))
   else if kind(o) == 2 and len(o) > 0 and (nth(o, 0) == "$o" or nth(o, 0) == "$proxy") then _js_getp(o, o, k)
-  else nth(o, kk)
+  else _js_arr_read(o, kk)
 let _js_idx_set(o, k, x) =
   let kk = _js_idx_num(k) in
   if kk < 0 then _js_setp(o, o, k, x)

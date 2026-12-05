@@ -4065,7 +4065,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let _ = box_set(st_jslib(st), 1) in
       let te = js_emit_expr(nth(s, 1), ctx2, st) in
       let tid = js_fresh(st, "thr") in
-      js_cat(["(let ", tid, " = ", te, " in (let _ = box_set(_js_exc, ", tid, ") in 0))"])
+      js_cat(["(let ", tid, " = ", te, " in (let _ = print(str_cat(\"THROW \", _js_str(", tid, "))) in (let _ = box_set(_js_exc, ", tid, ") in 0)))"])
     else if tag == "try" then
       let tryXs = nth(s, 1) in
       let cn = nth(s, 2) in
@@ -4190,9 +4190,13 @@ let js_emit_stmts(stmts, ctx, k, st) =
         let _ = if topc then js_note_global(nm) else 0 in
         let _ = if topc then js_note_def(nm) else 0 in
         let _ = js_note_class(nm) in
-        let mm = if topc then js_fresh(st, js_mangle(nm)) else js_mangle(nm) in
+        let mm = js_fresh(st, js_mangle(nm)) in
+        /* A block-local class needs its own box, exactly like a local `var`.
+         * Without it, method targets (`v.prototype.m = ...`) fall back to an
+         * outer variable named `v` (ClojureScript deref vs Pixi's class v). */
+        let mb = if topc then "" else js_fresh(st, "cl") in
         let funcs3 = if topc then funcs2 else cons(nm, funcs2) in
-        let vars3 = if topc then cons([nm, js_mangle(nm)], vars2) else vars2 in
+        let vars3 = if topc then cons([nm, js_mangle(nm)], vars2) else cons([nm, mb], vars2) in
         let ctxC = [vars3, funcs3, retf, retv, strs2, brk2] in
         let rw(x) = if sp == "" then x else js_rw_super_val(x, sp) in
         let findctor(i) =
@@ -4249,8 +4253,20 @@ let js_emit_stmts(stmts, ctx, k, st) =
         let defs2 = if superlink == "" then defs else js_cat(["(let _ = ", superlink, " in ", defs, ")"]) in
         let cont = go(rest, vars3, funcs3, strs2, brk2, k2, top) in
         let _ = js_arity_pop(st) in
-        let close = if topc then "))))))" else ")))))" in
-        let core = js_cat(["(let ", mm, "(", nth(fb, 0), ") = ", nth(fb, 1), " in (let _ = _js_reg(", mm, ", _js_proto(\"", js_esc(nm), "\")) in (let _ = _js_static_bind(\"", js_esc(nm), "\", ", mm, ") in ", (if topc then js_cat(["(let _ = box_set(", js_mangle(nm), ", ", mm, ") in "]) else ""), "(let _ = _js_proto_alias(\"", js_esc(nm), "\", ", mm, ") in (let _ = ", defs2, " in ", cont, close]) in
+        let close = if topc then "))))))" else "))))))))" in
+        let prefix =
+          if topc then ""
+          else js_cat(["(let ", mb, " = box_new() in (let _ = box_set(", mb, ", 0) in "]) in
+        let setbox =
+          if topc then js_cat(["(let _ = box_set(", js_mangle(nm), ", ", mm, ") in "])
+          else js_cat(["(let _ = box_set(", mb, ", ", mm, ") in "]) in
+        let core = js_cat([prefix,
+          "(let ", mm, "(", nth(fb, 0), ") = ", nth(fb, 1), " in ",
+          "(let _ = _js_reg(", mm, ", _js_proto(\"", js_esc(nm), "\")) in ",
+          "(let _ = _js_static_bind(\"", js_esc(nm), "\", ", mm, ") in ",
+          setbox,
+          "(let _ = _js_proto_alias(\"", js_esc(nm), "\", ", mm, ") in ",
+          "(let _ = ", defs2, " in ", cont, close]) in
         if sp == "" then core
         else
           let pv = js_emit_expr(sup, [vars2, funcs2, retf, retv, strs2, brk2], st) in

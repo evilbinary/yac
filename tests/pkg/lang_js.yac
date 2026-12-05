@@ -681,3 +681,7 @@ let _ = check("stringify_nil", "let a=[]; console.log('a[' + a[9] + ']'); consol
  * made a free `v` resolve to an unrelated outer box (Pixi/ClojureScript
  * deref collision in main.js). */
 let _ = check("var_in_switch", "var v='outer'; function f(x){ switch(x){ case 1: var a=1, v='temp'; break; } return function(){ return v; }; } console.log(f(1)());", "temp")
+/* Regression: array holes are not undefined values. `new Array(n)` and
+ * `arr.length = n` create holes; iteration methods skip them. ClojureScript
+ * `(map deref (object-array n))` used to call deref(nil) and throw IDeref. */
+let _ = check("array_holes", "let a=new Array(3); let n=0; a.forEach(function(v){ n=n+1; }); console.log(n); console.log(a.length); console.log(a.join(',')); let b=[]; b.length=2; let m=0; b.map(function(v){ m=m+1; }); console.log(m); console.log(b.join(','));", "0\n3\n,,\n0\n,")
