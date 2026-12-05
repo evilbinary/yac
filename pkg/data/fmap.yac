@@ -1,7 +1,7 @@
 /* fmap.yac — open-addressing string map. Mutates in place. */
 
 package data.fmap
-export fmap_new, fmap_init_n, fmap_get, fmap_put
+export fmap_new, fmap_init_n, fmap_get, fmap_put, fmap_has
 
 let fmap_fill(b, i, cap) =
   if i >= cap then b
@@ -65,6 +65,18 @@ let fmap_get(m, k) =
   let cap = nth(m, 2) in
   if cap == 0 then 0
   else fmap_get_h(m, k, str_hash(k))
+
+/* Presence, independent of the stored value: a present 0 is not a miss. */
+let fmap_has(m, k) =
+  let cap = nth(m, 2) in
+  if fmap_cap_ok(cap) then
+    let h = str_hash(k) in
+    let p = fmap_probe(nth(m, 0), k, h, band(h, cap - 1), cap - 1) in
+    if p < 0 then false
+    else
+      let e = nth(nth(m, 0), p) in
+      if e == 0 then false else nth(e, 0) == k
+  else false
 
 let fmap_put_at(m, k, v, h, i) =
   let vec = nth(m, 0) in

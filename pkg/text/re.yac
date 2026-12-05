@@ -13,7 +13,7 @@
  * folds ASCII case. No lookbehind or Unicode properties. */
 
 package text.re
-export re_exec, re_test, re_eq, re_esc
+export re_exec, re_exec_from, re_test, re_has, re_eq, re_esc
 
 let re_eq(a, b, ign) =
   if a == b then true
@@ -39,7 +39,7 @@ let re_has(fl, ch) =
   let rec(i) = if i >= n then false else if str_ref(fl, i) == ch then true else rec(i + 1) in
   rec(0)
 
-let re_exec(pat0, flags0, s0) =
+let re_exec_from(pat0, flags0, s0, start0) =
   let pat = if kind(pat0) == 3 then pat0 else "" in
   let fl = if kind(flags0) == 3 then flags0 else "" in
   let s = if kind(s0) == 3 then s0 else "" in
@@ -300,6 +300,7 @@ let re_exec(pat0, flags0, s0) =
     else
       let r = run(2, 0, i, caps0) in
       if nth(r, 0) then mk_result(i, r) else search(i + 1) in
-  search(0)
+  search(if start0 < 0 then 0 else if start0 > sn then sn + 1 else start0)
 
+let re_exec(pat, flags, s) = re_exec_from(pat, flags, s, 0)
 let re_test(pat, flags, s) = re_exec(pat, flags, s) != 0

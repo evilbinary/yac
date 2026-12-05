@@ -7,19 +7,17 @@
 package lang.jslib
 export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite, js_date_now, js_from_char_code,
   js_native, js_json_stringify, js_json_parse, js_str_pad, js_str_trim_start, js_str_trim_end,
-  js_install, js_re_test, js_re_exec, js_promise_new, js_promise_of, js_promise_then,
+  js_install, js_re_test, js_re_exec, js_regex_exec, js_promise_new, js_promise_of, js_promise_then,
   js_promise_all, js_await, js_obj_defprop, js_obj_defprops, js_obj_gopds,
   js_obj_values, js_obj_assign2, js_keys_of
 import data.fmap { fmap_new, fmap_get, fmap_put }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
 import lang.jsrt { _js_iter, _js_str }
-import text.re { re_exec, re_test }
+import text.re { re_exec, re_exec_from, re_test, re_has }
 
-/* TEMP diagnostics: name the callee before the runtime rejects it. */
-let _jl_ck(f, t) =
-  let _ = if kind(f) == 6 then 0
-    else print(str_cat("dbg: bad jl callee ", str_cat(t, str_cat(" kind=", str_cat(int_to_str(kind(f)), str_cat(" v=", int_to_str(f))))))) in
-  f
+/* Callback guards are passthroughs; a non-function is reported by the
+ * runtime when it is actually called. */
+let _jl_ck(f, _t) = f
 
 /* Decimal integer parse: optional leading '-', then digits (stops at the first
  * non-digit, like parseInt without a radix). */
@@ -408,7 +406,9 @@ let js_hypotg(args) =
   sqrt(box_get(ss))
 
 let js_math(m, args) =
-  if m == "floor" or m == "ceil" or m == "round" or m == "trunc" then
+  if m == "round" then
+    (if len(args) == 0 then 0 else 1.0 * ftoi(nth(args, 0) + 0.5))
+  else if m == "floor" or m == "ceil" or m == "trunc" then
     (if len(args) == 0 then 0 else nth(args, 0))
   else if m == "random" then 0
   else if m == "abs" then abs(nth(args, 0))
@@ -547,6 +547,20 @@ let js_re_exec(pat, flags, s) =
   re_exec(pat, flags, (if kind(s) == 3 then s else _js_str(s)))
 let js_re_test(pat, flags, s) =
   re_test(pat, flags, (if kind(s) == 3 then s else _js_str(s)))
+/* Stateful exec for /g: advance lastIndex; reset on failure. */
+let js_regex_exec(pat, flags, last, s0) =
+  let s = if kind(s0) == 3 then s0 else _js_str(s0) in
+  if re_has(flags, 103) then
+    let st = box_get(last) in
+    let r = re_exec_from(pat, flags, s, st) in
+    if r == 0 then (let _ = box_set(last, 0) in 0)
+    else
+      /* A zero-length global match must still advance, or exec loops forever
+       * (Pixi shader templating uses /g in while loops). */
+      let adv = str_len(nth(r, 0)) in
+      let _ = box_set(last, st + (if adv == 0 then 1 else adv)) in
+      r
+  else re_exec(pat, flags, s)
 
 /* ---- Promise (synchronous job queue) ---------------------------------- */
 

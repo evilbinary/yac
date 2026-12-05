@@ -945,11 +945,11 @@ let js_parse_expr(toks, i, min, st) =
           if ae >= 0 then
             let pr = if js_is(toks, i + 2, ")") then [[], i + 2] else pdef(i + 2, []) in
             let bd = arrow_body(ae + 1) in
-            [["funexpr", "", nth(pr, 0), nth(bd, 0), "async"], nth(bd, 1)]
+            [["funexpr", "", nth(pr, 0), nth(bd, 0), "async", "arrow"], nth(bd, 1)]
           else [["id", "async"], i + 1]
         else if js_k(js_at(toks, i + 1)) == "id" and js_is(toks, i + 2, "=>") then
           let bd = arrow_body(i + 3) in
-          [["funexpr", "", [js_t(js_at(toks, i + 1))], nth(bd, 0), "async"], nth(bd, 1)]
+          [["funexpr", "", [js_t(js_at(toks, i + 1))], nth(bd, 0), "async", "arrow"], nth(bd, 1)]
         else [["id", "async"], i + 1]
       else if tx == "function" then
         let star = js_is(toks, i + 1, "*") in
@@ -971,7 +971,8 @@ let js_parse_expr(toks, i, min, st) =
          * trailing member/call is the outer expression's. */
         let jn = i + 1 in
         let base =
-          if js_k(js_at(toks, jn)) == "id" then [["id", js_t(js_at(toks, jn))], jn + 1]
+          if js_t(js_at(toks, jn)) == "this" then [["this"], jn + 1]
+          else if js_k(js_at(toks, jn)) == "id" then [["id", js_t(js_at(toks, jn))], jn + 1]
           else [js_bad(st, "expected identifier after 'new'"), jn] in
         let memb(jj, cur) =
           if js_is(toks, jj, ".") then memb(jj + 2, ["mem", cur, js_t(js_at(toks, jj + 1))])
@@ -1009,7 +1010,7 @@ let js_parse_expr(toks, i, min, st) =
       if ae >= 0 then
         let pr = if js_is(toks, i + 1, ")") then [[], i + 1] else pdef(i + 1, []) in
         let bd = arrow_body(ae + 1) in
-        [["funexpr", "", nth(pr, 0), nth(bd, 0), ""], nth(bd, 1)]
+        [["funexpr", "", nth(pr, 0), nth(bd, 0), "", "arrow"], nth(bd, 1)]
       else
         let r = js_parse_expr(toks, i + 1, 0, st) in
         if js_is(toks, nth(r, 1), ")") then [nth(r, 0), nth(r, 1) + 1]
@@ -1172,7 +1173,7 @@ let js_parse_expr(toks, i, min, st) =
     else if k2 == "p" and x2 == "=>" then
       let ps = if nth(lhs, 0) == "id" then [nth(lhs, 1)] else [] in
       let bd = arrow_body(j + 1) in
-      [["funexpr", "", ps, nth(bd, 0)], nth(bd, 1)]
+      [["funexpr", "", ps, nth(bd, 0), "", "arrow"], nth(bd, 1)]
     else if k2 == "p" and (x2 == "++" or x2 == "--") then again(["postfix", lhs, x2], j + 1)
     else if k2 == "p" and (x2 == "?") and (min <= 2) then
       let a = js_parse_expr(toks, j + 1, 1, st) in
@@ -2179,6 +2180,19 @@ let js_userdefs = box_new()
 let js_classnames = box_new()
 let _ = box_set(js_classnames, fmap_new(0))
 
+/* Is `obj` a class/function name in scope (so `obj.m()` is a static call)?
+ * A local binding with the same name shadows the module-level class/function
+ * (ClojureScript's `c._set_opts(...)` where `c` is a local Reaction). */
+let js_static_name_q(obj, ctx, st) =
+  if nth(obj, 0) != "id" then false
+  else
+    let nm = nth(obj, 1) in
+    if (js_in(nth(ctx, 1), nm) or js_arity_find(st, nm) != 0) and js_local_q(nth(ctx, 0), nm) == 0 then true
+    else if fmap_get(box_get(js_classnames), nm) != 0 or fmap_get(box_get(js_userdefs), nm) != 0 then
+      (let bx = js_lookup(nth(ctx, 0), nm) in
+       bx == "" or bx == js_mangle(nm))
+    else false
+
 let js_note_class(nm) =
   let m = box_get(js_classnames) in
   if fmap_get(m, nm) != 0 then 0 else fmap_put(m, nm, 1)
@@ -2429,26 +2443,36 @@ let js_is_ta(nm) =
 
 /* `fn.call(thisArg, ...args)` — a yac function has no `call` property.
  * Bind `this` to the first argument, then call `fn` with the rest. */
+/* JS evaluates every argument expression in the CALLER's `this` context; the
+ * callee's thisArg only takes effect inside the call. Keeping the argument
+ * packing before box_set(_js_this, ...) matters for
+ * `resource.on.call(resource, "change", this.onResourceChange, this)`. */
 let js_fn_call(cf, callee, args, ctx, st) =
   let _ = box_set(st_obj(st), 1) in
+  let _ = box_set(st_lib(st), 1) in
   let thise = if len(args) == 0 then "0" else js_call_expr(nth(args, 0), ctx, st) in
   let rest = if len(args) <= 1 then [] else tail(args) in
-  let inv = js_emit_invoke(cf, callee, rest, ctx, st) in
+  let packed = js_pack_list(rest, ctx, st) in
+  let cfm = js_fresh(st, "cf") in
+  let tv = js_fresh(st, "tt") in
+  let av = js_fresh(st, "aa") in
   let s = js_fresh(st, "ts") in
   let r = js_fresh(st, "tr") in
-  js_cat(["(let ", s, " = box_get(_js_this) in (let _ = box_set(_js_this, ", thise, ") in (let ", r, " = ", inv, " in (let _ = box_set(_js_this, ", s, ") in ", r, "))))"])
+  js_cat(["(let ", cfm, " = ", cf, " in (let ", tv, " = ", thise, " in (let ", av, " = ", packed, " in (let ", s, " = box_get(_js_this) in (let _ = box_set(_js_this, ", tv, ") in (let ", r, " = _js_apply(", cfm, ", ", av, ") in (let _ = box_set(_js_this, ", s, ") in ", r, ")))))))"])
 
-/* `fn.apply(thisArg, argsArray)` — same shape as call, but the argument
- * array is spread element-wise into the invocation (one synthetic
- * ["spread", arr] argument, which js_emit_invoke lowers to _js_apply). */
+/* `fn.apply(thisArg, argsArray)`: same rule — evaluate thisArg and the array
+ * in the caller's context, then apply. */
 let js_fn_apply(cf, callee, args, ctx, st) =
   let _ = box_set(st_obj(st), 1) in
+  let _ = box_set(st_lib(st), 1) in
   let thise = if len(args) == 0 then "0" else js_call_expr(nth(args, 0), ctx, st) in
-  let rest = if len(args) <= 1 then [] else [["spread", nth(args, 1)]] in
-  let inv = js_emit_invoke(cf, callee, rest, ctx, st) in
+  let xs = if len(args) <= 1 then "0" else js_call_expr(nth(args, 1), ctx, st) in
+  let cfm = js_fresh(st, "cf") in
+  let tv = js_fresh(st, "tt") in
+  let av = js_fresh(st, "aa") in
   let s = js_fresh(st, "ts") in
   let r = js_fresh(st, "tr") in
-  js_cat(["(let ", s, " = box_get(_js_this) in (let _ = box_set(_js_this, ", thise, ") in (let ", r, " = ", inv, " in (let _ = box_set(_js_this, ", s, ") in ", r, "))))"])
+  js_cat(["(let ", cfm, " = ", cf, " in (let ", tv, " = ", thise, " in (let ", av, " = ", xs, " in (let ", s, " = box_get(_js_this) in (let _ = box_set(_js_this, ", tv, ") in (let ", r, " = _js_apply(", cfm, ", ", av, ") in (let _ = box_set(_js_this, ", s, ") in ", r, ")))))))"])
 
 /* Param node kinds: a plain name (string), ["def", name, expr],
  * ["rest", name], ["pat", patternNode], ["patdef", patternNode, expr]. */
@@ -2692,7 +2716,7 @@ let js_func_body(ps0, body, ctx, st, mode) =
       pn(0, [])
     else if n == 0 then ["_"]
     else
-      let extra = if method_sig and js_ps_rest(ps) then 15 else 0 in
+      let extra = if method_sig and js_ps_rest(ps) then 31 else 0 in
       let nf = n + extra in
       let pn(i, acc) =
         if i >= nf then list_rev(acc)
@@ -2708,8 +2732,8 @@ let js_func_body(ps0, body, ctx, st, mode) =
        * one list already). Trailing zeros are unpassed args, i.e. undefined. */
       let raw =
         if method_sig and js_is_rest_param(p) then
-          (let rargs(k) = if k > 15 then "" else js_cat([", _p", int_to_str(i + k), rargs(k + 1)]) in
-           js_cat(["_js_pre16(", raw0, rargs(1), ")"]))
+          (let rargs(k) = if k > 31 then "" else js_cat([", _p", int_to_str(i + k), rargs(k + 1)]) in
+           js_cat(["_js_pre32(", raw0, rargs(1), ")"]))
         else raw0 in
       let binds = nth(pbs, i) in
       let plain = if kind(p) == 3 then true else nth(p, 0) == "rest" in
@@ -2876,7 +2900,7 @@ let js_obj_plain(ps, o, st) =
   let both = js_obj_split(ps, [], []) in
   let keys = nth(both, 0) in
   let vals = nth(both, 1) in
-  js_cat(["(let ", ks, " = ", js_rows(keys), " in (let ", vs, " = ", js_rows(vals), " in (let ", fill, "(ci, i) = (if ci >= len(", ks, ") then 0 else (let kr = nth(", ks, ", ci) in (let vr = nth(", vs, ", ci) in (let adv = if i >= len(kr) then 1 else 0 in (let nci = if adv == 1 then ci + 1 else ci in (let ni = if adv == 1 then 0 else i + 1 in (let _ = if adv == 1 then 0 else fmap_put(nth(", o, ", 1), nth(kr, i), nth(vr, i)) in ", fill, "(nci, ni)))))))) in ", fill, "(0, 0))))"])
+  js_cat(["(let ", ks, " = ", js_rows(keys), " in (let ", vs, " = ", js_rows(vals), " in (let ", fill, "(ci, i) = (if ci >= len(", ks, ") then 0 else (let kr = nth(", ks, ", ci) in (let vr = nth(", vs, ", ci) in (let adv = if i >= len(kr) then 1 else 0 in (let nci = if adv == 1 then ci + 1 else ci in (let ni = if adv == 1 then 0 else i + 1 in (let _ = if adv == 1 then 0 else fmap_put(nth(", o, ", 1), nth(kr, i), _js_fnum(nth(vr, i))) in ", fill, "(nci, ni)))))))) in ", fill, "(0, 0))))"])
 
 let js_obj_spread(pair, o, ctx, st) =
   let so = js_fresh(st, "so") in
@@ -3110,7 +3134,7 @@ let js_emit_expr(e, ctx, st) =
     let a = js_emit_expr(nth(e, 2), ctx, st) in
     if op == "!" then js_cat(["(not ", js_truth(a, st), ")"])
     else if op == "-" then js_cat(["(0 - ", a, ")"])
-    else if op == "~" then js_cat(["bxor(", a, ", 0 - 1)"])
+    else if op == "~" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bxor(", a, ", 0 - 1)"]))
     else if op == "void" then js_cat(["(let _ = ", a, " in 0)"])
     else a
   else if tag == "cond" then
@@ -3156,12 +3180,15 @@ let js_emit_expr(e, ctx, st) =
       if isstr then js_cat(["str_len(", js_emit_expr(obj, ctx, st), ")"])
       else js_cat(["_js_len(", js_emit_expr(obj, ctx, st), ")"])
     else if nm == "prototype" then
-      let isfn = if nth(obj, 0) == "id" then (js_in(nth(ctx, 1), nth(obj, 1)) or fmap_get(box_get(js_classnames), nth(obj, 1)) != 0 or fmap_get(box_get(js_userdefs), nth(obj, 1)) != 0) else false in
+      let isfn = js_static_name_q(obj, ctx, st) in
       let isfnexpr = if nth(obj, 0) == "id" then js_arity_find(st, nth(obj, 1)) != 0 else false in
       if isfn then
+        /* Use the constructor value's prototype, the same object `new F`
+         * links instances to. `_js_proto("F")` is a separate named map for
+         * function declarations. */
         let _ = box_set(st_obj(st), 1) in
         let _ = box_set(st_fmap(st), 1) in
-        js_cat(["_js_proto(\"", js_esc(nth(obj, 1)), "\")"])
+        js_cat(["_js_ctor_proto(", js_emit_expr(obj, ctx, st), ")"])
       else if isfnexpr then
         /* `X.prototype` of `var X = function(){}`: a closure cannot hold
          * properties, so read the proto from the `_js_ctors` registry. */
@@ -3196,7 +3223,7 @@ let js_emit_expr(e, ctx, st) =
          else if nm == "keys" then "fun(a) -> js_keys_of(a)"
          else "fun(a, b) -> js_obj_assign2(a, b)")
       else
-        let isfn = if nth(obj, 0) == "id" then (((js_in(nth(ctx, 1), nth(obj, 1)) or js_arity_find(st, nth(obj, 1)) != 0) and js_local_q(nth(ctx, 0), nth(obj, 1)) == 0) or (fmap_get(box_get(js_classnames), nth(obj, 1)) != 0)) else false in
+        let isfn = js_static_name_q(obj, ctx, st) in
         if isfn then
           (let _ = box_set(st_obj(st), 1) in
            js_cat(["_js_static_get(\"", js_esc(nth(obj, 1)), "\", \"", js_esc(nm), "\")"]))
@@ -3239,32 +3266,36 @@ let js_emit_expr(e, ctx, st) =
       else if op == "??" then
         let t = js_fresh(st, "nil") in
         js_cat(["(let ", t, " = ", ls, " in if ", t, " == 0 then ", rs, " else ", t, ")"])
-      else if op == "===" or op == "!==" then
-        let is_void(x) =
-          if nth(x, 0) == "undef" then true
+      else if op == "===" or op == "!==" or op == "==" or op == "!=" then
+        let is_nullish(x) =
+          if nth(x, 0) == "null" or nth(x, 0) == "undef" then true
           else if nth(x, 0) == "un" and nth(x, 1) == "void" then true
           else false in
-        let neg = op == "!==" in
-        if is_void(r) then
+        let neg = op == "!==" or op == "!=" in
+        if is_nullish(r) and is_nullish(l) then (if neg then "false" else "true")
+        else if is_nullish(r) then
           let _ = box_set(st_lib(st), 1) in
           js_cat(["(let _ = ", rs, " in ", (if neg then "(not " else ""), "_js_undef(", ls, ")", (if neg then ")" else ""), ")"])
-        else if is_void(l) then
+        else if is_nullish(l) then
           let _ = box_set(st_lib(st), 1) in
           js_cat(["(let _ = ", ls, " in ", (if neg then "(not " else ""), "_js_undef(", rs, ")", (if neg then ")" else ""), ")"])
-        else if neg then js_cat(["(not (", ls, " == ", rs, "))"])
+        else if op == "===" then js_cat(["(", ls, " == ", rs, ")"])
+        else if op == "!==" then js_cat(["(not (", ls, " == ", rs, "))"])
+        else if op == "!=" then js_cat(["(not (", ls, " == ", rs, "))"])
         else js_cat(["(", ls, " == ", rs, ")"])
       else if op == "**" then (let _ = box_set(st_math(st), 1) in js_cat(["powf(", ls, ", ", rs, ")"]))
-      else if op == "&" then js_cat(["band(", ls, ", ", rs, ")"])
-      else if op == "|" then js_cat(["bor(", ls, ", ", rs, ")"])
-      else if op == "^" then js_cat(["bxor(", ls, ", ", rs, ")"])
-      else if op == "<<" then js_cat(["bshl(", ls, ", ", rs, ")"])
-      else if op == ">>" then js_cat(["bshr(", ls, ", ", rs, ")"])
-      else if op == ">>>" then js_cat(["bshr(", ls, ", ", rs, ")"])
+      else if op == "&" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_band(", ls, ", ", rs, ")"]))
+      else if op == "|" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bor(", ls, ", ", rs, ")"]))
+      else if op == "^" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bxor(", ls, ", ", rs, ")"]))
+      else if op == "<<" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bshl(", ls, ", ", rs, ")"]))
+      else if op == ">>" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bshr(", ls, ", ", rs, ")"]))
+      else if op == ">>>" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bshr(", ls, ", ", rs, ")"]))
       else if op == "!=" then js_cat(["(not (", ls, " == ", rs, "))"])
       else if op == "in" then
         let _ = box_set(st_obj(st), 1) in
         js_cat(["_js_get(", rs, ", ", ls, ") != 0"])
-      else if op == "instanceof" then "0"
+      else if op == "instanceof" then
+        (let _ = box_set(st_lib(st), 1) in js_cat(["_js_instanceof(", ls, ", ", rs, ")"]))
       else if op == "/" then js_cat(["(1.0 * ", ls, " / ", rs, ")"])
       else js_cat(["(", ls, " ", op, " ", rs, ")"])
   else
@@ -3393,6 +3424,15 @@ let js_emit_expr(e, ctx, st) =
       if js_str_lit(obj) then true
       else if nth(obj, 0) == "id" then js_in(nth(ctx, 4), nth(obj, 1))
       else false in
+    /* Array helper fast paths are only safe for a literal array; `o.fill()`
+     * on any other object is a user method (Pixi GraphicsContext.fill). */
+    let is_arr =
+      if nth(obj, 0) == "arr" then true
+      else if nth(obj, 0) == "new" then
+        let inr = nth(obj, 1) in
+        let c = if nth(inr, 0) == "call" then nth(inr, 1) else inr in
+        nth(c, 0) == "id" and nth(c, 1) == "Array"
+      else false in
     let failm(m2) =
       let _ = js_fail(st, js_cat(["unsupported method '", js_cat(m2, "'")])) in
       "0" in
@@ -3409,7 +3449,7 @@ let js_emit_expr(e, ctx, st) =
       let cm = js_fresh(st, "cm") in
       let clabel = js_cat(["\"obj.", js_esc(m), "\""]) in
       let diag = "" in
-      js_cat(["(let ", vo, " = ", o, " in (let ", vf, " = _js_get(", vo, ", \"", js_esc(m), "\") in ", diag, "(let ", va, " = ", js_pack_list(args, ctx, st), " in (let ", vs, " = box_get(_js_this) in (let _ = box_set(_js_this, ", vo, ") in (let ", vr, " = (let ", cm, " = _js_chk(", vf, ", ", clabel, ") in _js_apply(", cm, ", ", va, ")) in (let _ = box_set(_js_this, ", vs, ") in ", vr, ")))))))"]) in
+      js_cat(["(let ", vo, " = ", o, " in (let ", vf, " = _js_get(", vo, ", \"", js_esc(m), "\") in ", diag, "(let ", va, " = ", js_pack_list(args, ctx, st), " in (let ", vs, " = box_get(_js_this) in (let _ = box_set(_js_this, ", vo, ") in (let ", vr, " = (let ", cm, " = _js_chk2(", vf, ", ", clabel, ", ", vo, ") in _js_apply(", cm, ", ", va, ")) in (let _ = box_set(_js_this, ", vs, ") in ", vr, ")))))))"]) in
     if is_str then
       if m == "charAt" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_char_at(", o, ", ", a0, ")"]))
       else if m == "charCodeAt" then js_cat(["str_ref(", o, ", ", a0, ")"])
@@ -3452,11 +3492,13 @@ let js_emit_expr(e, ctx, st) =
       let fn_call = js_is_fn_recv(m, obj, funcs, vars) in
       let bn = builtin_name(obj) in
       let is_builtin = bn != "" in
-      let is_static_obj = nth(obj, 0) == "id" and (((js_in(nth(ctx, 1), nth(obj, 1)) or js_arity_find(st, nth(obj, 1)) != 0) and js_local_q(nth(ctx, 0), nth(obj, 1)) == 0) or (fmap_get(box_get(js_classnames), nth(obj, 1)) != 0)) in
+      let is_static_obj = js_static_name_q(obj, ctx, st) in
       if fn_call and m == "call" then js_fn_call(o, obj, args, ctx, st)
       else if fn_call then js_fn_apply(o, obj, args, ctx, st)
-      else if m == "bind" then
-        /* `f.bind(thisArg, ...pre)`: a yac closure has no `bind` property. */
+      else if m == "bind" and fn_call then
+        /* `f.bind(thisArg, ...pre)`: a yac closure has no `bind` property.
+         * Only functions: plain objects can define their own `bind` method
+         * (Pixi's GlobalUniformSystem.bind). */
         (let _ = box_set(st_lib(st), 1) in
          let n2 = len(args) in
          let thise = if n2 == 0 then "0" else js_emit_expr(nth(args, 0), ctx, st) in
@@ -3497,6 +3539,7 @@ let js_emit_expr(e, ctx, st) =
          let _ = box_set(st_jslib(st), 1) in
          let _ = box_set(st_obj(st), 1) in
          js_cat(["js_promise_then(_js_pq, _js_pd, ", o, ", 0, ", a0, ")"]))
+      else if not is_arr then dyn_call(0)
       else if m == "join" then
         (let _ = box_set(st_lib(st), 1) in
          if len(args) == 0 then js_cat(["_js_arr_join(", o, ", \",\")"]) else js_cat(["_js_arr_join(", o, ", ", a0, ")"]))
@@ -3586,7 +3629,7 @@ let js_emit_expr(e, ctx, st) =
     let _ = box_set(st_jslib(st), 1) in
     let pe = js_cat(["\"", js_esc(nth(e, 1)), "\""]) in
     let fe = js_cat(["\"", js_esc(nth(e, 2)), "\""]) in
-    js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _o = _js_obj(0) in (let _ = fmap_put(nth(_o, 1), \"source\", _p) in (let _ = fmap_put(nth(_o, 1), \"flags\", _f) in (let _ = fmap_put(nth(_o, 1), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(nth(_o, 1), \"exec\", fun(a0, a1) -> js_re_exec(_p, _f, a0)) in _o)))))))"])
+    js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _last = box_new() in (let _ = box_set(_last, 0) in (let _o = _js_obj(0) in (let _ = fmap_put(nth(_o, 1), \"source\", _p) in (let _ = fmap_put(nth(_o, 1), \"flags\", _f) in (let _ = fmap_put(nth(_o, 1), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(nth(_o, 1), \"exec\", fun(a0, a1) -> js_regex_exec(_p, _f, _last, a0)) in _o)))))))))"])
   else if tag == "await" then
     let _ = box_set(st_prom(st), 1) in
     let _ = box_set(st_jslib(st), 1) in
@@ -3602,7 +3645,8 @@ let js_emit_expr(e, ctx, st) =
     else
       let fk = if len(e) > 4 then nth(e, 4) else "" in
       let fb = js_func_body(nth(e, 2), nth(e, 3), ctx, st, fk) in
-      js_cat(["fun (", nth(fb, 0), ") -> ", nth(fb, 1)])
+      let fe = js_cat(["fun (", nth(fb, 0), ") -> ", nth(fb, 1)]) in
+      if len(e) > 5 and nth(e, 5) == "arrow" then js_cat(["_js_arrow(", fe, ")"]) else fe
   else if tag == "new" then
     let inner = nth(e, 1) in
     let is_call = nth(inner, 0) == "call" in
@@ -3618,6 +3662,8 @@ let js_emit_expr(e, ctx, st) =
        let _ = box_set(st_fmap(st), 1) in
        let exec = if len(args) > 0 then js_emit_expr(nth(args, 0), ctx, st) else "fun(_a, _b) -> 0" in
        js_cat(["js_promise_new(_js_pq, _js_pd, ", exec, ")"]))
+    else if cname == "Function" then
+      (let _ = box_set(st_lib(st), 1) in js_cat(["_js_dynfn(", js_pack_list(args, ctx, st), ")"]))
     else if cname == "Proxy" then
       (let _ = box_set(st_obj(st), 1) in
        let _ = box_set(st_fmap(st), 1) in
@@ -3630,7 +3676,7 @@ let js_emit_expr(e, ctx, st) =
        let _ = box_set(st_jslib(st), 1) in
        let pe = if len(args) > 0 then js_emit_expr(nth(args, 0), ctx, st) else "\"\"" in
        let fe = if len(args) > 1 then js_emit_expr(nth(args, 1), ctx, st) else "\"\"" in
-       js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _o = _js_obj(0) in (let _ = fmap_put(nth(_o, 1), \"source\", _p) in (let _ = fmap_put(nth(_o, 1), \"flags\", _f) in (let _ = fmap_put(nth(_o, 1), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(nth(_o, 1), \"exec\", fun(a0, a1) -> js_re_exec(_p, _f, a0)) in _o)))))))"]))
+       js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _last = box_new() in (let _ = box_set(_last, 0) in (let _o = _js_obj(0) in (let _ = fmap_put(nth(_o, 1), \"source\", _p) in (let _ = fmap_put(nth(_o, 1), \"flags\", _f) in (let _ = fmap_put(nth(_o, 1), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(nth(_o, 1), \"exec\", fun(a0, a1) -> js_regex_exec(_p, _f, _last, a0)) in _o)))))))))"]))
     else if cname == "Error" or cname == "TypeError" or cname == "RangeError"
          or cname == "ReferenceError" or cname == "SyntaxError" then
       (let _ = box_set(st_obj(st), 1) in
@@ -3647,7 +3693,10 @@ let js_emit_expr(e, ctx, st) =
     else if cname != "" and js_in(funcs, cname) then
     /* JS semantics: a constructor returning an object yields that object
      * instead of the fresh `this` (Howler's stub ctors rely on this). */
-    js_cat(["(let _o = (let _p = _js_obj(_js_proto(\"", js_esc(cname), "\")) in (let _ = _js_pending_add(\"", js_esc(cname), "\", _p) in _p)) in (let _s = box_get(_js_this) in (let _ = box_set(_js_this, _o) in (let _r = ", js_emit_invoke(js_emit_expr(c, ctx, st), c, args, ctx, st), " in (let _ = box_set(_js_this, _s) in (if kind(_r) == 2 then (if len(_r) > 0 then (if nth(_r, 0) == \"$o\" then _r else _o) else _o) else _o))))))"])
+    /* `new Fn` must use Fn.prototype, not the name-keyed class proto:
+     * `function F(){}; F.prototype.m = ...` (ClojureScript) stores methods in
+     * `_js_fn_proto(Fn)`, while `_js_proto("Fn")` is a different object. */
+    js_cat(["(let _o = (let _p = _js_obj(_js_ctor_proto(", js_emit_expr(c, ctx, st), ")) in (let _ = _js_pending_add(\"", js_esc(cname), "\", _p) in _p)) in (let _s = box_get(_js_this) in (let _ = box_set(_js_this, _o) in (let _r = ", js_emit_invoke(js_emit_expr(c, ctx, st), c, args, ctx, st), " in (let _ = box_set(_js_this, _s) in (if kind(_r) == 2 then (if len(_r) > 0 then (if nth(_r, 0) == \"$o\" then _r else _o) else _o) else _o))))))"])
     else
       /* `new` of a value (class expression / `a.Ctor`). Emit the callee here —
        * going through js_expr_box re-enters this function and can segfault. */
@@ -3699,14 +3748,14 @@ let js_emit_expr(e, ctx, st) =
       else if op == "**=" then (let _ = box_set(st_math(st), 1) in js_cat(["powf(", base, ", ", v, ")"]))
       else
         let bitop =
-          if op == "&=" then "band"
-          else if op == "|=" then "bor"
-          else if op == "^=" then "bxor"
-          else if op == "<<=" then "bshl"
-          else if op == ">>=" then "bshr"
-          else if op == ">>>=" then "bshr"
+          if op == "&=" then "_js_band"
+          else if op == "|=" then "_js_bor"
+          else if op == "^=" then "_js_bxor"
+          else if op == "<<=" then "_js_bshl"
+          else if op == ">>=" then "_js_bshr"
+          else if op == ">>>=" then "_js_bshr"
           else "" in
-        if bitop != "" then js_cat([bitop, "(", base, ", ", v, ")"])
+        if bitop != "" then (let _ = box_set(st_lib(st), 1) in js_cat([bitop, "(", base, ", ", v, ")"]))
         else
           let op0 =
             if op == "+=" then "+"
@@ -3726,17 +3775,8 @@ let js_emit_expr(e, ctx, st) =
       let tp = nth(tgt, 2) in
       let isfnproto = tp == "prototype" and nth(tobj, 0) == "id" in
       let nmP = if isfnproto then nth(tobj, 1) else "" in
-      let pfn =
-        if nth(tobj, 0) == "mem" and nth(tobj, 2) == "prototype" then
-          let o2 = nth(tobj, 1) in
-          if nth(o2, 0) == "id" and js_in(nth(ctx, 1), nth(o2, 1)) then nth(o2, 1) else ""
-        else "" in
-      let regpre = if pfn == "" then "" else js_cat(["(let _ = _js_fn_proto_set(", js_emit_expr(["id", pfn], ctx, st), ", _js_proto(\"", js_esc(pfn), "\")) in "]) in
-      let regpost = if pfn == "" then "" else ")" in
       if isfnproto and js_in(nth(ctx, 1), nmP) then
-        /* `Name.prototype = {...}`: `Name.prototype` reads go through
-         * `_js_proto(name)`, so replace that entry instead of setting a
-         * property on the closure. */
+        /* `Name.prototype = {...}` replaces the named prototype entry. */
         js_cat(["(let _v = ", rhs, " in (let _ = _js_proto_put(\"", js_esc(nmP), "\", _v) in _v))"])
       else if isfnproto and js_arity_find(st, nmP) != 0 then
         /* `X.prototype = {...}` for `var X = function(){}`. */
@@ -3747,7 +3787,7 @@ let js_emit_expr(e, ctx, st) =
          * `_js_statics` — the same place member reads and calls consult. */
         js_cat(["(let _v = ", rhs, " in (let _ = _js_static_set(\"", js_esc(nth(tobj, 1)), "\", \"", js_esc(tp), "\", _v) in _v))"])
       else
-        js_cat(["(let _v = ", rhs, " in ", regpre, "(let _ = _js_set(", js_emit_expr(nth(tgt, 1), ctx, st), ", \"", js_esc(nth(tgt, 2)), "\", _v) in _v))", regpost])
+        js_cat(["(let _v = ", rhs, " in (let _ = _js_set(", js_emit_expr(nth(tgt, 1), ctx, st), ", \"", js_esc(nth(tgt, 2)), "\", _v) in _v))"])
     else if t == "idx" then
       let ix2 = nth(tgt, 2) in
       if js_str_lit(ix2) or (nth(ix2, 0) == "id" and js_in(nth(ctx, 4), nth(ix2, 1))) then
@@ -3790,6 +3830,8 @@ let js_emit_expr(e, ctx, st) =
     else if ctag == "id" and nth(callee, 1) == "Symbol" then
       (let _ = box_set(st_lib(st), 1) in
        if len(args) == 0 then "_js_sym(0)" else js_cat(["_js_sym(", js_emit_expr(nth(args, 0), ctx, st), ")"]))
+    else if ctag == "id" and nth(callee, 1) == "Function" then
+      (let _ = box_set(st_lib(st), 1) in js_cat(["_js_dynfn(", js_pack_list(args, ctx, st), ")"]))
     else if ctag == "id" and nth(callee, 1) == "Number" then
       if len(args) == 0 then "0" else js_emit_expr(nth(args, 0), ctx, st)
     else if ctag == "id" and (nth(callee, 1) == "parseInt" or nth(callee, 1) == "parseFloat") then
@@ -3831,7 +3873,7 @@ let js_emit_expr(e, ctx, st) =
       js_cat(["(let ", ob, " = ", oe, " in (let ", kb, " = ", ke,
         " in (let ", ss, " = box_get(_js_this) in (let _ = box_set(_js_this, ", ob,
         ") in (let ", fe, " = _js_chk(_js_idx_get(", ob, ", ", kb,
-        "), \"idx\") in (let ", rr, " = _js_apply(", fe, ", ", packed,
+        "), str_cat(\"idx:\", _js_str(", kb, "))) in (let ", rr, " = _js_apply(", fe, ", ", packed,
         ") in (let _ = box_set(_js_this, ", ss, ") in ", rr, ")))))))"])
     else
       /* `(callee)(args)`. Rest and spread pack when the callee's arity is known.
@@ -4013,7 +4055,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let _ = box_set(st_jslib(st), 1) in
       let te = js_emit_expr(nth(s, 1), ctx2, st) in
       let tid = js_fresh(st, "thr") in
-      js_cat(["(let ", tid, " = ", te, " in (let _ = print(str_cat(\"THROW \", _js_str(", tid, "))) in (let _ = box_set(_js_exc, ", tid, ") in 0)))"])
+      js_cat(["(let ", tid, " = ", te, " in (let _ = box_set(_js_exc, ", tid, ") in 0))"])
     else if tag == "try" then
       let tryXs = nth(s, 1) in
       let cn = nth(s, 2) in
@@ -4197,8 +4239,8 @@ let js_emit_stmts(stmts, ctx, k, st) =
         let defs2 = if superlink == "" then defs else js_cat(["(let _ = ", superlink, " in ", defs, ")"]) in
         let cont = go(rest, vars3, funcs3, strs2, brk2, k2, top) in
         let _ = js_arity_pop(st) in
-        let close = if topc then ")))))" else "))))" in
-        let core = js_cat(["(let ", mm, "(", nth(fb, 0), ") = ", nth(fb, 1), " in (let _ = _js_reg(", mm, ", _js_proto(\"", js_esc(nm), "\")) in ", (if topc then js_cat(["(let _ = box_set(", js_mangle(nm), ", ", mm, ") in "]) else ""), "(let _ = _js_proto_alias(\"", js_esc(nm), "\", ", mm, ") in (let _ = ", defs2, " in ", cont, close]) in
+        let close = if topc then "))))))" else ")))))" in
+        let core = js_cat(["(let ", mm, "(", nth(fb, 0), ") = ", nth(fb, 1), " in (let _ = _js_reg(", mm, ", _js_proto(\"", js_esc(nm), "\")) in (let _ = _js_static_bind(\"", js_esc(nm), "\", ", mm, ") in ", (if topc then js_cat(["(let _ = box_set(", js_mangle(nm), ", ", mm, ") in "]) else ""), "(let _ = _js_proto_alias(\"", js_esc(nm), "\", ", mm, ") in (let _ = ", defs2, " in ", cont, close]) in
         if sp == "" then core
         else
           let pv = js_emit_expr(sup, [vars2, funcs2, retf, retv, strs2, brk2], st) in
@@ -4603,7 +4645,7 @@ let _js_len(v) =
 /* Calling a non-function is reported by the runtime guard (yac_not_fn), which
  * prints `error: not a function: <callee>`; this shim stays a passthrough. */\n" in
     let h1 = if box_get(ufmap) == 1 or box_get(uobj) == 1 or has_browser then "import data.fmap { fmap_new, fmap_get, fmap_put }\n" else "" in
-    let hobj = "import lang.object { obj_new as _js_obj, obj_this as _js_this, obj_exc as _js_exc, obj_fnprops as _js_fnprops, obj_statics as _js_statics, obj_ctors as _js_ctors, obj_gone as _js_gone, obj_acc as _js_acc, obj_acc_put as _js_acc_put, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_keys as _js_keys, obj_del as _js_del, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_unknown, obj_statics_m as _js_statics_m, obj_static_set as _js_static_set, obj_static_acc as _js_static_acc, obj_static_get as _js_static_get, obj_ctor as _js_ctor, obj_reg as _js_reg, obj_find_proto as _js_find_proto, obj_ctor_fn as _js_ctor_fn, obj_fn_proto as _js_fn_proto, obj_fn_proto_set as _js_fn_proto_set, obj_omit as _js_omit }\n" in
+    let hobj = "import lang.object { obj_new as _js_obj, obj_this as _js_this, obj_exc as _js_exc, obj_fnprops as _js_fnprops, obj_statics as _js_statics, obj_ctors as _js_ctors, obj_gone as _js_gone, obj_acc as _js_acc, obj_acc_put as _js_acc_put, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_keys as _js_keys, obj_del as _js_del, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_unknown, obj_statics_m as _js_statics_m, obj_static_set as _js_static_set, obj_static_acc as _js_static_acc, obj_static_get as _js_static_get, obj_ctor as _js_ctor, obj_reg as _js_reg, obj_find_proto as _js_find_proto, obj_ctor_fn as _js_ctor_fn, obj_fn_proto as _js_fn_proto, obj_fn_proto_set as _js_fn_proto_set, obj_omit as _js_omit, obj_static_bind as _js_static_bind }\n" in
     let h2 = if box_get(umath) == 1 then "import num.math { abs, min, max, pow, sqrt, pi, e, sin, cos, exp, log, log2, powf, sign, hypot }\n" else "" in
     let h6 = if box_get(ustrpkg) == 1 then "import text.str { split, starts_with, ends_with, join, trim, find, contains }\n" else "" in
     /* `Object` needs the core-constructor part of the header, and the header
@@ -4612,7 +4654,7 @@ let _js_len(v) =
      * `_js_Object0` ("unbound variable", 2026-10-26). Pre-scan globals. */
     let _ = if js_in(box_get(js_globals), "Object") then box_set(uobj, 1) else 0 in
     let h8 = "" in
-    let h10 = if box_get(ujslib) == 1 then "import lang.jslib { js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite, js_native, js_str_pad, js_str_trim_start, js_str_trim_end, js_install, js_re_test, js_re_exec, js_promise_new, js_promise_of, js_promise_then, js_promise_all, js_await, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_values, js_obj_assign2, js_keys_of }\n" else "" in
+    let h10 = if box_get(ujslib) == 1 then "import lang.jslib { js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite, js_native, js_str_pad, js_str_trim_start, js_str_trim_end, js_install, js_re_test, js_re_exec, js_regex_exec, js_promise_new, js_promise_of, js_promise_then, js_promise_all, js_await, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_values, js_obj_assign2, js_keys_of }\n" else "" in
     let himp =
       let seen = list_new() in
       let rec(i, acc) =
@@ -4647,8 +4689,8 @@ let _js_len(v) =
               else js_cat(["import ", p, " { ", names, " }\n"]) in
             rec(i + 1, js_cat([acc, line])) in
       rec(0, "") in
-    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_reduce, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_ires, _js_gen, _js_proto_alias, _js_pending_add }\n" in
-    let habi = "import lang.jsabi { _js_chk, _js_apply, _js_pre4, _js_pre16, _js_list_cat4 }\n" in
+    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow }\n" in
+    let habi = "import lang.jsabi { _js_chk, _js_chk2, _js_apply, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4 }\n" in
     let hinst = if box_get(uobj) == 1 and box_get(ujslib) == 1 then "let _ = js_install(_js_this, _js_proto) in " else "" in
     let hp =
       if box_get(ubuiltin) == 1 then

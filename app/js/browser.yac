@@ -28,12 +28,7 @@ import data.fmap { fmap_new, fmap_get, fmap_put }
 import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot }
 import os.env { get as env_get }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
-
-/* TEMP diagnostics: name the callee before the runtime rejects it. */
-let _jb_ck(f, t) =
-  let _ = if kind(f) == 6 then 0
-    else print(str_cat("dbg: bad jb callee ", str_cat(t, str_cat(" kind=", str_cat(int_to_str(kind(f)), str_cat(" v=", int_to_str(f))))))) in
-  f
+import lang.jsrt { _js_ctor_proto }
 
 /* Name table: JS global identifier -> stub singleton exported above.
  * Returns "" for names that are not stubbed (lang.js keeps box(0) for those).
@@ -249,7 +244,7 @@ let _ = fmap_put(nth(_js_st_ctx0, 1), "createStereoPanner", fun(...a) -> _js_st_
 let _ = fmap_put(nth(_js_st_ctx0, 1), "createWaveShaper", fun(...a) -> _js_st_node0)
 /* decodeAudioData(buf, ok, err) -> ok(node): let the graph build run. */
 let _ = fmap_put(nth(_js_st_ctx0, 1), "decodeAudioData",
-  fun(...a) -> (if len(a) > 1 and nth(a, 1) != 0 then (_jb_ck(nth(a, 1), "decodeAudioData"))(nth(a, 0)) else 0))
+  fun(...a) -> (if len(a) > 1 and nth(a, 1) != 0 then (nth(a, 1))(nth(a, 0)) else 0))
 let _ = fmap_put(nth(_js_st_ctx0, 1), "resume", _js_st_noop)
 let _ = fmap_put(nth(_js_st_ctx0, 1), "suspend", _js_st_noop)
 let _ = fmap_put(nth(_js_st_ctx0, 1), "close", _js_st_noop)
@@ -280,6 +275,13 @@ let _ = fmap_put(nth(_js_st_win0, 1), "AudioContext", _js_st_ctxC)
 let _ = fmap_put(nth(_js_st_win0, 1), "webkitAudioContext", _js_st_ctxC)
 let _ = fmap_put(nth(_js_st_win0, 1), "XMLHttpRequest", _js_st_xhrC)
 let _ = fmap_put(nth(_js_st_win0, 1), "Audio", _js_st_audioC)
+/* Pixi's CanvasSource.test reads `globalThis.HTMLCanvasElement`; the bare
+ * identifier stub table alone is not enough. */
+let _ = fmap_put(nth(_js_st_win0, 1), "HTMLCanvasElement", _js_st_canvasC)
+let _ = fmap_put(nth(_js_st_win0, 1), "OffscreenCanvas", _js_st_canvasC)
+let _ = fmap_put(nth(_js_st_win0, 1), "CanvasRenderingContext2D", _js_st_ctx2dC)
+let _ = fmap_put(nth(_js_st_win0, 1), "Image", _js_st_imageC)
+let _ = fmap_put(nth(_js_st_win0, 1), "ImageData", _js_st_imagedataC)
 let _ = fmap_put(nth(_js_st_win0, 1), "addEventListener", _js_st_noop)
 let _ = fmap_put(nth(_js_st_win0, 1), "removeEventListener", _js_st_noop)
 let _ = fmap_put(nth(_js_st_win0, 1), "innerWidth", 1024)
@@ -414,6 +416,15 @@ let _dom_drop(kids, c) =
     else (let _ = if nth(kids, i) != c then list_push(nd, nth(kids, i)) else 0 in rec(i + 1)) in
   rec(0)
 
+let _dom_contains(node, c) =
+  if node == c then true
+  else if kind(node) == 2 and len(node) > 1 then
+    (let kids = fmap_get(nth(node, 1), "$kids") in
+     (let n = if kids == 0 then 0 else len(kids) in
+      (let rec(i) = if i >= n then false else if _dom_contains(nth(kids, i), c) then true else rec(i + 1) in
+       rec(0))))
+  else false
+
 let _dom_node(tag, id) =
   let o = ["$o", fmap_new(0)] in
   let _ = fmap_put(nth(o, 1), "$dom", 1) in
@@ -431,8 +442,16 @@ let _dom_node(tag, id) =
     (let _ = fmap_put(nth(o, 1), "$kids", _dom_drop(fmap_get(nth(o, 1), "$kids"), c)) in
      (let _ = _dom_detach(o, c) in
       0))) in
+  let _ = fmap_put(nth(o, 1), "remove", fun(_) ->
+    (let p = fmap_get(nth(o, 1), "$parent") in
+     if p == 0 then 0
+     else
+       (let _ = fmap_put(nth(p, 1), "$kids", _dom_drop(fmap_get(nth(p, 1), "$kids"), o)) in
+        (let _ = _dom_detach(p, o) in
+         (let _ = fmap_put(nth(o, 1), "$parent", 0) in 0))))) in
   let _ = fmap_put(nth(o, 1), "setAttribute", fun(k, v) -> (let _ = fmap_put(nth(o, 1), k, v) in 0)) in
   let _ = fmap_put(nth(o, 1), "getAttribute", fun(k) -> fmap_get(nth(o, 1), k)) in
+  let _ = fmap_put(nth(o, 1), "contains", fun(c) -> _dom_contains(o, c)) in
   let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "textContent", ["$acc",
@@ -688,6 +707,71 @@ let _browser_fill_obj(cid, m, p, color) =
   if p == 0 then 0
   else _browser_fill_rect_cid(cid, m, nth(p, 0), nth(p, 1), nth(p, 2), nth(p, 3), color)
 
+/* Even-odd polygon fill for Canvas2D paths. Pixi's Graphics calls
+ * beginPath/moveTo/lineTo/fill; the old bridge only handled rect()'s
+ * [x,y,w,h] form, so every path fill was a silent no-op. */
+let _browser_ptx(m, pts, i) =
+  _browser_i(_browser_mx(m, nth(nth(pts, i), 0), nth(nth(pts, i), 1)))
+let _browser_pty(m, pts, i) =
+  _browser_i(_browser_my(m, nth(nth(pts, i), 0), nth(nth(pts, i), 1)))
+let _browser_poly_x(m, pts, i, j, y) =
+  let yi = _browser_pty(m, pts, i) in
+  let yj = _browser_pty(m, pts, j) in
+  let xi = _browser_ptx(m, pts, i) in
+  let xj = _browser_ptx(m, pts, j) in
+  if yj == yi then xi
+  else xi + _browser_i((y - yi) * (xj - xi) / (yj - yi))
+let _browser_poly_pass(m, pts, n, y, i, xs) =
+  if i >= n then xs
+  else
+    let j = if i + 1 >= n then 0 else i + 1 in
+    let yi = _browser_pty(m, pts, i) in
+    let yj = _browser_pty(m, pts, j) in
+    let hit = (yi <= y and y < yj) or (yj <= y and y < yi) in
+    let _ = if hit then list_push(xs, _browser_poly_x(m, pts, i, j, y)) else 0 in
+    _browser_poly_pass(m, pts, n, y, i + 1, xs)
+let _browser_poly_sort(xs) =
+  let n = len(xs) in
+  let recgo(p) =
+    if p >= n then xs
+    else
+      let recin(i) =
+        if i >= n - 1 then 0
+        else
+          let a = nth(xs, i) in
+          let b = nth(xs, i + 1) in
+          let _ = if a > b then (let _ = list_set(xs, i, b) in list_set(xs, i + 1, a)) else 0 in
+          recin(i + 1) in
+      let _ = recin(0) in
+      recgo(p + 1) in
+  recgo(0)
+let _browser_poly_spans(cid, xs, y, color, k) =
+  if k + 1 >= len(xs) then 0
+  else
+    let x0 = nth(xs, k) in
+    let x1 = nth(xs, k + 1) in
+    let _ = if x1 > x0 then yui_canvas_fill_rect(cid, x0, y, x1 - x0, 1, color) else 0 in
+    _browser_poly_spans(cid, xs, y, color, k + 2)
+let _browser_poly_miny(m, pts, n, i, best) =
+  if i >= n then best
+  else (let y = _browser_pty(m, pts, i) in _browser_poly_miny(m, pts, n, i + 1, if i == 0 or y < best then y else best))
+let _browser_poly_maxy(m, pts, n, i, best) =
+  if i >= n then best
+  else (let y = _browser_pty(m, pts, i) in _browser_poly_maxy(m, pts, n, i + 1, if i == 0 or y > best then y else best))
+let _browser_poly_y(m, pts, n, y, maxy, cid, color) =
+  if y > maxy then 0
+  else
+    let xs = _browser_poly_sort(_browser_poly_pass(m, pts, n, y, 0, list_new())) in
+    let _ = _browser_poly_spans(cid, xs, y, color, 0) in
+    _browser_poly_y(m, pts, n, y + 1, maxy, cid, color)
+let _browser_fill_poly(cid, m, pts, color) =
+  let n = len(pts) in
+  if n < 3 then 0
+  else
+    let y0 = _browser_poly_miny(m, pts, n, 0, 0) in
+    let y1 = _browser_poly_maxy(m, pts, n, 0, 0) in
+    _browser_poly_y(m, pts, n, y0, y1, cid, color)
+
 let _browser_stroke_pts(cid, m, pts, lw, color) =
   let n = len(pts) in
   let go(i) =
@@ -804,8 +888,10 @@ let _browser_ctx(cv) =
   let _ = fmap_put(nth(o, 1), "quadraticCurveTo", fun(cx, cy, x, y) -> box_set(pp, append(box_get(pp), [[x, y]]))) in
   let _ = fmap_put(nth(o, 1), "bezierCurveTo", fun(c1x, c1y, c2x, c2y, x, y) -> box_set(pp, append(box_get(pp), [[x, y]]))) in
   let _ = fmap_put(nth(o, 1), "fill", fun(_) ->
-    _browser_fill_obj(cid, box_get(mb), box_get(pb),
-      _browser_arga(_browser_color(fmap_get(nth(o, 1), "fillStyle")), fmap_get(nth(o, 1), "globalAlpha")))) in
+    (let color = _browser_arga(_browser_color(fmap_get(nth(o, 1), "fillStyle")), fmap_get(nth(o, 1), "globalAlpha")) in
+     (let p = box_get(pb) in
+      if p != 0 then _browser_fill_obj(cid, box_get(mb), p, color)
+      else _browser_fill_poly(cid, box_get(mb), box_get(pp), color)))) in
   let _ = fmap_put(nth(o, 1), "stroke", fun(_) ->
     (let lw = _browser_i(fmap_get(nth(o, 1), "lineWidth")) in
      _browser_stroke_pts(cid, box_get(mb), box_get(pp), (if lw < 1 then 1 else lw),
@@ -832,6 +918,10 @@ let _browser_ctx(cv) =
 let _browser_canvas(w0, h0) =
   let id = yui_canvas_new(w0, h0) in
   let o = ["$o", fmap_new(0)] in
+  /* Pixi's CanvasSource.test uses `resource instanceof HTMLCanvasElement`;
+   * without the prototype it rejected our canvas and created a second one
+   * for the render target (drawing landed on an offscreen canvas). */
+  let _ = fmap_put(nth(o, 1), "__proto__", _js_ctor_proto(_js_st_canvasC)) in
   let _ = fmap_put(nth(o, 1), "$cvid", id) in
   let _ = fmap_put(nth(o, 1), "$cw", w0) in
   let _ = fmap_put(nth(o, 1), "$ch", h0) in
@@ -863,6 +953,7 @@ let _browser_canvas(w0, h0) =
     fmap_put(nth(r, 1), "bottom", fmap_get(nth(o, 1), "$ch")))) in
   let _ = fmap_put(nth(o, 1), "appendChild", fun(c) -> c) in
   let _ = fmap_put(nth(o, 1), "removeChild", fun(c) -> 0) in
+  let _ = fmap_put(nth(o, 1), "remove", fun(_) -> 0) in
   let _ = fmap_put(nth(o, 1), "setAttribute", fun(k, v) -> 0) in
   let _ = fmap_put(nth(o, 1), "getAttribute", fun(k) -> 0) in
   let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
@@ -934,21 +1025,26 @@ let _browser_present(_) =
  * loop ends. Pixi's CanvasPool allocates small scratch canvases (6x1) before
  * the display canvas, so "first" captured those instead. The YUI screenshot
  * re-renders the layer tree and does not include the native canvas overlay. */
+let _browser_shot_pick(n, i, best, area, abest, aarea, p) =
+  if i >= n then
+    (if abest != 0 then yui_canvas_snapshot(abest, p)
+     else if best != 0 then yui_canvas_snapshot(best, p) else 0)
+  else
+    (let c = nth(_browser_cvlist, i) in
+     (let cid = fmap_get(nth(c, 1), "$cvid") in
+      if cid == 0 then _browser_shot_pick(n, i + 1, best, area, abest, aarea, p)
+      else
+        (let a = fmap_get(nth(c, 1), "$cw") * fmap_get(nth(c, 1), "$ch") in
+         (let at = fmap_get(nth(c, 1), "$attached") in
+          (let abest2 = if at != 0 and a > aarea then cid else abest in
+           (let aarea2 = if at != 0 and a > aarea then a else aarea in
+            (if a > area then _browser_shot_pick(n, i + 1, cid, a, abest2, aarea2, p)
+             else _browser_shot_pick(n, i + 1, best, area, abest2, aarea2, p))))))))
+
 let _browser_shot(_) =
   let p = env_get("YAC_CANVAS_SHOT") in
   if p == 0 then 0
-  else
-    (let n = len(_browser_cvlist) in
-     (let go(i, best, area) =
-        if i >= n then (if best != 0 then yui_canvas_snapshot(best, p) else 0)
-        else
-          (let c = nth(_browser_cvlist, i) in
-           (let cid = fmap_get(nth(c, 1), "$cvid") in
-            if cid == 0 then go(i + 1, best, area)
-            else
-              (let a = fmap_get(nth(c, 1), "$cw") * fmap_get(nth(c, 1), "$ch") in
-               if a > area then go(i + 1, cid, a) else go(i + 1, best, area)))) in
-      go(0, 0, 0)))
+  else (let n = len(_browser_cvlist) in _browser_shot_pick(n, 0, 0, 0, 0, 0, p))
 
 let _browser_frame(_) =
   let _ = _browser_run_load(0) in

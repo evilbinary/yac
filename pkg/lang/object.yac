@@ -1,12 +1,12 @@
 package lang.object
 
-import data.fmap { fmap_new, fmap_get, fmap_put }
+import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 
 export obj_tag, obj_acc_tag, obj_proto_key, obj_unk_key,
   obj_this, obj_exc, obj_fnprops, obj_statics, obj_ctors,
   obj_gone, obj_new, obj_noop, obj_unknown, obj_acc,
   obj_acc_get, obj_acc_set, obj_acc_put, obj_getp, obj_get, obj_setp, obj_set,
-  obj_del, obj_has, obj_keys, obj_proto, obj_proto_put, obj_statics_m, obj_static_set, obj_static_acc, obj_static_get, obj_ctor, obj_reg, obj_find_proto, obj_ctor_fn, obj_fn_proto, obj_fn_proto_set, obj_omit
+  obj_del, obj_has, obj_keys, obj_proto, obj_proto_put, obj_statics_m, obj_static_set, obj_static_acc, obj_static_get, obj_ctor, obj_reg, obj_find_proto, obj_ctor_fn, obj_fn_proto, obj_fn_proto_set, obj_static_bind, obj_fnprops_put, obj_omit
 
 let obj_tag = "$o"
 let obj_acc_tag = "$acc"
@@ -79,11 +79,12 @@ let obj_acc_put(m, k, isget, f) =
 let obj_getp(o, self, k, th) =
   let m = nth(o, 1) in
   let v = fmap_get(m, k) in
-  if v == obj_gone then
-    let p = fmap_get(m, obj_proto_key) in
-    if p == 0 then 0 else obj_getp(p, self, k, th)
-  else if v != 0 then
-    if obj_acc(v) then obj_acc_get(v, self, th) else v
+  if fmap_has(m, k) then
+    if v == obj_gone then
+      let p = fmap_get(m, obj_proto_key) in
+      if p == 0 then 0 else obj_getp(p, self, k, th)
+    else if obj_acc(v) then obj_acc_get(v, self, th)
+    else v
   else
     let p = fmap_get(m, obj_proto_key) in
     if p == 0 then 0 else obj_getp(p, self, k, th)
@@ -112,8 +113,9 @@ let obj_has(o, k) =
     let rec(w) =
       let m = nth(w, 1) in
       let v = fmap_get(m, k) in
-      if v == obj_gone then (let p = fmap_get(m, obj_proto_key) in if p == 0 then false else rec(p))
-      else if v != 0 then true
+      if fmap_has(m, k) then
+        (if v == obj_gone then (let p = fmap_get(m, obj_proto_key) in if p == 0 then false else rec(p))
+         else true)
       else (let p = fmap_get(m, obj_proto_key) in if p == 0 then false else rec(p)) in
     rec(o)
 
@@ -159,9 +161,56 @@ let obj_proto_put(nm, p) =
 let obj_statics_m(_) =
   let m = box_get(obj_statics) in
   if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_statics, x) in x)) else m
+/* Class-declaration statics live under `Name:key` in a global map, but a
+ * dynamic `ext.extension` read sees the constructor closure. Mirror every
+ * static onto that closure's function-property map once the class is bound. */
+let obj_static_binds = box_new()
+let _ = box_set(obj_static_binds, 0)
+let obj_fnprops_put(fn, k, v) =
+  let xs = box_get(obj_fnprops) in
+  let n = if xs == 0 then 0 else len(xs) in
+  let recg(i) =
+    if i >= n then 0
+    else
+      let p = nth(xs, i) in
+      if nth(p, 0) == fn then (let _ = fmap_put(nth(p, 1), k, v) in 1)
+      else recg(i + 1) in
+  if recg(0) == 1 then 0
+  else
+    let x = fmap_new(0) in
+    let _ = fmap_put(x, k, v) in
+    box_set(obj_fnprops, if xs == 0 then [[fn, x]] else cons([fn, x], xs))
+let obj_static_bind(nm, fn) =
+  let m = box_get(obj_static_binds) in
+  let m2 = if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_static_binds, x) in x)) else m in
+  let _ = fmap_put(m2, nm, fn) in
+  /* Copy statics that were set before the class constructor was bound. */
+  let sm = box_get(obj_statics) in
+  if sm == 0 then 0
+  else
+    let vec = nth(sm, 0) in
+    let cap = nth(sm, 2) in
+    let pfx = str_cat(nm, ":") in
+    let pl = str_len(pfx) in
+    let copy(i) =
+      if i >= cap then 0
+      else
+        let e = nth(vec, i) in
+        if e == 0 then copy(i + 1)
+        else
+          let kk = nth(e, 0) in
+          if str_len(kk) >= pl and str_slice(kk, 0, pl) == pfx then
+            let _ = obj_fnprops_put(fn, str_slice(kk, pl, str_len(kk) - pl), nth(e, 1)) in
+            copy(i + 1)
+          else copy(i + 1) in
+    copy(0)
 let obj_static_set(nm, k, v) =
   let m = obj_statics_m(0) in
-  let _ = fmap_put(m, str_cat(nm, str_cat(":", k)), v) in v
+  let _ = fmap_put(m, str_cat(nm, str_cat(":", k)), v) in
+  let bm = box_get(obj_static_binds) in
+  let fn = if bm == 0 then 0 else fmap_get(bm, nm) in
+  let _ = if fn != 0 then obj_fnprops_put(fn, k, v) else 0 in
+  v
 let obj_static_acc(nm, k, isget, f) =
   let key = str_cat(nm, str_cat(":", k)) in
   let m = obj_statics_m(0) in

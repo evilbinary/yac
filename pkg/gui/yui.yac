@@ -77,6 +77,8 @@ let yui_sym(name) = ccall("dlsym", 0, name)
 
 let yui_h = box_new()          /* dlopen handle */
 let _ = box_set(yui_h, 0)
+let yui_cv_h = box_new()       /* optional Canvas2D-only companion library */
+let _ = box_set(yui_cv_h, 0)
 let yui_symc = box_new()       /* sym cache: name -> fn ptr */
 let _ = box_set(yui_symc, 0)
 
@@ -98,6 +100,16 @@ let yui_sym2(name) =
      * symbol up in the module returned by LoadLibraryA. On a Linux build swap
      * this for ccall("dlsym", box_get(yui_h), name). */
     let p = ccall("GetProcAddress", box_get(yui_h), name) in
+    /* The Canvas2D bridge is self-contained and can ship as a separate
+     * libyui_canvas.so when the full yui tree is unavailable. */
+    let p =
+      if p != 0 then p
+      else
+        let ch = box_get(yui_cv_h) in
+        let ch2 =
+          if ch != 0 then ch
+          else (let h = yui_open("app/native/libyui_canvas.so") in (let _ = box_set(yui_cv_h, h) in h)) in
+        if ch2 == 0 then 0 else ccall("GetProcAddress", ch2, name) in
     let _ = if p != 0 then fmap_put(m2, name, p) else 0 in
     p
 

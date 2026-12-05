@@ -565,6 +565,41 @@ static Value prim_list_push(Value *args, int nargs, PrimCtx *ctx) {
     return v_unit();
 }
 
+/* list_trunc(lst, n) -> unit. Sets the length to n (0-filling growth), the
+ * primitive behind JS `arr.length = n` (Pixi's ShapePath clears its
+ * shapePrimitives list this way before rebuilding). */
+static Value prim_list_trunc(Value *args, int nargs, PrimCtx *ctx) {
+    (void)nargs;
+    if (args[0].tag != V_LIST || args[1].tag != V_INT) {
+        ctx->errored = true;
+        strcpy(ctx->errmsg, "list_trunc: expected a list and an integer");
+        return VALUE_NULL;
+    }
+    List *l = args[0].u.l;
+    if (l->cap < 0) {
+        ctx->errored = true;
+        strcpy(ctx->errmsg, "list_trunc: list is immutable");
+        return VALUE_NULL;
+    }
+    int64_t n = args[1].u.i;
+    if (n < 0) n = 0;
+    if (n > l->cap) {
+        int ncap = l->cap ? l->cap : 8;
+        while (ncap < n) ncap *= 2;
+        Value *ni = (Value *)realloc(l->items, (size_t)ncap * sizeof(Value));
+        if (!ni) {
+            ctx->errored = true;
+            strcpy(ctx->errmsg, "list_trunc: out of memory");
+            return VALUE_NULL;
+        }
+        l->items = ni;
+        l->cap = ncap;
+    }
+    for (int64_t i = l->len; i < n; i++) l->items[i] = v_int(0);
+    l->len = (int)n;
+    return v_unit();
+}
+
 /* list_set(lst, i, x) -> unit. Mutates slot i (open-addressing tables). */
 static Value prim_list_set(Value *args, int nargs, PrimCtx *ctx) {
     (void)nargs;
@@ -1352,6 +1387,7 @@ static const Prim PRIMS[] = {
     {"list_new", 1, true, true, prim_list_new},   /* called as list_new(); parser passes unit */
     {"list_push", 2, false, true, prim_list_push},
     {"list_set", 3, false, true, prim_list_set},
+    {"list_trunc", 2, false, true, prim_list_trunc},
     {"list_rev", 1, true, true, prim_reverse},
     {"bytes_put", 3, false, true, prim_bytes_put},
     {"bytes_append", 2, false, true, prim_bytes_append},

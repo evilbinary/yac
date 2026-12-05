@@ -685,7 +685,10 @@ int yui_dom_set_bg(const char* id, const char* hex) {
 extern SDL_Window* window;
 extern SDL_Renderer* renderer;
 
-#define YAC_CANVAS_MAX 8
+/* Pixi's CanvasPool allocates several scratch canvases; 8 slots exhausted
+ * before the display canvas was created, so canvas id 0 made drawing a
+ * no-op. */
+#define YAC_CANVAS_MAX 64
 
 typedef struct {
     int used;

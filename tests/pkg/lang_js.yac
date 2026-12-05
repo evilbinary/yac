@@ -621,4 +621,55 @@ let _ = check("parse_int_radix", "console.log(parseInt('ff',16)); console.log(pa
 let _ = check("zero_int_methods", "let z=0; console.log(z.toString(16)); let r=Math.round(255.4); console.log(r.toString(16));", "0\nff")
 /* Regression: `x !== void 0` must accept a computed numeric zero. Pixi's
  * Color._normalize rejects black when its red channel (0.0) looks undefined. */
-let _ = check("void_undefined_computed", "let z = 0 / 255; let u; console.log(z !== void 0); console.log(u === void 0); console.log(1 !== void 0);", "true\ntrue\ntrue")
+let _ = check("void_undefined_computed", "let z = 0 / 255; let u; console.log(z !== void 0); console.log(u === void 0); console.log(1 !== void 0); let r = Math.round(0); console.log(r !== void 0);", "true\ntrue\ntrue\ntrue")
+/* Regression: a present property whose value is 0 must not look missing. */
+let _ = check("object_zero_prop", "let o={r:0}; console.log(o.r !== void 0); console.log(o.hasOwnProperty('r')); let p={r:0.0}; console.log(p.r !== void 0);", "true\ntrue\ntrue")
+let _ = check("object_zero_shadow", "function F(){ this.r=7; } F.prototype.r=9; let o=new F(); o.r=0; console.log(o.r);", "0")
+/* Regression: new Function returns a callable capability probe, so Pixi's
+ * unsafeEvalSupported() passes without a real eval implementation. */
+let _ = check("dyn_function_probe", "let f = new Function('a','b','return a[b] === arguments[2];'); console.log(typeof f); console.log(f({a:'b'}, 'a', 'b') === true);", "function\ntrue")
+/* Regression: instanceof must follow the prototype chain (Pixi Color copies). */
+let _ = check("instanceof_basic", "class A { } class B extends A { } let b = new B(); let a = new A(); console.log(b instanceof B); console.log(b instanceof A); console.log(a instanceof B);", "true\ntrue\nfalse")
+let _ = check("instanceof_classexpr", "const C = class { }; const c = new C(); console.log(c instanceof C);", "true")
+/* Typed-array style set(target, offset) used by Pixi's Color components. */
+let _ = check("array_set_from", "let src=[7,8,9]; let dst=[0,0,0,0,0]; function f(x){ x.set(src,1); } f(dst); console.log(dst[1]); console.log(dst[3]); console.log(dst[0]);", "7\n9\n0")
+/* Regression: `.call` arguments use the caller's `this`, not the new thisArg.
+ * Pixi's `resource.on.call(resource, "change", this.onResourceChange, this)`
+ * used to read onResourceChange from the resource instead of the BindGroup. */
+let _ = check("fn_call_arg_this", "let o={x:1,m:function(v){return v+this.x;}}; let p={x:9,run:function(){return o.m.call({x:100}, this.x);}}; console.log(p.run());", "109")
+let _ = check("fn_apply_arg_this", "let o={x:1,m:function(v){return v+this.x;}}; let p={x:9,run:function(){return o.m.apply({x:100}, [this.x]);}}; console.log(p.run());", "109")
+/* Regression: `new this.Ctor()` must construct from the current this, not a
+ * bogus global named `this` (Pixi Pool.get did exactly this). */
+let _ = check("new_member_this", "function C(){ this.a=1; } C.prototype.m=function(){ return 2; }; let o={ C: C }; function f(){ return new this.C(); } let x=f.call(o); console.log(typeof x.m); console.log(x.m());", "function\n2")
+/* Regression: a[n++] = x must grow an empty array (Pixi InstructionSet.add). */
+let _ = check("idx_grow", "let a=[]; let i=0; a[i++]=7; console.log(a[0]); let b=[]; b[3]=9; console.log(b[3]); console.log(b.length);", "7\n9\n4")
+/* Regression: array method names on non-arrays are ordinary methods. Pixi's
+ * GraphicsContext.fill was compiled to _js_arr_fill and drew nothing. */
+let _ = check("array_name_method", "class C { fill(x){ return x + 1; } push(v){ return v * 2; } } let c = new C(); console.log(c.fill(1)); console.log(c.push(3)); let a = []; a.push(4); a.fill(9); console.log(a[0]);", "2\n6\n9")
+/* Regression: arrows capture `this` lexically (Pixi _addRunners forEach). */
+let _ = check("arrow_this", "let r = { ks: [], add(...xs){ xs.forEach((x) => { this.ks.push(x); }); } }; r.add('a','b','c'); console.log(r.ks.join(',')); let o = { v: 5, f: function(){ return [1].map((x) => this.v + x)[0]; } }; console.log(o.f());", "a,b,c\n6")
+/* Regression: global exec advances past zero-length matches. */
+let _ = check("regex_global_empty", "let r = /a*/g; let s = 'bb'; let n = 0; let m = r.exec(s); while (m !== null) { n = n + 1; m = r.exec(s); } console.log(n);", "3")
+/* Regression: slice() with no end copies the whole array (GraphicsPath.clone). */
+let _ = check("array_slice_default", "let a=[1,2,3]; let b=a.slice(); console.log(b.length); b[0]=9; console.log(a[0]); let c=a.slice(1); console.log(c.length); console.log(c[0]);", "3\n1\n2\n2")
+/* Regression: array callbacks receive (value, index, array). */
+let _ = check("array_cb_args", "let a=[1,2,2,3]; let b=a.filter((v,i,arr)=>arr.indexOf(v)===i); console.log(b.join(',')); let c=a.map((v,i)=>v+i); console.log(c.join(','));", "1,2,3\n1,3,4,6")
+/* Regression: bit ops coerce floats like JS ToInt32 (Color._refreshInt). */
+let _ = check("bit_float", "let r = 255 / 255; let g = 0 / 255; console.log(((r * 255 << 16) + (g * 255 << 8)) | 0); console.log((r * 255 << 16) >>> 0);", "16711680\n16711680")
+/* Regression: `.bind` on a plain object is its own method, not
+ * Function.prototype.bind (Pixi GlobalUniformSystem.bind never ran, so the
+ * world transform stayed zero). */
+let _ = check("object_bind_method", "class C { constructor(){ this.v=0; } bind(o){ this.v=o.a; return this.v+1; } } let c=new C(); console.log(c.bind({a:7})); console.log(c.v); function f(x){ return x+1; } let g=f.bind(null, 4); console.log(g());", "8\n7\n5")
+/* Regression: assigning arr.length truncates/grows (ShapePath rebuild). */
+let _ = check("array_set_length", "let a=[1,2,3]; a.length=1; console.log(a.length); console.log(a[0]); a.length=3; console.log(a.length); console.log(a[2]); a.length=0; console.log(a.length);", "1\n1\n3\n0\n0")
+/* Regression: every/some dispatch with (value, index, array). */
+let _ = check("array_every_some", "let a=[2,4,6]; console.log(a.every((v)=>v%2===0)); console.log(a.every((v)=>v<5)); console.log(a.some((v,i,arr)=>i===2 && arr[0]===2)); console.log(a.some((v)=>v>9));", "true\nfalse\ntrue\nfalse")
+/* Regression: a local binding shadows a same-named class/function, so
+ * `c.m()` must be an instance call (ClojureScript's c._set_opts). */
+let _ = check("shadow_class_static", "class C { static m(){ return 1; } } function f(C){ return C.m(); } console.log(f({ m: function(){ return 3; } })); console.log(C.m()); class c { static s(){ return 5; } } function g(c){ return c.s(); } console.log(g({ s: function(){ return 7; } })); console.log(c.s());", "3\n1\n7\n5")
+/* Regression: `new F()` after `F.prototype.m = ...` on a function declaration
+ * must see the same prototype object (ClojureScript constructors). */
+let _ = check("function_ctor_proto", "function F(){ this.x=1; } F.prototype.m=function(){ return this.x+1; }; let f=new F(); console.log(f.m()); console.log(f instanceof F);", "2\ntrue")
+/* Regression: `var h=F.prototype; h.m=...` followed by `F.prototype.n=...`
+ * must keep m (ClojureScript's global protocol loop overwrote prototypes). */
+let _ = check("prototype_keep_methods", "function F(){} var h=F.prototype; h.m=function(){ return 1; }; F.prototype.n=function(){ return 2; }; let f=new F(); console.log(f.m()); console.log(f.n());", "1\n2")
