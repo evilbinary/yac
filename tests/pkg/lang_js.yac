@@ -685,3 +685,5 @@ let _ = check("var_in_switch", "var v='outer'; function f(x){ switch(x){ case 1:
  * `arr.length = n` create holes; iteration methods skip them. ClojureScript
  * `(map deref (object-array n))` used to call deref(nil) and throw IDeref. */
 let _ = check("array_holes", "let a=new Array(3); let n=0; a.forEach(function(v){ n=n+1; }); console.log(n); console.log(a.length); console.log(a.join(',')); let b=[]; b.length=2; let m=0; b.map(function(v){ m=m+1; }); console.log(m); console.log(b.join(','));", "0\n3\n,,\n0\n,")
+/* Regression: reduce(f) without an initial accumulator starts at element 0. */
+let _ = check("array_reduce_no_init", "console.log(['a','b','c'].reduce(function(x,y){ return x+y; })); console.log([{v:1},{v:2}].reduce(function(acc,x){ return acc.v+x.v; }).v);", "abc\n3")

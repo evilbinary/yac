@@ -11,7 +11,7 @@
 package lang.jsrt
 export _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat,
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
-  _js_arr_reduce, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
+  _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter,
   _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow
 import text.str {find, trim, starts_with, ends_with}
@@ -239,13 +239,22 @@ let _js_arr_each(a, f) = let a = _js_unwrap(a) in
                   else (_js_ck(f, "arr.each"))(nth(a, i), i, a) in rec(i + 1)) in
   rec(0)
 
-let _js_arr_reduce(a, f, init) = let a = _js_unwrap(a) in
-  let n = len(a) in
+let _js_arr_reduce_from(a, f, start, acc0, n) =
   let rec(i, acc) =
     if i >= n then acc
     else if _js_is_hole(nth(a, i)) then rec(i + 1, acc)
     else rec(i + 1, (_js_ck(f, "arr.reduce"))(acc, nth(a, i), i, a)) in
-  rec(0, init)
+  rec(start, acc0)
+let _js_arr_reduce(a, f, init) = let a = _js_unwrap(a) in
+  _js_arr_reduce_from(a, f, 0, init, len(a))
+/* `reduce(f)` without an initial value starts from the first present
+ * element; using 0 as the accumulator made deref-style reducers see nil. */
+let _js_arr_reduce0(a, f) = let a = _js_unwrap(a) in
+  let n = len(a) in
+  let recfirst(i) = if i >= n then n else if _js_is_hole(nth(a, i)) then recfirst(i + 1) else i in
+  let st = recfirst(0) in
+  if st >= n then 0
+  else _js_arr_reduce_from(a, f, st + 1, nth(a, st), n)
 
 let _js_arr_join(a, sep) = let a = _js_unwrap(a) in
   let n = len(a) in
@@ -405,7 +414,7 @@ let _js_arr_getp(o, k) =
   else if k == "forEach" then fun(f) -> _js_arr_each(o, f)
   else if k == "every" then fun(f) -> _js_arr_every(o, f)
   else if k == "some" then fun(f) -> _js_arr_some(o, f)
-  else if k == "reduce" then fun(f, init) -> _js_arr_reduce(o, f, init)
+  else if k == "reduce" then fun(...args) -> (if len(args) >= 2 then _js_arr_reduce(o, nth(args, 0), nth(args, 1)) else _js_arr_reduce0(o, nth(args, 0)))
   else if k == "join" then fun(sep) -> _js_arr_join(o, sep)
   else if k == "concat" then fun(b) -> _js_arr_concat(o, b)
   else if k == "sort" then fun(f) -> _js_arr_sort(o, f)
