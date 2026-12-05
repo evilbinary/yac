@@ -9,7 +9,7 @@
  * `_js_str_replace` needs text.str.find, so this package pulls text.str. */
 
 package lang.jsrt
-export _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat,
+export _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat,
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter,
@@ -138,6 +138,13 @@ let _js_bor(a, b) = bor(_js_bi(a), _js_bi(b))
 let _js_bxor(a, b) = bxor(_js_bi(a), _js_bi(b))
 let _js_bshl(a, b) = bshl(_js_bi(a), _js_bi(b))
 let _js_bshr(a, b) = bshr(_js_bi(a), _js_bi(b))
+/* JS relational comparison never compares object pointers. A keyword/list
+ * passed to `get`'s array fast path must not look like a numeric index. */
+let _js_rel_obj(v) = kind(v) == 2 or kind(v) == 5 or kind(v) == 6
+let _js_lt(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else a < b
+let _js_le(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else a <= b
+let _js_gt(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else a > b
+let _js_ge(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else a >= b
 
 let _js_char_at(s, i) = str_chr(str_ref(s, i))
 
