@@ -2384,17 +2384,13 @@ let js_emit_invoke(cf, callee, args, ctx, st) =
   let spread = js_has_spread(args) in
   let has = if info == 0 then 0 else nth(info, 2) in
   if has == 0 and spread == false then
-    /* Never emit `(expr)(a, b)`: LIR resolves the callee of a call-of-a-call
-     * by NAME (the lifted closure's proc name), which for a captured proc
-     * meant ycall with arg0 == 0 and a crash on [r13+..]. _js_apply takes the
-     * callee as an ordinary value and unpacks the packed list. */
-    /* Bind the callee to a fresh LOCAL first. `(expr)(a, b)` is a call of a
-     * call, and LIR resolves that callee by NAME: it picked the lifted
-     * closure's proc name and ycall'ed a captured proc with arg0 == 0
-     * (2026-10-26, rest params + class getters crashed on [r13+..]). A local
-     * binding is in Gamma, so the call becomes a plain icall on the value. */
-    let cf3 = js_fresh(st, "cf") in
-    js_cat(["(let ", cf3, " = ", cf2, " in ", cf3, "(", js_plain_args(args, ctx, st), "))"])
+    /* Evaluate arguments left-to-right before the call. The native call ABI
+     * evaluates positional arguments right-to-left, so a direct
+     * `f(inc(), inc())` ran the side effects in reverse order. Packing first
+     * (list_push left-to-right) also keeps call-of-a-call callees off LIR's
+     * name-based ycall path. */
+    let _ = box_set(st_lib(st), 1) in
+    js_cat(["_js_apply(", cf2, ", ", js_pack_list(args, ctx, st), ")"])
   else if info == 0 then
     let _ = box_set(st_lib(st), 1) in
     js_cat(["_js_apply(", cf2, ", ", js_pack_list(args, ctx, st), ")"])

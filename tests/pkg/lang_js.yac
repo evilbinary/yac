@@ -737,3 +737,7 @@ let _ = check("class_same_name_parent", "class Base { b(){ return 3; } } functio
  * from another module scope. `p.nextTick` used to compile to
  * _js_static_get("p", "nextTick") and returned 0 (process polyfill/Howler). */
 let _ = check("static_name_scope", "function m(){ class p { static x(){ return 1; } } return p; } m(); var p = { nextTick: function(){ return 7; } }; console.log(p.nextTick()); console.log(p.nextTick !== void 0);", "7\ntrue")
+/* Regression: positional call arguments are evaluated left-to-right. The
+ * native ABI evaluates them right-to-left, so `show(inc(), inc(), inc())`
+ * observed 3 2 1. Pack the argument list before the call. */
+let _ = check("call_arg_order", "var n=0; function inc(){ n=n+1; return n; } function show(a,b,c){ console.log(a); console.log(b); console.log(c); } show(inc(),inc(),inc());", "1\n2\n3")
