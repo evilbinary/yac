@@ -3714,9 +3714,19 @@ let js_emit_expr(e, ctx, st) =
     if box_get(js_stream_box) != 0 then "fun (_) -> 0"
     else
       let fk = if len(e) > 4 then nth(e, 4) else "" in
-      let fb = js_func_body(nth(e, 2), nth(e, 3), ctx, st, fk) in
+      let arrow = len(e) > 5 and nth(e, 5) == "arrow" in
+      let nm = nth(e, 1) in
+      let nb = if nm == "" or arrow then "" else js_fresh(st, js_mangle(nm)) in
+      let ctxF =
+        if nb == "" then ctx
+        else [cons([nm, nb], nth(ctx, 0)), nth(ctx, 1), nth(ctx, 2), nth(ctx, 3), nth(ctx, 4), nth(ctx, 5)] in
+      let fb = js_func_body(nth(e, 2), nth(e, 3), ctxF, st, fk) in
       let fe = js_wrap_fun(fb) in
-      if len(e) > 5 and nth(e, 5) == "arrow" then js_cat(["_js_arrow(", fe, ")"]) else fe
+      if arrow then js_cat(["_js_arrow(", fe, ")"])
+      else if nb == "" then fe
+      else
+        let fv = js_fresh(st, "fv") in
+        js_cat(["(let ", nb, " = box_new() in (let ", fv, " = ", fe, " in (let _ = box_set(", nb, ", ", fv, ") in ", fv, ")))"])
   else if tag == "new" then
     let inner = nth(e, 1) in
     let is_call = nth(inner, 0) == "call" in

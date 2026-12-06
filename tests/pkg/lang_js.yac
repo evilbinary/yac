@@ -741,3 +741,7 @@ let _ = check("static_name_scope", "function m(){ class p { static x(){ return 1
  * native ABI evaluates them right-to-left, so `show(inc(), inc(), inc())`
  * observed 3 2 1. Pack the argument list before the call. */
 let _ = check("call_arg_order", "var n=0; function inc(){ n=n+1; return n; } function show(a,b,c){ console.log(a); console.log(b); console.log(c); } show(inc(),inc(),inc());", "1\n2\n3")
+/* Regression: the name of a named function expression is local to its own
+ * body. Howler's audio loader uses `function c(b){ ... c(dd(d)) ... }`; the
+ * recursive `c` used to resolve to a global `v_c` and crash at 0. */
+let _ = check("named_funexpr_recursion", "var f = function c(b){ return b === 0 ? 7 : c(b - 1); }; console.log(f(3));", "7")
