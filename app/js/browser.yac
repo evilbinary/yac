@@ -432,6 +432,18 @@ let _dom_node(tag, id) =
   let _ = fmap_put(nth(o, 1), "$tag", tag) in
   let _ = fmap_put(nth(o, 1), "$kids", list_new()) in
   let _ = fmap_put(nth(o, 1), "$parent", 0) in
+  let nt = if tag == "#document" then 9 else if tag == "#text" then 3 else 1 in
+  let _ = fmap_put(nth(o, 1), "nodeType", nt) in
+  let _ = fmap_put(nth(o, 1), "nodeName", tag) in
+  let _ = fmap_put(nth(o, 1), "tagName", tag) in
+  let _ = fmap_put(nth(o, 1), "namespaceURI", "http://www.w3.org/1999/xhtml") in
+  let _ = fmap_put(nth(o, 1), "ownerDocument", if tag == "#document" then o else box_get(_dom_rootnode)) in
+  let st = ["$o", fmap_new(0)] in
+  let _ = fmap_put(nth(st, 1), "setProperty", fun(k, v) -> (let _ = fmap_put(nth(st, 1), k, v) in 0)) in
+  let _ = fmap_put(nth(st, 1), "removeProperty", fun(k) -> (let _ = fmap_put(nth(st, 1), k, "") in 0)) in
+  let _ = fmap_put(nth(o, 1), "style", st) in
+  let _ = fmap_put(nth(o, 1), "childNodes", fmap_get(nth(o, 1), "$kids")) in
+  let _ = fmap_put(nth(o, 1), "children", fmap_get(nth(o, 1), "$kids")) in
   let _ = fmap_put(nth(o, 1), "appendChild", fun(c) ->
     (let kids = fmap_get(nth(o, 1), "$kids") in
      (let _ = list_push(kids, c) in
@@ -470,6 +482,7 @@ let _dom_document(_) =
   if r != 0 then r
   else
     let n = _dom_node("#document", "app") in
+    let _ = fmap_put(nth(n, 1), "ownerDocument", n) in
     let _ = box_set(_dom_rootnode, n) in
     n
 
@@ -977,7 +990,15 @@ let _browser_image(_) =
 
 let _browser_create_element(tag) =
   if tag == "canvas" then _browser_canvas(300, 150)
-  else _dom_node(tag, _dom_seqnext(0))
+  else
+    let o = _dom_node(tag, _dom_seqnext(0)) in
+    if tag == "style" then
+      (let _ = fmap_put(nth(o, 1), "insertRule", fun(...a) -> 0) in
+       (let _ = fmap_put(nth(o, 1), "deleteRule", fun(...a) -> 0) in
+        (let _ = fmap_put(nth(o, 1), "cssRules", list_new()) in
+         (let _ = fmap_put(nth(o, 1), "sheet", o) in
+          (let _ = fmap_put(nth(o, 1), "type", "text/css") in o)))))
+    else o
 
 let _browser_listen(t, cb) =
   if t == "load" or t == "DOMContentLoaded" then

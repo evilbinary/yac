@@ -698,3 +698,38 @@ let _ = check("var_in_switch", "var v='outer'; function f(x){ switch(x){ case 1:
 let _ = check("array_holes", "let a=new Array(3); let n=0; a.forEach(function(v){ n=n+1; }); console.log(n); console.log(a.length); console.log(a.join(',')); let b=[]; b.length=2; let m=0; b.map(function(v){ m=m+1; }); console.log(m); console.log(b.join(','));", "0\n3\n,,\n0\n,")
 /* Regression: reduce(f) without an initial accumulator starts at element 0. */
 let _ = check("array_reduce_no_init", "console.log(['a','b','c'].reduce(function(x,y){ return x+y; })); console.log([{v:1},{v:2}].reduce(function(acc,x){ return acc.v+x.v; }).v);", "abc\n3")
+/* Regression: Object.prototype.hasOwnProperty exists on plain objects,
+ * arrays, strings and functions. React module init called
+ * `props.hasOwnProperty(name)` on an object literal; the method was 0, the
+ * thrown error stayed pending in _js_exc and React.version never appeared. */
+let _ = check("has_own_property", "let o={a:1,z:0}; console.log(o.hasOwnProperty('a')); console.log(o.hasOwnProperty('z')); console.log(o.hasOwnProperty('b')); function C(){} C.prototype.p=1; let c=new C(); c.q=2; console.log(c.hasOwnProperty('q')); console.log(c.hasOwnProperty('p'));", "true\ntrue\nfalse\ntrue\nfalse")
+let _ = check("has_own_property_kinds", "let a=[1]; a.length=3; console.log(a.hasOwnProperty(0)); console.log(a.hasOwnProperty(1)); console.log(a.hasOwnProperty('length')); console.log('abc'.hasOwnProperty(1)); console.log('abc'.hasOwnProperty(3)); function f(){} f.x=0; console.log(f.hasOwnProperty('x')); console.log(f.hasOwnProperty('y'));", "true\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse")
+/* Regression: a parameter defaulted with a boolean expression (`c=!1`) is
+ * statically boolean, so `typeof c === "boolean"` must not call _js_typeof
+ * on its numeric 0/1 representation. shadow-cljs' lru() validator rejected
+ * its own default resetTtl here and aborted Howler/React module init. */
+let _ = check("typeof_bool_default", "function lru(p=1000,f=0,c=!1){ if(typeof c !== 'boolean') throw new Error('bad'); return [c, typeof c]; } console.log(lru()[1]); console.log(lru(1,2,false)[0]); console.log(lru(1,2,true)[0]);", "boolean\nfalse\ntrue")
+/* Regression: Array.prototype.reduce reached through a variable/member call
+ * must still pack its (callback, initial) arguments. The runtime reduce method
+ * is a rest function; plain _js_apply passed it only the first arg, so the
+ * callback became 0 and Pixi's WebGPU struct parser silently returned no
+ * members. Literal `[..].reduce(...)` is inlined by the translator and did
+ * not cover this path. */
+let _ = check("array_reduce_method_args", "let a=[1,2,3]; function add(x,y){ return x+y; } console.log(a.reduce(add,10)); console.log(a.reduce(add)); console.log(a.reduce((x,y)=>x+y,0)); let b=[]; b.push(4); b.push(5); console.log(b.reduce(function(x,y){ return x*10+y; }));", "16\n6\n6\n45")
+/* Regression: class declarations in different module scopes routinely reuse
+ * the same minified name (`p`, `r`, ...). Prototypes are keyed by constructor
+ * identity now, not by `_js_proto("p")`, so one module's mixin cannot land on
+ * another module's same-named class. Pixi's Container mixin (_setWidth) was
+ * written to a shared "p"/"X" prototype while Text instances used another. */
+let _ = check("class_proto_name_collision", "class Base { set width(v){ this._setWidth(v,10); } } function m1(){ class p extends Base {} return p; } function m2(){ class p extends Base { q(){ return 3; } } return p; } var A=m1(), B=m2(); Object.defineProperties(A.prototype, Object.getOwnPropertyDescriptors({_setWidth(k,l){ this.w=k/l; }})); var a=new A(); a.width=50; var b=new B(); console.log(a.w); console.log(a._setWidth === void 0); console.log(typeof b.q); console.log(b._setWidth === void 0);", "5\nfalse\nfunction\ntrue")
+/* Regression: `new F()` must not be registered in the global name->pending
+ * map once F's own prototype is known. A later unrelated class with the same
+ * minified name (`p`) used to flush every pending "p" instance and replace
+ * BigPool's prototype, losing all its methods. */
+let _ = check("new_no_pending_name_collision", "function m1(){ function p(){ this.x=1; } p.prototype.g=function(){ return 2; }; return new p(); } function m2(){ class p { q(){ return 3; } } return p; } var a=m1(); var B=m2(); console.log(a.g()); console.log(a.x); var b=new B(); console.log(b.q());", "2\n1\n3")
+/* Regression: static getters receive the class as `this` and are readable as
+ * values. Pixi's Point.shared and many singleton accessors use this. */
+let _ = check("class_static_getter", "class C { static get x(){ return 7; } static set x(v){ this.y=v; } } console.log(C.x);", "7")
+/* Regression: two same-named classes in different module scopes must not
+ * rewrite each other's prototype parent link. */
+let _ = check("class_same_name_parent", "class Base { b(){ return 3; } } function m1(){ class A extends Base { a(){ return 1; } } return A; } function m2(){ class A extends Base { c(){ return 2; } } return A; } var A1=m1(); var A2=m2(); var x=new A1(); var y=new A2(); console.log(x.b()); console.log(x.a()); console.log(y.b()); console.log(y.c());", "3\n1\n3\n2")

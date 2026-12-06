@@ -4,7 +4,7 @@ import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 
 export obj_tag, obj_acc_tag, obj_proto_key, obj_unk_key,
   obj_this, obj_exc, obj_fnprops, obj_statics, obj_ctors,
-  obj_gone, obj_new, obj_noop, obj_unknown, obj_acc,
+  obj_gone, obj_rest_put, obj_rest_get, obj_new, obj_noop, obj_unknown, obj_acc,
   obj_acc_get, obj_acc_set, obj_acc_put, obj_getp, obj_get, obj_setp, obj_set,
   obj_del, obj_has, obj_keys, obj_proto, obj_proto_put, obj_statics_m, obj_static_set, obj_static_acc, obj_static_get, obj_ctor, obj_reg, obj_find_proto, obj_ctor_fn, obj_fn_proto, obj_fn_proto_set, obj_static_bind, obj_fnprops_put, obj_omit
 
@@ -22,12 +22,29 @@ let obj_fnprops = box_new()
 let obj_statics = box_new()
 let obj_ctors = box_new()
 let obj_gone = box_new()
+let obj_rest_marks = box_new()
 let _ = box_set(obj_this, 0)
 let _ = box_set(obj_exc, 0)
 let _ = box_set(obj_fnprops, 0)
 let _ = box_set(obj_statics, 0)
 let _ = box_set(obj_ctors, 0)
-let obj_init_gone = box_set(obj_gone, 0)
+let _ = box_set(obj_gone, 0)
+let _ = box_set(obj_rest_marks, 0)
+
+/* Mark a function whose last parameter is a rest list. `n` is nfixed+1;
+ * 0 means a plain positional function. Used by dynamic call/apply so a
+ * rest function receives its tail as one list instead of spread args. */
+let obj_rest_get(fn) =
+  let rec(xs) =
+    if xs == 0 or xs == [] then 0
+    else if nth(nth(xs, 0), 0) == fn then nth(nth(xs, 0), 1)
+    else rec(tail(xs)) in
+  rec(box_get(obj_rest_marks))
+let obj_rest_put(fn, n) =
+  if obj_rest_get(fn) != 0 then 0
+  else
+    let xs = box_get(obj_rest_marks) in
+    box_set(obj_rest_marks, if xs == 0 then [[fn, n]] else cons([fn, n], xs))
 
 let obj_new(proto) =
   let m = fmap_new(0) in
@@ -237,7 +254,13 @@ let obj_static_acc(nm, k, isget, f) =
 let obj_static_get(nm, k) =
   let m = box_get(obj_statics) in
   if m == 0 then 0
-  else (let v = fmap_get(m, str_cat(nm, str_cat(":", k))) in if obj_acc(v) then obj_acc_get(v, 0, 0) else v)
+  else
+    (let v = fmap_get(m, str_cat(nm, str_cat(":", k))) in
+     if obj_acc(v) then
+       (let bm = box_get(obj_static_binds) in
+        let fn = if bm == 0 then 0 else fmap_get(bm, nm) in
+        obj_acc_get(v, fn, obj_this))
+     else v)
 let obj_ctor(fn, proto) =
   let o = obj_new(0) in
   let _ = fmap_put(nth(o, 1), "$ctor", fn) in

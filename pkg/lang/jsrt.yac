@@ -15,9 +15,9 @@ export _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter,
   _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow
 import text.str {find, trim, starts_with, ends_with}
-import data.fmap { fmap_get, fmap_new, fmap_put }
+import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
 import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
-import lang.jsabi { _js_chk, _js_apply, _js_pre4, _js_pre32, _js_list_cat4 }
+import lang.jsabi { _js_chk, _js_apply, _js_rest_fn, _js_pre4, _js_pre32, _js_list_cat4 }
 import num.math { ftoi }
 
 /* Callback guards are passthroughs; a non-function is reported by the
@@ -190,6 +190,37 @@ let _js_arr_slice(a, s0, e0) =
 let _js_hole = ["$hole"]
 let _js_is_hole(v) = kind(v) == 2 and len(v) > 0 and nth(v, 0) == "$hole"
 let _js_arr_read(a, i) = (let v = nth(a, i) in if _js_is_hole(v) then 0 else v)
+
+/* Own-property test for every JS value kind. Arrays and strings expose their
+ * numeric indices; functions expose their property table and the standard
+ * own names. A present-but-0 value is still an own property. */
+let _js_hidx(k) =
+  if kind(k) != 3 then 0 - 1
+  else (let n = str_len(k) in
+        let rec(i, acc) =
+          if i >= n then acc
+          else (let c = str_ref(k, i) in
+                if c >= 48 and c <= 57 then rec(i + 1, acc * 10 + (c - 48)) else (0 - 1)) in
+        let v = rec(0, 0) in if v < 0 then 0 - 1 else v)
+let _js_hprops(f) =
+  let xs = box_get(_js_fnprops) in
+  let n = if xs == 0 then 0 else len(xs) in
+  let rec(i) = if i >= n then 0 else (let p = nth(xs, i) in (if nth(p, 0) == f then nth(p, 1) else rec(i + 1))) in
+  rec(0)
+let _js_hasown(o, k0) =
+  let k = if is_int(k0) then int_to_str(k0) else k0 in
+  if o == 0 then false
+  else if kind(o) == 3 then
+    (if k == "length" then true
+     else (let i = _js_hidx(k) in i >= 0 and i < str_len(o)))
+  else if kind(o) == 5 or (kind(o) == 2 and len(o) > 0 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" and nth(o, 0) != "$proxy") then
+    (if k == "length" then true
+     else (let i = _js_hidx(k) in i >= 0 and i < len(o) and not _js_is_hole(nth(o, i))))
+  else if kind(o) == 6 then
+    (if k == "length" or k == "name" or k == "prototype" then true
+     else (let m = _js_hprops(o) in m != 0 and fmap_has(m, k)))
+  else if is_int(o) or kind(o) == 0 or kind(o) == 7 then false
+  else (k != "__proto__" and fmap_has(nth(o, 1), k))
 
 let _js_arr_index(a, x) = let a = _js_unwrap(a) in
   let n = len(a) in
@@ -421,13 +452,14 @@ let _js_arr_getp(o, k) =
   else if k == "forEach" then fun(f) -> _js_arr_each(o, f)
   else if k == "every" then fun(f) -> _js_arr_every(o, f)
   else if k == "some" then fun(f) -> _js_arr_some(o, f)
-  else if k == "reduce" then fun(...args) -> (if len(args) >= 2 then _js_arr_reduce(o, nth(args, 0), nth(args, 1)) else _js_arr_reduce0(o, nth(args, 0)))
+  else if k == "reduce" then _js_rest_fn(fun(...args) -> (if len(args) >= 2 then _js_arr_reduce(o, nth(args, 0), nth(args, 1)) else _js_arr_reduce0(o, nth(args, 0))), 1)
   else if k == "join" then fun(sep) -> _js_arr_join(o, sep)
   else if k == "concat" then fun(b) -> _js_arr_concat(o, b)
   else if k == "sort" then fun(f) -> _js_arr_sort(o, f)
   else if k == "find" then fun(f) -> _js_arr_find(o, f)
   else if k == "findIndex" then fun(f) -> _js_arr_findindex(o, f)
   else if k == "fill" then fun(v, s, e) -> _js_arr_fill(o, v, s, e)
+  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
   else 0
 /* r < 0 counts from the end, then clamps to [0, n]. */
 let _js_sidx(i, n) =
@@ -474,6 +506,7 @@ let _js_str_getp(s, k) =
   else if k == "concat" then fun(a) -> str_cat(s, a)
   else if k == "padStart" then fun(n, p) -> _js_str_pad(s, n, p, true)
   else if k == "padEnd" then fun(n, p) -> _js_str_pad(s, n, p, false)
+  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(s, kk)
   else _js_fn_noop
 let _js_fnprops_find(o) =
   let xs = box_get(_js_fnprops) in
@@ -509,11 +542,13 @@ let _js_fn_getp(f, k) =
   else if k == "toString" then fun() -> "function"
   else if k == "prototype" then _js_fnproto_early(f)
   else if k == "name" then ""
+  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(f, kk)
   else 0
 let _js_obj_getp(o, self, k) =
   let v = _js_obj_getp0(o, self, k, _js_this) in
   /* Presence, not truthiness: a property whose value is 0 is still present. */
   if _js_obj_has(o, k) then v
+  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
   else if k == "toString" or k == "toLocaleString" then fun() -> "[object Object]"
   else if k == "toNumber" then fun() -> fmap_get(nth(o, 1), "_int")
   else if obj_unknown(o) then _js_fn_noop
@@ -526,7 +561,7 @@ let _js_unkobj(proto2) =
   let o = _js_obj(proto2) in
   let _ = fmap_put(nth(o, 1), "$unk", 1) in o
 let _js_objproto = _js_obj(0)
-let _ = fmap_put(nth(_js_objproto, 1), "hasOwnProperty", fun(k) -> (let o = box_get(_js_this) in (if o == 0 or is_int(o) then "false" else (if kind(o) == 3 then (if k == "length" then "true" else "false") else (if kind(o) == 6 then (if k == "call" or k == "apply" or k == "bind" then "true" else "false") else (if fmap_get(nth(o, 1), k) != 0 then "true" else "false"))))))
+let _ = fmap_put(nth(_js_objproto, 1), "hasOwnProperty", fun(k) -> _js_hasown(box_get(_js_this), k))
 let _ = fmap_put(nth(_js_objproto, 1), "toString", fun() -> "[object Object]")
 let _ = fmap_put(nth(_js_objproto, 1), "toLocaleString", fun() -> "[object Object]")
 let _js_Object0 = _js_obj(0)
@@ -690,8 +725,6 @@ let _js_pending_flush(nm, p) =
 let _js_proto_alias(nm, v) =
   let p = _js_ctor_proto(v) in
   let alias1(n) =
-    let np = _js_proto(n) in
-    let _ = if np != p then fmap_put(nth(np, 1), "__proto__", p) else 0 in
     let _ = _js_pending_flush(n, p) in
     _js_proto_put(n, p) in
   if p != 0 then

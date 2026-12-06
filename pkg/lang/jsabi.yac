@@ -5,20 +5,39 @@
  * translator and runtime have a clean boundary. */
 
 package lang.jsabi
-export _js_chk, _js_chk2, _js_apply, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4
+import lang.object { obj_rest_put, obj_rest_get }
+export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4
 
 /* Calling a non-function is reported by the runtime itself
  * (`error: not a function: <callee>`), so these guards are passthroughs. */
 let _js_chk(f, _t) = f
 let _js_chk2(f, _t, _o) = f
 
+/* Mark a function whose last parameter is a rest list. `n` is nfixed+1;
+ * 0 is an ordinary positional function. */
+let _js_rest_fn(fn, n) = (let _ = obj_rest_put(fn, n) in fn)
+
 /* Missing positional arguments are JS `undefined` (0 here). `nth(xs, k)` on
  * an empty/short list yields `[]`, which made no-argument calls differ from
  * explicit `f(0)` (Pixi's `path.instructions.slice()` copied garbage). */
 let _js_arg(xs, k) = if k < len(xs) then nth(xs, k) else 0
+let _js_slice_from(xs, n) =
+  let r = list_new() in
+  let rec(i) = if i >= len(xs) then r else (let _ = list_push(r, nth(xs, i)) in rec(i + 1)) in
+  rec(n)
+let _js_apply_pos(f, xs) =
+  f(_js_arg(xs, 0), _js_arg(xs, 1), _js_arg(xs, 2), _js_arg(xs, 3), _js_arg(xs, 4), _js_arg(xs, 5), _js_arg(xs, 6), _js_arg(xs, 7), _js_arg(xs, 8), _js_arg(xs, 9), _js_arg(xs, 10), _js_arg(xs, 11), _js_arg(xs, 12), _js_arg(xs, 13), _js_arg(xs, 14), _js_arg(xs, 15), _js_arg(xs, 16), _js_arg(xs, 17), _js_arg(xs, 18), _js_arg(xs, 19), _js_arg(xs, 20), _js_arg(xs, 21), _js_arg(xs, 22), _js_arg(xs, 23), _js_arg(xs, 24), _js_arg(xs, 25), _js_arg(xs, 26), _js_arg(xs, 27), _js_arg(xs, 28), _js_arg(xs, 29), _js_arg(xs, 30), _js_arg(xs, 31))
 let _js_apply(f0, xs) =
   let f = _js_chk(f0, "apply") in
-  f(_js_arg(xs, 0), _js_arg(xs, 1), _js_arg(xs, 2), _js_arg(xs, 3), _js_arg(xs, 4), _js_arg(xs, 5), _js_arg(xs, 6), _js_arg(xs, 7), _js_arg(xs, 8), _js_arg(xs, 9), _js_arg(xs, 10), _js_arg(xs, 11), _js_arg(xs, 12), _js_arg(xs, 13), _js_arg(xs, 14), _js_arg(xs, 15), _js_arg(xs, 16), _js_arg(xs, 17), _js_arg(xs, 18), _js_arg(xs, 19), _js_arg(xs, 20), _js_arg(xs, 21), _js_arg(xs, 22), _js_arg(xs, 23), _js_arg(xs, 24), _js_arg(xs, 25), _js_arg(xs, 26), _js_arg(xs, 27), _js_arg(xs, 28), _js_arg(xs, 29), _js_arg(xs, 30), _js_arg(xs, 31))
+  let ra = obj_rest_get(f) in
+  if ra == 0 then _js_apply_pos(f, xs)
+  else
+    let nf = ra - 1 in
+    let r = list_new() in
+    let rec(i) =
+      if i >= nf then (let _ = list_push(r, _js_slice_from(xs, nf)) in r)
+      else (let _ = list_push(r, _js_arg(xs, i)) in rec(i + 1)) in
+    _js_apply_pos(f, rec(0))
 
 let _js_pre4(p0, p1, p2, p3) =
   let n = (if p3 != 0 then 4 else (if p2 != 0 then 3 else (if p1 != 0 then 2 else (if p0 != 0 then 1 else 0)))) in
