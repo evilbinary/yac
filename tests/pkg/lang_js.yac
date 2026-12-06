@@ -733,3 +733,7 @@ let _ = check("class_static_getter", "class C { static get x(){ return 7; } stat
 /* Regression: two same-named classes in different module scopes must not
  * rewrite each other's prototype parent link. */
 let _ = check("class_same_name_parent", "class Base { b(){ return 3; } } function m1(){ class A extends Base { a(){ return 1; } } return A; } function m2(){ class A extends Base { c(){ return 2; } } return A; } var A1=m1(); var A2=m2(); var x=new A1(); var y=new A2(); console.log(x.b()); console.log(x.a()); console.log(y.b()); console.log(y.c());", "3\n1\n3\n2")
+/* Regression: a global object must not be mistaken for a same-named class
+ * from another module scope. `p.nextTick` used to compile to
+ * _js_static_get("p", "nextTick") and returned 0 (process polyfill/Howler). */
+let _ = check("static_name_scope", "function m(){ class p { static x(){ return 1; } } return p; } m(); var p = { nextTick: function(){ return 7; } }; console.log(p.nextTick()); console.log(p.nextTick !== void 0);", "7\ntrue")
