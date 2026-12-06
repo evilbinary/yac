@@ -16,7 +16,7 @@ export _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _
   _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow
 import text.str {find, trim, starts_with, ends_with}
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
-import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
+import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc as _js_acc, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
 import lang.jsabi { _js_chk, _js_apply, _js_rest_fn, _js_pre4, _js_pre32, _js_list_cat4 }
 import num.math { ftoi }
 
@@ -535,7 +535,7 @@ let _js_fnproto_early(v) =
 let _js_fn_getp(f, k) =
   let pm = _js_fnprops_find(f) in
   let pv = if pm == 0 then 0 else fmap_get(pm, k) in
-  if pv != 0 then pv
+  if pv != 0 then (if _js_acc(pv) then _js_acc_get0(pv, f, _js_this) else pv)
   else if k == "call" then fun(t, a0, a1, a2, a3) -> _js_fn_call2(f, t, a0, a1, a2, a3)
   else if k == "apply" then fun(t, xs) -> _js_fn_apply2(f, t, xs)
   else if k == "bind" then fun(t, p0, p1, p2, p3) -> (let pre = _js_pre4(p0, p1, p2, p3) in fun(b0, b1, b2, b3) -> _js_apply(f, _js_list_cat4(pre, b0, b1, b2, b3)))
@@ -640,7 +640,11 @@ let _js_arr_setlen(a, n0) =
      rec(old))
 let _js_setp(o, self, k, x) =
   if o == 0 then x
-  else if kind(o) == 6 then (let _ = fmap_put(_js_fnprops_m(o), k, x) in x)
+  else if kind(o) == 6 then
+    (let m = _js_fnprops_m(o) in
+     let cur = fmap_get(m, k) in
+     if _js_acc(cur) then _js_acc_set0(cur, o, x, _js_this)
+     else (let _ = fmap_put(m, k, x) in x))
   else if nth(o, 0) == "$proxy" then (let h = nth(o, 2) in (let sfn = fmap_get(nth(h, 1), "set") in (if sfn == 0 then _js_setp(nth(o, 1), nth(o, 1), k, x) else _js_apply(_js_chk(sfn, "proxy.set"), [nth(o, 1), k, x]))))
   else if (kind(o) == 5 or (kind(o) == 2 and len(o) > 0 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" and nth(o, 0) != "$proxy")) and k == "length" then _js_arr_setlen(o, x)
   else _js_obj_setp(o, self, k, x)

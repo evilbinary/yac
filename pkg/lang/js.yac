@@ -2197,15 +2197,7 @@ let _ = box_set(js_classnames, fmap_new(0))
 /* Is `obj` a class/function name in scope (so `obj.m()` is a static call)?
  * A local binding with the same name shadows the module-level class/function
  * (ClojureScript's `c._set_opts(...)` where `c` is a local Reaction). */
-let js_static_name_q(obj, ctx, st) =
-  if nth(obj, 0) != "id" then false
-  else
-    let nm = nth(obj, 1) in
-    if (js_in(nth(ctx, 1), nm) or js_arity_find(st, nm) != 0) and js_local_q(nth(ctx, 0), nm) == 0 then true
-    else if fmap_get(box_get(js_classnames), nm) != 0 or fmap_get(box_get(js_userdefs), nm) != 0 then
-      (let bx = js_lookup(nth(ctx, 0), nm) in
-       bx == "" or bx == js_mangle(nm))
-    else false
+let js_static_name_q(obj, ctx, st) = false
 
 let js_note_class(nm) =
   let m = box_get(js_classnames) in

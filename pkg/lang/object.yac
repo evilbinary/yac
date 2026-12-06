@@ -250,7 +250,11 @@ let obj_static_acc(nm, k, isget, f) =
   let cur = fmap_get(m, key) in
   let g = if isget then f else (if obj_acc(cur) then nth(cur, 1) else 0) in
   let s = if isget then (if obj_acc(cur) then nth(cur, 2) else 0) else f in
-  let _ = fmap_put(m, key, [obj_acc_tag, g, s]) in 0
+  let acc = [obj_acc_tag, g, s] in
+  let _ = fmap_put(m, key, acc) in
+  let bm = box_get(obj_static_binds) in
+  let fn = if bm == 0 then 0 else fmap_get(bm, nm) in
+  let _ = if fn != 0 then obj_fnprops_put(fn, k, acc) else 0 in 0
 let obj_static_get(nm, k) =
   let m = box_get(obj_statics) in
   if m == 0 then 0
