@@ -749,3 +749,10 @@ let _ = check("named_funexpr_recursion", "var f = function c(b){ return b === 0 
  * ClojureScript's vector count arrived as the string "5"; `"5" <= 32` was
  * false, so W.da took the large-vector root path and produced an empty seq. */
 let _ = check("rel_string_number", "console.log('5' <= 32); console.log('5' < 32); console.log('40' > 32); console.log('10' < '2'); console.log('a' < 'b'); console.log('b' < 'a');", "true\ntrue\ntrue\ntrue\ntrue\nfalse")
+/* Regression: `new C(...)` evaluates its arguments in the CALLER's `this`
+ * context, before the fresh instance becomes `this`. ClojureScript's
+ * PersistentVector.da creates `new IndexedSeq(this.tail,...)`; the old
+ * code switched `_js_this` first, so `this.tail` read the new seq's absent
+ * tail (0) and every vector seq came out empty. */
+let _ = check("new_args_this", "function E(a){this.Qa=a;} function W(){this.tail=['a','b','c'];} W.prototype.make=function(){return new E(this.tail);}; var w=new W(); var e=w.make(); console.log(e.Qa.length); console.log(e.Qa[0]); var ns={E:function(a){this.Qa=a;}}; W.prototype.make2=function(){return new ns.E(this.tail);}; var e2=w.make2(); console.log(e2.Qa.length); console.log(e2.Qa[1]);", "3\na\n3\nb")
+let _ = check("new_arg_side_effect", "function C(a){this.a=a;} function W(){this.n=1;} W.prototype.m=function(){return new C(this.n++);}; var w=new W(); var c=w.m(); console.log(c.a); console.log(w.n);", "1\n2")

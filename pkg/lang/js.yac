@@ -2364,6 +2364,25 @@ let js_nths(av, n, i) =
 /* `(cf)(args)`, packing a rest list or a spread when the callee's arity is known.
  * `cf` is the already-emitted callee expression. Unknown callees with spread
  * go through `_js_apply` (e.g. `super(...arguments)` on an expression parent). */
+/* `new` with already-evaluated argument list. JS evaluates the constructor
+ * expression and all argument expressions in the CALLER's `this` context;
+ * only then does the constructor body run with the fresh instance as `this`.
+ * The plain `js_emit_invoke` path packs arguments lazily inside the emitted
+ * form, so callers must bind the list before switching `_js_this`. */
+let js_emit_invoke_packed(cf, callee, av, st) =
+  let ctag = nth(callee, 0) in
+  let cf2 =
+    if ctag == "funexpr" then cf
+    else
+      (let _ = box_set(st_obj(st), 1) in
+       let nm =
+         if ctag == "id" then nth(callee, 1)
+         else if len(callee) > 1 and kind(nth(callee, 1)) == 3 and nth(callee, 1) != "" then nth(callee, 1)
+         else ctag in
+       js_cat(["_js_chk(", cf, ", \"", js_esc(nm), "\")"])) in
+  let _ = box_set(st_lib(st), 1) in
+  js_cat(["_js_apply(", cf2, ", ", av, ")"])
+
 let js_emit_invoke(cf, callee, args, ctx, st) =
   let info =
     if nth(callee, 0) == "id" then js_arity_find(st, nth(callee, 1))
@@ -3773,7 +3792,7 @@ let js_emit_expr(e, ctx, st) =
     /* `new Fn` must use Fn.prototype, not the name-keyed class proto:
      * `function F(){}; F.prototype.m = ...` (ClojureScript) stores methods in
      * `_js_fn_proto(Fn)`, while `_js_proto("Fn")` is a different object. */
-    js_cat(["(let _o = _js_obj(_js_ctor_proto(", js_emit_expr(c, ctx, st), ")) in (let _s = box_get(_js_this) in (let _ = box_set(_js_this, _o) in (let _r = ", js_emit_invoke(js_emit_expr(c, ctx, st), c, args, ctx, st), " in (let _ = box_set(_js_this, _s) in (if kind(_r) == 2 then (if len(_r) > 0 then (if nth(_r, 0) == \"$o\" then _r else _o) else _o) else _o))))))"])
+    js_cat(["(let _nc = ", js_emit_expr(c, ctx, st), " in (let _va = ", js_pack_list(args, ctx, st), " in (let _o = _js_obj(_js_ctor_proto(_nc)) in (let _s = box_get(_js_this) in (let _ = box_set(_js_this, _o) in (let _r = ", js_emit_invoke_packed("_nc", c, "_va", st), " in (let _ = box_set(_js_this, _s) in (if kind(_r) == 2 then (if len(_r) > 0 then (if nth(_r, 0) == \"$o\" then _r else _o) else _o) else _o))))))))"])
     else
       /* `new` of a value (class expression / `a.Ctor`). Emit the callee here —
        * going through js_expr_box re-enters this function and can segfault. */
@@ -3788,7 +3807,7 @@ let js_emit_expr(e, ctx, st) =
       let inv = js_cat(["_js_apply(_js_chk(_js_ctorfn2(", cn, "), \"raw\"), ", va, ")"]) in
       let pend = if cname == "" then js_cat(["_js_obj(", pv, ")"])
         else js_cat(["(let _p = _js_obj(", pv, ") in (let _ = if ", pn, " != 0 then 0 else _js_pending_add(\"", js_esc(cname), "\", _p) in _p))"]) in
-      js_cat(["(let ", cn, " = ", cv, " in (let ", pn, " = _js_ctor_proto(", cn, ") in (let ", on, " = ", pend, " in (let ", va, " = ", packed, " in (let _s = box_get(_js_this) in (let _ = box_set(_js_this, ", on, ") in (let _r = ", inv, " in (let _ = box_set(_js_this, _s) in (if ", cn, " == 0 then ", on, " else (if kind(_r) == 2 then (if len(_r) > 0 then (if nth(_r, 0) == \"$o\" then _r else ", on, ") else ", on, ") else ", on, "))))))))))"])
+      js_cat(["(let ", cn, " = ", cv, " in (let ", va, " = ", packed, " in (let ", pn, " = _js_ctor_proto(", cn, ") in (let ", on, " = ", pend, " in (let _s = box_get(_js_this) in (let _ = box_set(_js_this, ", on, ") in (let _r = ", inv, " in (let _ = box_set(_js_this, _s) in (if ", cn, " == 0 then ", on, " else (if kind(_r) == 2 then (if len(_r) > 0 then (if nth(_r, 0) == \"$o\" then _r else ", on, ") else ", on, ") else ", on, "))))))))))"])
   else if tag == "assign" then
     /* Target is a box (id), fmap slot (mem) or list slot (idx). Compound ops
      * read the target, apply the base operator, then store. */
