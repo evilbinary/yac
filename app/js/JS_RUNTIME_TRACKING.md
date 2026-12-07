@@ -465,8 +465,10 @@ Worker stub 仍然保留，但它不是这个错误的根因。
 - 每帧 `_browser_frame` 先跑 timer，再跑 rAF；
 - 全量泵 timer 会段错误（callback 递归/栈问题），改成每帧只跑一个；
 - `main_gen19` 稳定 `EXIT=0`，但 `YUI_DOM app=0 root=1` 仍为空；
-- 说明 Reagent 的更新调度不只是在 timer 里，或者 React root 的后续更新没有提交；
-- 下一步需要查 Reagent batching / React root update，而不是继续加 host stub。
+- 最小 React root 测试触发 `Minified React error #409`：同步 MessageChannel 投递在
+  `root.render` 内部重入 React；
+- `MessageChannel` 改为消息队列，每帧 `_js_st_run_msgs` 异步泵一次；
+- `main_gen20` 用于验证 React 更新是否提交、`#app` children 是否 > 0。
 
 
 

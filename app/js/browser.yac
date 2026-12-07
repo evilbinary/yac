@@ -130,8 +130,11 @@ let _js_st_workerC(...a) =
   o
 /* MessageChannel/MessagePort: React's scheduler and worker shims use
  * `port2.postMessage()` to enqueue work and expect `port1.onmessage` to run.
- * A pure no-op made root.render() schedule forever, so delivery is synchronous
- * here (the JS runtime has no preemptive scheduler). */
+ * Delivery is queued and pumped by the frame loop; doing it synchronously
+ * re-enters React while it is rendering and triggers "update while rendering". */
+let _js_st_msgq = box_new()
+let _ = box_set(_js_st_msgq, list_new())
+
 let _js_st_port_event(data) =
   let e = ["$o", fmap_new(0)] in
   let _ = fmap_put(nth(e, 1), "data", data) in
@@ -147,7 +150,17 @@ let _js_st_port_deliver(port, data) =
 let _js_st_port_post(data) =
   let self = box_get(_js_this) in
   let peer = fmap_get(nth(self, 1), "$peer") in
-  if peer == 0 then 0 else _js_st_port_deliver(peer, data)
+  if peer == 0 then 0
+  else (let _ = list_push(box_get(_js_st_msgq), [peer, data]) in 0)
+
+let _js_st_run_msgs(_) =
+  let q = box_get(_js_st_msgq) in
+  let _ = box_set(_js_st_msgq, list_new()) in
+  let n = len(q) in
+  let rec(i) =
+    if i >= n then 0
+    else (let e = nth(q, i) in (let _ = _js_st_port_deliver(nth(e, 0), nth(e, 1)) in rec(i + 1))) in
+  rec(0)
 
 let _js_st_port_listen(t, cb) =
   let self = box_get(_js_this) in
@@ -1207,6 +1220,7 @@ let _browser_yui_shot(_) =
 
 let _browser_frame(_) =
   let _ = _browser_run_load(0) in
+  let _ = _js_st_run_msgs(0) in
   let _ = _js_st_run_timers(0) in
   let _ = _browser_run_raf(0) in
   let quit = yui_bridge_tick_quit(0) in
