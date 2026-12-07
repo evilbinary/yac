@@ -422,6 +422,13 @@ Worker stub 仍然保留，但它不是这个错误的根因。
 - `MessageChannel` 端口改为同步投递，避免 React 19 scheduler 的 `root.render` 任务永远不执行；
 - `main_gen10` 用于验证菜单是否出现。
 
+`main_gen10/11` 结果：
+
+- `YUI_DOM app=0 root=1`：`div#app` 已挂到 document，但 React 没有往里 append 任何节点；
+- 日志只剩 `error: apply is not a function`，说明 React 渲染过程中有函数值为 0 被 `.apply`；
+- 已把 `x.apply(...)` 的错误名细化为 `x.apply is not a function`，`x.call(...)` 同理，便于定位具体对象；
+- 下一步根据细化后的名称补对应 DOM/React 依赖。
+
 
 
 ## 复现与验证

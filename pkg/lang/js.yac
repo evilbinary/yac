@@ -2467,7 +2467,12 @@ let js_fn_call(cf, callee, args, ctx, st) =
   let av = js_fresh(st, "aa") in
   let s = js_fresh(st, "ts") in
   let r = js_fresh(st, "tr") in
-  js_cat(["(let ", cfm, " = ", cf, " in (let ", tv, " = ", thise, " in (let ", av, " = ", packed, " in (let ", s, " = box_get(_js_this) in (let _ = box_set(_js_this, ", tv, ") in (let ", r, " = _js_apply(", cfm, ", ", av, ") in (let _ = box_set(_js_this, ", s, ") in ", r, ")))))))"])
+  let tag =
+    if nth(callee, 0) == "mem" then nth(callee, 2)
+    else if nth(callee, 0) == "id" then nth(callee, 1)
+    else "fn" in
+  let cl = js_cat(["\"", js_esc(tag), ".call\""]) in
+  js_cat(["(let ", cfm, " = ", cf, " in (let ", tv, " = ", thise, " in (let ", av, " = ", packed, " in (let ", s, " = box_get(_js_this) in (let _ = box_set(_js_this, ", tv, ") in (let ", r, " = _js_apply(_js_chk(", cfm, ", ", cl, "), ", av, ") in (let _ = box_set(_js_this, ", s, ") in ", r, ")))))))"])
 
 /* `fn.apply(thisArg, argsArray)`: same rule — evaluate thisArg and the array
  * in the caller's context, then apply. */
@@ -2481,7 +2486,12 @@ let js_fn_apply(cf, callee, args, ctx, st) =
   let av = js_fresh(st, "aa") in
   let s = js_fresh(st, "ts") in
   let r = js_fresh(st, "tr") in
-  js_cat(["(let ", cfm, " = ", cf, " in (let ", tv, " = ", thise, " in (let ", av, " = ", xs, " in (let ", s, " = box_get(_js_this) in (let _ = box_set(_js_this, ", tv, ") in (let ", r, " = _js_apply(", cfm, ", ", av, ") in (let _ = box_set(_js_this, ", s, ") in ", r, ")))))))"])
+  let tag =
+    if nth(callee, 0) == "mem" then nth(callee, 2)
+    else if nth(callee, 0) == "id" then nth(callee, 1)
+    else "fn" in
+  let cl = js_cat(["\"", js_esc(tag), ".apply\""]) in
+  js_cat(["(let ", cfm, " = ", cf, " in (let ", tv, " = ", thise, " in (let ", av, " = ", xs, " in (let ", s, " = box_get(_js_this) in (let _ = box_set(_js_this, ", tv, ") in (let ", r, " = _js_apply(_js_chk(", cfm, ", ", cl, "), ", av, ") in (let _ = box_set(_js_this, ", s, ") in ", r, ")))))))"])
 
 /* Param node kinds: a plain name (string), ["def", name, expr],
  * ["rest", name], ["pat", patternNode], ["patdef", patternNode, expr]. */

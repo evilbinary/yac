@@ -566,12 +566,12 @@ let _js_fnprops_m(o) =
 let _js_fn_call2(f, t, a0, a1, a2, a3) =
   let s = box_get(_js_this) in
   let _ = box_set(_js_this, t) in
-  let r = _js_apply(f, _js_pre4(a0, a1, a2, a3)) in
+  let r = _js_apply(_js_chk(f, "Function.prototype.call"), _js_pre4(a0, a1, a2, a3)) in
   let _ = box_set(_js_this, s) in r
 let _js_fn_apply2(f, t, xs) =
   let s = box_get(_js_this) in
   let _ = box_set(_js_this, t) in
-  let r = _js_apply(f, xs) in
+  let r = _js_apply(_js_chk(f, "Function.prototype.apply"), xs) in
   let _ = box_set(_js_this, s) in r
 let _js_fnproto_early(v) =
   let m = box_get(_js_ctors) in
@@ -631,7 +631,7 @@ let _js_rest1(a) =
   let n = len(a) in let r = list_new() in
   let rec(i) = if i >= n then r else (let _ = list_push(r, nth(a, i)) in rec(i + 1)) in rec(1)
 let _js_bindf(f, t, pre) =
-  fun(b0, b1, b2, b3) -> (let s = box_get(_js_this) in (let _ = box_set(_js_this, t) in (let r = _js_apply(f, _js_list_cat4(pre, b0, b1, b2, b3)) in (let _ = box_set(_js_this, s) in r))))
+  fun(b0, b1, b2, b3) -> (let s = box_get(_js_this) in (let _ = box_set(_js_this, t) in (let r = _js_apply(_js_chk(f, "Function.prototype.bind"), _js_list_cat4(pre, b0, b1, b2, b3)) in (let _ = box_set(_js_this, s) in r))))
 let _js_pow10(d) =
   let rec(i, a) = if i >= d then a else rec(i + 1, a * 10) in rec(0, 1)
 let _js_int_base(n, b) =
