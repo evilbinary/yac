@@ -314,14 +314,16 @@ channel.port2.postMessage(...)
 修复：
 
 - `app/js/browser.yac` 增加 `_js_st_messageChannelC`；
-- `port1`/`port2` 都是 inert MessagePort，带
-  `postMessage`/`start`/`close`/`addEventListener`/`removeEventListener`；
+- `port1`/`port2` 是 **可投递** MessagePort：
+  `port2.postMessage(data)` 同步触发 `port1.onmessage`/`addEventListener("message")`；
+- 这同时修复 React 19 scheduler：它用 `MessageChannel` 排队 `root.render`，纯 no-op 会让渲染永远不执行；
 - `js_browser_stub` 表增加 `MessageChannel`。
 
 Worker stub 仍然保留，但它不是这个错误的根因。
 
 通用规则：unknown-object 的“任意成员返回 no-op 函数”只能兜底，
 不能让 `port2.postMessage` 这种固定 API 静默降级；常用 host API 必须有名字。
+同理，`MessageChannel` 不能只“存在”，还要有投递语义，否则异步调度器会静默停住。
 
 #### B3. 缺失成员必须报明确错误
 
@@ -417,7 +419,8 @@ Worker stub 仍然保留，但它不是这个错误的根因。
 
 - `app/js/browser.yac` 增加 `_dom_find_id` / `_dom_get_by_id`；
 - `getElementById("app")` 现在查找匹配 `id` 的节点，缺失时创建 `div#app` 并挂到 document；
-- `main_gen9` 用于验证菜单是否出现。
+- `MessageChannel` 端口改为同步投递，避免 React 19 scheduler 的 `root.render` 任务永远不执行；
+- `main_gen10` 用于验证菜单是否出现。
 
 
 

@@ -29,6 +29,7 @@ import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge
 import os.env { get as env_get }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
 import lang.jsrt { _js_ctor_proto }
+import lang.object { obj_this as _js_this }
 
 /* Name table: JS global identifier -> stub singleton exported above.
  * Returns "" for names that are not stubbed (lang.js keeps box(0) for those).
@@ -112,22 +113,50 @@ let _js_st_workerC(...a) =
   let _ = fmap_put(nth(o, 1), "onmessage", 0) in
   let _ = fmap_put(nth(o, 1), "onerror", 0) in
   o
-/* MessageChannel/MessagePort are used by worker shims and scheduler
- * polyfills. Both ports are inert but callable; missing ports must not
- * degrade into the unknown-object no-op and then fail on .postMessage. */
+/* MessageChannel/MessagePort: React's scheduler and worker shims use
+ * `port2.postMessage()` to enqueue work and expect `port1.onmessage` to run.
+ * A pure no-op made root.render() schedule forever, so delivery is synchronous
+ * here (the JS runtime has no preemptive scheduler). */
+let _js_st_port_event(data) =
+  let e = ["$o", fmap_new(0)] in
+  let _ = fmap_put(nth(e, 1), "data", data) in
+  e
+
+let _js_st_port_deliver(port, data) =
+  let cb = fmap_get(nth(port, 1), "onmessage") in
+  if cb != 0 then cb(_js_st_port_event(data))
+  else
+    (let ls = fmap_get(nth(port, 1), "$msg") in
+     if ls != 0 then ls(_js_st_port_event(data)) else 0)
+
+let _js_st_port_post(data) =
+  let self = box_get(_js_this) in
+  let peer = fmap_get(nth(self, 1), "$peer") in
+  if peer == 0 then 0 else _js_st_port_deliver(peer, data)
+
+let _js_st_port_listen(t, cb) =
+  let self = box_get(_js_this) in
+  let _ = fmap_put(nth(self, 1), "$msg", cb) in 0
+
 let _js_st_port0(_) =
   let o = ["$o", fmap_new(0)] in
-  let _ = fmap_put(nth(o, 1), "postMessage", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "postMessage", _js_st_port_post) in
   let _ = fmap_put(nth(o, 1), "start", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "close", _js_st_noop) in
-  let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_port_listen) in
   let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "onmessage", 0) in
+  let _ = fmap_put(nth(o, 1), "$msg", 0) in
+  let _ = fmap_put(nth(o, 1), "$peer", 0) in
   o
 let _js_st_messageChannelC(...a) =
   let o = ["$o", fmap_new(0)] in
-  let _ = fmap_put(nth(o, 1), "port1", _js_st_port0(0)) in
-  let _ = fmap_put(nth(o, 1), "port2", _js_st_port0(0)) in
+  let p1 = _js_st_port0(0) in
+  let p2 = _js_st_port0(0) in
+  let _ = fmap_put(nth(p1, 1), "$peer", p2) in
+  let _ = fmap_put(nth(p2, 1), "$peer", p1) in
+  let _ = fmap_put(nth(o, 1), "port1", p1) in
+  let _ = fmap_put(nth(o, 1), "port2", p2) in
   o
 let _js_st_cib(...a) = 0
 
