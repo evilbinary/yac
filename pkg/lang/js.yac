@@ -3692,10 +3692,13 @@ let js_emit_expr(e, ctx, st) =
     else if nth(t, 0) == "undef" then "\"undefined\""
     else if nth(t, 0) == "arr" or nth(t, 0) == "obj" then "\"object\""
     else if nth(t, 0) == "id" then
-      /* A variable can be reassigned: `function La(){}; var La=0` is
-       * "number" at runtime. Never fold `typeof id` from a declaration. */
-      (let _ = box_set(st_typeof(st), 1) in
-       js_cat(["_js_typeof(", js_emit_expr(t, ctx, st), ")"]))
+      /* A variable can be reassigned: never fold function/string types from
+       * a declaration. Booleans are the exception: yac represents false/true
+       * as 0/1, so runtime `typeof` cannot recover "boolean". */
+      if js_in(box_get(js_boolvars), nth(t, 1)) then "\"boolean\""
+      else
+        (let _ = box_set(st_typeof(st), 1) in
+         js_cat(["_js_typeof(", js_emit_expr(t, ctx, st), ")"]))
     else
       let _ = box_set(st_typeof(st), 1) in
       js_cat(["_js_typeof(", js_emit_expr(t, ctx, st), ")"])

@@ -252,8 +252,9 @@ if (typeof La === "function") La.call(...)
 
 修复：
 
-- `typeof <id>` 不再根据 `funcs`/`boolvars`/`string vars` 静态推断；
+- `typeof <id>` 不再根据 `funcs`/string vars 静态推断；
 - 一律走 `_js_typeof(box_get(...))`，观察运行时当前值；
+- **例外**：boolean 变量仍静态返回 `"boolean"`，因为 yac 用 0/1 表示布尔值，动态 `typeof` 无法区分 `false` 和数字 0；
 - 新增回归 `typeof_reassigned`。
 
 这是通用的“变量可被重新赋值，声明类型不可信”问题。
