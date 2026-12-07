@@ -4,6 +4,16 @@
 
 参考：`docs/ANF.md` §2 不变量、§3.4 调用求值顺序。
 
+## 通用性约束
+
+这份跟踪记录的是 **JS runtime / 对象模型 / 翻译器** 的通用问题，不是 CJS、PixiJS、Howler 的补丁清单：
+
+- 语义修复必须落在 `pkg/lang/js.yac`、`pkg/lang/jsrt.yac`、`pkg/lang/object.yac`、`pkg/lang/jsabi.yac` 等通用层。
+- `app/js/browser.yac` 只负责宿主 API（DOM/Canvas/Worker/Promise 等）的 stub；不能用来掩盖通用语义错误。
+- 最小复现必须是普通 JS，例如 `new C(this.x)`、`obj()[key()]`、`{ [f()]: g() }`，不能依赖 Pixi/Howler 才能触发。
+- 集成测试可以继续用 `main.js`/Pixi/Howler，但定位和回归用例必须是通用的。
+- 不允许针对某个游戏/库的方法名写特例；如果某个方法返回 0，先查原型/构造器/对象身份，再查 stub 是否缺失。
+
 当前分两条线推进，不能只做其中一条：
 
 - **A. ANF 化**：解决“操作顺序错了”。
@@ -16,7 +26,7 @@
 | 线 | 状态 | 当前结论 |
 |---|---|---|
 | A. ANF 化 | 进行中 | `new`、普通调用已收敛；二元 helper、左值、方法 fast path、对象字面量、模板字符串仍未 ANF 化 |
-| B. 对象完整性 | 进行中 | `String.match`、AudioParam、Promise 全局、Worker stub 已补；`TickerListener.match` 仍可疑 |
+| B. 对象完整性 | 进行中 | `String.match`、AudioParam、Promise 全局、Worker stub 已补；实例方法查找返回 0 的问题仍可疑 |
 
 最近一次可运行构建：
 
@@ -248,34 +258,33 @@ o[3] // 0
 
 ### 待办
 
-#### B1. `TickerListener.match` 为 0
+#### B1. 实例方法查找返回 0
 
-现象：
+通用最小复现：
+
+```js
+class R { match(x) { return this.a === x; } }
+var r = new R();
+console.log(typeof r.match);
+console.log(r.match(1));
+```
+
+`main.js` 中表现为 `obj.match`：
 
 ```text
 CHK20 obj.match
 _js_apply(0)
 ```
 
-来源：Pixi `Ticker.remove` 中：
+这**不是**“给 TickerListener 补一个 match”能解决的问题。需要检查通用对象模型：
 
-```js
-k = k.match(c, b) ? k.destroy() : k.next
-```
+- 实例的 `__proto__` 是否等于 `_js_fn_proto(构造函数)`；
+- `_js_ctor` / `_js_reg` / `_js_ctor_proto` 是否返回了同一个 prototype；
+- `_js_find_proto` 的 key 比较是否被 yac 的结构 `==` 误匹配到别的函数/原型；
+- 通过模块导出拿到的构造函数（`p.Ctor`）是否和安装方法的函数是同一个对象；
+- 是否存在同名压缩类导致的 prototype 污染。
 
-`TickerListener` 的 `match` 方法在生成代码里确实有：
-
-```text
-_js_set(_js_fn_proto(_cl80300), "match", _v)
-```
-
-需要确认：
-
-- `k` 是不是 `TickerListener` 实例；
-- `_js_ctor_proto(r)` 是否返回了装过 `match` 的那个原型；
-- `_js_find_proto` 的 key 比较是否被结构 `==` 误匹配到别的函数/原型。
-
-已加 `_js_chk2` 诊断：打印 receiver 的 `kind` 和前 4 个 keys。
+已加 `_js_chk2` 诊断：打印 receiver 的 `kind` 和前 4 个 keys，用来区分“receiver 类型不对”和“prototype 没装方法”。
 
 #### B2. `obj.postMessage` 为 0
 
