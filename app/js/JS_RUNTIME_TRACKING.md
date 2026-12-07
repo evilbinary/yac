@@ -237,6 +237,27 @@ o[3] // 0
 - `class X extends f() { [g()](){} }`
 - 默认参数 `function f(a = g(), b = h(a))`
 
+#### A10. `typeof` 不能按声明静态折叠
+
+React 的 update queue 里有：
+
+```js
+function La(){}
+var La = payload;
+if (typeof La === "function") La.call(...)
+```
+
+翻译器因为 `La` 在 `funcs` 列表里，把 `typeof La === "function"` 静态折叠成
+`"function" == "function"`，于是对数值/对象 payload 也调用 `.call`。
+
+修复：
+
+- `typeof <id>` 不再根据 `funcs`/`boolvars`/`string vars` 静态推断；
+- 一律走 `_js_typeof(box_get(...))`，观察运行时当前值；
+- 新增回归 `typeof_reassigned`。
+
+这是通用的“变量可被重新赋值，声明类型不可信”问题。
+
 ---
 
 ## B. 对象/原型/stub 完整性

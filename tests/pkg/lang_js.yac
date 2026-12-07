@@ -771,3 +771,8 @@ let _ = check("string_match", "console.log('abc123'.match(/[0-9]+/)[0]); console
 /* Regression: a missing builtin static method must name the method, not just
  * let the generic call guard print "not a function: 0". */
 let _ = check("missing_builtin_method", "Object.xxxx(); Math.xxxx();", "error: Object.xxxx is not a function\nerror: Math.xxxx is not a function")
+/* Regression: `typeof x` must observe the current value, not a same-named
+ * function/boolean/string declaration. React's update queue has
+ * `function La(){}; var La=0` and used to statically fold typeof La to
+ * "function", then call La.call on a numeric payload. */
+let _ = check("typeof_reassigned", "function t(){ function La(){}; var La=0; console.log(typeof La); } t(); function u(){ var x='a'; x=0; console.log(typeof x); } u();", "number\nnumber")
