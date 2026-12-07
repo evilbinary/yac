@@ -558,9 +558,87 @@ Worker stub 仍然保留，但它不是这个错误的根因。
     最后再次对 keyword 做 seq；
   - 现在 `String.split` 支持字符串（任意长度）和 RegExp 分隔符，
     `_js_str_split` 被 `.split()` 和字符串 fast path 共用；
-- `main_gen32` 用 split 修复重新生成，待验证 `reagent-render` 错误是否消失。
+- `main_gen32` 后错误变成 `"reagent,render is not ISeqable"`；
+- 最小复现：
+  ```js
+  var a = "a-b".split(/-/);
+  console.log(a instanceof Array);   // 之前 false
+  ```
+  ClojureScript 的 `array?` 直接使用 `x instanceof Array`，但 yac 的
+  listbuf 数组没有 Array 原型，导致：
+  - split/数组结果不被识别为数组；
+  - `vec` 走错误分支，把数组/序列整体字符串化（逗号）；
+  - 后续 `seq` 收到非 seq 值。
+  现在 `instanceof Array` 对 listbuf 返回 true（`_js_is_array`）；
+- `main_gen33` 后 `reagent-render` 错误消失，出现新错误：
+  - `Number.isSafeInteger is not a function`（3 次）；
+  - 已补 `Number.isSafeInteger`（整数且在 ±9007199254740991 内）；
+- `main_gen34` 已无任何 runtime 错误，但 `#app` 仍为空；
+- 定位到 app 的 async 启动：
+  - `main.js` 末尾 `(async function(){ ... await tm(mp()) ... })()`；
+  - `tm` 用 Howler 加载音频，Howler 通过 `XMLHttpRequest.onload` 等回调；
+  - 旧 XHR stub 的 `send` 是 no-op，`onload` 永不触发，async boot 永远 pending；
+  - 现在每个 XHR 是新对象，`send()` 依次触发 `onreadystatechange`/`onprogress`/`onload`；
+  - `decodeAudioData` 回调传入带 `duration` 的音频节点，而不是空 buffer；
+- `main_gen35` 用该修复重新生成，待验证 async boot 是否能完成并渲染菜单。
 
 
+
+## 2026-12-08：Reagent 元素已生成，React 初始挂载仍未落 DOM
+
+这一轮把 Reagent 的 `reagent-render is not ISeqable` / `"reagent,render"`
+彻底消掉后，`Ps` 已经能返回 React 元素：
+
+```text
+RQOUT object string div 1
+HOSTS 4
+```
+
+说明 `tr`/`Ps`/`Vp` 链路已经正确，剩下的是 React 的 **初始 mount 阶段**
+没有把最外层 host（`div`）append 到 `#app`。
+
+最小证据（`main_dbg` 的 fiber 打点）：
+
+```text
+SFROOT 1024 0 0 0          # commit 前 root.flags=1024, root.subtreeFlags=0
+HF n12 flags 0 parent 1 ... # 外层 div 的 fiber 存在
+HF n7/n9/n11 ...            # 三个菜单项 div，已经 append 到 n12
+APPEND div#0 <- div#0 x3    # 只有子节点 append
+EFFECT 0                    # useEffect 已跑，但 #app 仍 0 个子节点
+```
+
+`h1` 直接挂到 root 的最小白盒也有同样的现象：
+- `R3` 后 h1 的 flags 是 `0x8000002`（Placement）；
+- 到 `sf()`（before-mutation）时 root 的 `subtreeFlags` 仍是 `0`；
+- `Nu()`（commitPlacement）从未对 h1 执行；
+- 之后 `root.current.child` 有 h1，但 `#app.childNodes.length` 为 0。
+
+因此不是 DOM `appendChild`/YUI 的问题，而是 **React 19 的 mount
+子树标记没有传到 HostRoot**。静态后面再 `root.render(h1)`（update 路径）
+反而能落 DOM（`APPEND div#app <- h1`），说明 update 路径正常。
+
+下一步应围绕：
+
+- `completeWork` 的 `bubbleProperties` 是否把 host child 的 `flags`
+  合并到 `subtreeFlags`；
+- `beginWork` 的 `mountChildFibers` / `reconcileChildFibers` 选择；
+- 我们翻译的 `subtreeFlags`/数组遍历是否在 mount 路径上丢失。
+
+### 本轮已修并加回归
+
+- `_js_str_getp` 的未知属性从 `_js_fn_noop` 改为 `0`：
+  `"div".Ta` 不再返回函数，CLJS 的 `r === a.jh` 不会误判，Reagent
+  的 `:div` 标签不再被当成数字；
+- `Array.isArray` 作为**值**读取时返回 `_js_is_array`（React 的
+  `Df = Array.isArray` 不再为 0）；
+- `encodeURIComponent`/`decodeURIComponent` 先映射到 identity stub，
+  React 错误格式化不再二次报错；
+- 带 label 的 `break` 穿过 `switch`/`while`：
+  `label_switch_break`、`label_while_break` 回归；
+- `js_promise_step` 对 `p == 0` 的 `.then` 不再空指针；
+- `tail` 对 listbuf 正确返回 cons 链，timer/rAF 队列恢复：
+  `_js_st_run_timers` 保持 listbuf，`window.requestAnimationFrame`
+  使用真实 rAF 队列。
 
 ## 复现与验证
 

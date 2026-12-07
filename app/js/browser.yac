@@ -63,7 +63,7 @@ let js_browser_stub(nm) =
   else if nm == "confirm" then "_js_st_false"
   else if nm == "prompt" then "_js_st_empty"
   else if nm == "yuiSpinFrames" then "_js_st_spin"
-  else if nm == "btoa" or nm == "atob" or nm == "escape" or nm == "unescape" then "_js_st_id"
+  else if nm == "btoa" or nm == "atob" or nm == "escape" or nm == "unescape" or nm == "encodeURIComponent" or nm == "decodeURIComponent" then "_js_st_id"
   else ""
 
 /* DOM bridge hooks. A VALUE defined before the singletons (so its static cell
@@ -94,11 +94,19 @@ let _js_st_timeout(cb, ms) = (let _ = list_push(box_get(_js_st_timerq), cb) in 0
 let _js_st_clear_timeout(id) = 0
 let _js_st_run_timers(_) =
   let q = box_get(_js_st_timerq) in
-  if len(q) == 0 then 0
+  let n = len(q) in
+  if n == 0 then 0
   else
+    /* Keep the queue a listbuf: a cons remainder cannot be list_push'ed by
+     * timers scheduled from inside a callback. */
     (let f = nth(q, 0) in
-     (let _ = box_set(_js_st_timerq, tail(q)) in
-      if kind(f) == 6 then f() else 0))
+     (let rest = list_new() in
+      (let rec(i) =
+         if i >= n then 0
+         else (let _ = list_push(rest, nth(q, i)) in rec(i + 1)) in
+       (let _ = rec(1) in
+        (let _ = box_set(_js_st_timerq, rest) in
+         if kind(f) == 6 then f() else 0)))))
 let _js_st_canvasC(...a) =
   let f = _dom_hook("canvas") in
   if f == 0 then 0 else f(300, 150)
@@ -320,25 +328,37 @@ let _ = fmap_put(nth(_js_st_store0, 1), "length", 0)
 
 /* XMLHttpRequest: one shared instance; send is a no-op so loads stay pending
  * silently (the XHR path never fires a callback). */
-let _js_st_xhr0 = ["$o", fmap_new(0)]
-let _ = fmap_put(nth(_js_st_xhr0, 1), "open", _js_st_noop)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "send", _js_st_noop)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "abort", _js_st_noop)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "addEventListener", _js_st_noop)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "setRequestHeader", _js_st_noop)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "getResponseHeader", fun(...a) -> 0)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "overrideMimeType", _js_st_noop)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "readyState", 4)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "status", 200)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "statusText", "OK")
-let _ = fmap_put(nth(_js_st_xhr0, 1), "response", 0)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "responseText", "")
-let _ = fmap_put(nth(_js_st_xhr0, 1), "responseType", "")
-let _ = fmap_put(nth(_js_st_xhr0, 1), "onerror", 0)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "onload", 0)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "onprogress", 0)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "onreadystatechange", 0)
-let _ = fmap_put(nth(_js_st_xhr0, 1), "withCredentials", false)
+/* Howler loads sounds through XMLHttpRequest and waits for `onload`. The old
+ * singleton/no-op send meant the app's async boot (await tm(...)) never
+ * resolved. Each request gets its own object and send() fires the callbacks. */
+let _js_st_xhr_make(_) =
+  let o = ["$o", fmap_new(0)] in
+  let fire(nm) =
+    let cb = fmap_get(nth(o, 1), nm) in
+    if kind(cb) == 6 then cb(0) else 0 in
+  let _ = fmap_put(nth(o, 1), "open", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "send", fun(_body) ->
+    (let _ = fire("onreadystatechange") in
+     (let _ = fire("onprogress") in fire("onload")))) in
+  let _ = fmap_put(nth(o, 1), "abort", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "setRequestHeader", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "getResponseHeader", fun(...a) -> "") in
+  let _ = fmap_put(nth(o, 1), "getAllResponseHeaders", fun(...a) -> "") in
+  let _ = fmap_put(nth(o, 1), "overrideMimeType", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "readyState", 4) in
+  let _ = fmap_put(nth(o, 1), "status", 200) in
+  let _ = fmap_put(nth(o, 1), "statusText", "OK") in
+  let _ = fmap_put(nth(o, 1), "response", bytes_new()) in
+  let _ = fmap_put(nth(o, 1), "responseText", "") in
+  let _ = fmap_put(nth(o, 1), "responseType", "") in
+  let _ = fmap_put(nth(o, 1), "onerror", 0) in
+  let _ = fmap_put(nth(o, 1), "onload", 0) in
+  let _ = fmap_put(nth(o, 1), "onprogress", 0) in
+  let _ = fmap_put(nth(o, 1), "onreadystatechange", 0) in
+  let _ = fmap_put(nth(o, 1), "withCredentials", false) in
+  o
 
 /* AudioContext instance + constructor wrappers. */
 let _js_st_ctx0 = ["$o", fmap_new(0)]
@@ -356,7 +376,7 @@ let _ = fmap_put(nth(_js_st_ctx0, 1), "createStereoPanner", fun(...a) -> _js_st_
 let _ = fmap_put(nth(_js_st_ctx0, 1), "createWaveShaper", fun(...a) -> _js_st_node0)
 /* decodeAudioData(buf, ok, err) -> ok(node): let the graph build run. */
 let _ = fmap_put(nth(_js_st_ctx0, 1), "decodeAudioData",
-  fun(...a) -> (if len(a) > 1 and nth(a, 1) != 0 then (nth(a, 1))(nth(a, 0)) else 0))
+  fun(...a) -> (if len(a) > 1 and nth(a, 1) != 0 then (nth(a, 1))(_js_st_node0) else 0))
 let _ = fmap_put(nth(_js_st_ctx0, 1), "resume", _js_st_noop)
 let _ = fmap_put(nth(_js_st_ctx0, 1), "suspend", _js_st_noop)
 let _ = fmap_put(nth(_js_st_ctx0, 1), "close", _js_st_noop)
@@ -366,7 +386,7 @@ let _ = fmap_put(nth(_js_st_ctx0, 1), "sampleRate", 48000)
 let _ = fmap_put(nth(_js_st_ctx0, 1), "state", "running")
 
 let _js_st_ctxC(...a) = _js_st_ctx0
-let _js_st_xhrC(...a) = _js_st_xhr0
+let _js_st_xhrC(...a) = _js_st_xhr_make(0)
 let _js_st_audioC(...a) = _js_st_elem0
 
 /* window: host singletons as members + timer/constructor aliases. */
@@ -381,8 +401,8 @@ let _ = fmap_put(nth(_js_st_win0, 1), "setTimeout", _js_st_timeout)
 let _ = fmap_put(nth(_js_st_win0, 1), "setInterval", _js_st_timeout)
 let _ = fmap_put(nth(_js_st_win0, 1), "clearTimeout", _js_st_clear_timeout)
 let _ = fmap_put(nth(_js_st_win0, 1), "clearInterval", _js_st_clear_timeout)
-let _ = fmap_put(nth(_js_st_win0, 1), "requestAnimationFrame", _js_st_noop)
-let _ = fmap_put(nth(_js_st_win0, 1), "cancelAnimationFrame", _js_st_noop)
+let _ = fmap_put(nth(_js_st_win0, 1), "requestAnimationFrame", _js_st_raf)
+let _ = fmap_put(nth(_js_st_win0, 1), "cancelAnimationFrame", _js_st_caf)
 let _ = fmap_put(nth(_js_st_win0, 1), "AudioContext", _js_st_ctxC)
 let _ = fmap_put(nth(_js_st_win0, 1), "webkitAudioContext", _js_st_ctxC)
 let _ = fmap_put(nth(_js_st_win0, 1), "XMLHttpRequest", _js_st_xhrC)
@@ -556,7 +576,12 @@ let _dom_sibling(o, dir) =
 /* Insert `c` before `ref` in `o.$kids`. A fresh list is kept on the node and
  * `childNodes`/`children` read it through accessors, so their identity is
  * stable as far as JS observers are concerned. */
+let _dom_dbg_node(n) =
+  str_cat(fmap_get(nth(n, 1), "$tag"), str_cat("#", _dom_strval(fmap_get(nth(n, 1), "id"))))
+
 let _dom_insert_before(o, c, ref) =
+  let _ = if env_get("YAC_DEBUG_DOM") != 0 then
+    print(str_cat("INSERT ", str_cat(_dom_dbg_node(o), str_cat(" <- ", _dom_dbg_node(c))))) else 0 in
   let kids = fmap_get(nth(o, 1), "$kids") in
   let n = len(kids) in
   let out = list_new() in
@@ -577,6 +602,8 @@ let _dom_insert_before(o, c, ref) =
   c
 
 let _dom_append(o, c) =
+  let _ = if env_get("YAC_DEBUG_DOM") != 0 then
+    print(str_cat("APPEND ", str_cat(_dom_dbg_node(o), str_cat(" <- ", _dom_dbg_node(c))))) else 0 in
   let kids = fmap_get(nth(o, 1), "$kids") in
   let n = len(kids) in
   let found = box_new() in
@@ -598,6 +625,7 @@ let _dom_set_text(o, v) =
   let _ = _dom_pump(0) in 0
 
 let _dom_node(tag, id) =
+  let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("NODE ", tag)) else 0 in
   let o = ["$o", fmap_new(0)] in
   let _ = fmap_put(nth(o, 1), "$dom", 1) in
   let _ = fmap_put(nth(o, 1), "$id", id) in
@@ -739,7 +767,7 @@ let _dom_get_by_id(id) =
       (let app = fmap_get(nth(root, 1), "appendChild") in
        (let _ = app(node) in node))))
 
-let _ = fmap_put(nth(_dom_hooks, 1), "createElement", fun(tag) -> _dom_node(tag, _dom_seqnext(0)))
+let _ = fmap_put(nth(_dom_hooks, 1), "createElement", fun(tag) -> (let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("CREL ", tag)) else 0 in _dom_node(tag, _dom_seqnext(0))))
 let _ = fmap_put(nth(_dom_hooks, 1), "createText", fun(txt) -> (let n = _dom_node("#text", _dom_seqnext(0)) in (let _ = fmap_put(nth(n, 1), "$text", txt) in n)))
 /* `n` is passed into the loop instead of being captured: a closure that
  * captures a PARAMETER read it as 0 when invoked through a stored closure, so

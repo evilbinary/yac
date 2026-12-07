@@ -391,6 +391,11 @@ let js_array_from(x, f) =
 let js_num_is_nan(x) = x != x
 let js_num_is_finite(x) = x == x
 let js_num_is_integer(x) = is_int(x) or (kind(x) == 7 and ftoi(x) == x)
+let js_num_is_safe_integer(x) =
+  let lim = 9007199254740991 in
+  if kind(x) == 7 then abs(x) <= lim and ftoi(x) == x
+  else if is_int(x) then x <= lim and x >= 0 - lim
+  else false
 
 let js_str_pad(s, target, fill, left) =
   let fill1 = if str_len(fill) == 0 then " " else fill in
@@ -520,6 +525,7 @@ let js_native(obj, m, args) =
     (if m == "isNaN" then js_num_is_nan(nth(args, 0))
      else if m == "isFinite" then js_num_is_finite(nth(args, 0))
      else if m == "isInteger" then js_num_is_integer(nth(args, 0))
+     else if m == "isSafeInteger" then js_num_is_safe_integer(nth(args, 0))
      else if m == "parseInt" then js_parse_int(nth(args, 0))
      else if m == "parseFloat" then js_parse_float(nth(args, 0))
      else js_missing("Number", m))
@@ -615,7 +621,10 @@ let js_regex_exec(pat, flags, last, s0) =
  * A reaction is the list [q, d, src, fulfill, reject, dst]. One function so
  * the modes can call each other; lambdas close over this function's parameters. */
 let js_promise_step(mode, q, d, p, f, r, np, v) =
-  if mode == 0 then
+  /* A `.then` attached to a non-promise (or a promise slot that was cleared)
+   * must be a no-op, not a field read through nil. */
+  if p == 0 and mode != 0 then 0
+  else if mode == 0 then
     let xs = box_get(q) in
     if len(xs) == 0 then 0
     else

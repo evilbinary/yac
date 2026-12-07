@@ -61,13 +61,32 @@ let rt_cons_ins(_) =
    ["ret", 3]]
 
 let rt_tail_ins(_) =
-  [["local", 6, 1],
+  /* `[1 2 3]` literals and list_new/list_push build a listbuf (kind 5),
+   * whose field 4 is not a cdr. Only cons cells (kind 2) can return field 4;
+   * for a buffer, reuse drop's buffer branch to produce the same cons chain
+   * callers already expect from (drop xs 1). */
+  [["local", 8, 1],
    ["mov_imm", 2, 1],
    ["icmp", "==", 3, 1, 2],
    ["cmpjmp", 3, "t_nil", "t_go"],
    ["label", "t_nil"],
    ["ret", 2],
    ["label", "t_go"],
+   ["is_int", 3, 1],
+   ["cmpjmp", 3, "t_notlist", "t_ptr"],
+   ["label", "t_notlist"],
+   ["ret", 2],
+   ["label", "t_ptr"],
+   ["kind", 4, 1],
+   ["mov_imm", 5, 5 + 5],
+   ["icmp", "==", 6, 4, 5],
+   ["cmpjmp", 6, "t_buf", "t_cons"],
+   ["label", "t_buf"],
+   /* LIR immediates hold tagged values: integer 1 is 2. */
+   ["mov_imm", 2, 2],
+   ["fcall", 3, "yac_drop", [1, 2]],
+   ["ret", 3],
+   ["label", "t_cons"],
    ["mref", 4, 1, rt_field(4)],
    ["ret", 4]]
 
