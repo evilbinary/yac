@@ -5,13 +5,22 @@
  * translator and runtime have a clean boundary. */
 
 package lang.jsabi
-import lang.object { obj_rest_put, obj_rest_get }
+import lang.object { obj_rest_put, obj_rest_get, obj_keys as _js_dbg_keys }
 export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4
 
 /* Calling a non-function is reported by the runtime itself
  * (`error: not a function: <callee>`), so these guards are passthroughs. */
-let _js_chk(f, _t) = f
-let _js_chk2(f, _t, _o) = f
+let _js_chk(f, t) = if f == 0 then (let _ = print(str_cat("CHK0 ", t)) in f) else f
+let _js_chk2(f, t, o) =
+  if f == 0 then
+    let ks = _js_dbg_keys(o) in
+    let n = len(ks) in
+    let rec go(i) =
+      if i >= n or i >= 4 then ""
+      else let k = nth(ks, i) in str_cat(k, str_cat(",", go(i + 1))) in
+    let _ = print(str_cat("CHK20 ", str_cat(t, str_cat(" nk=", str_cat(int_to_str(n), str_cat(" keys=", go(0))))))) in
+    f
+  else f
 
 /* Mark a function whose last parameter is a rest list. `n` is nfixed+1;
  * 0 is an ordinary positional function. */

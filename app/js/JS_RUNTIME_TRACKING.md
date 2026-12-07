@@ -1,0 +1,384 @@
+# JS Runtime 语义跟踪
+
+目标：让 `main.js`（ClojureScript + React + PixiJS + Howler）在 yac JS runtime 上完整运行并生成非空画布截图。
+
+参考：`docs/ANF.md` §2 不变量、§3.4 调用求值顺序。
+
+当前分两条线推进，不能只做其中一条：
+
+- **A. ANF 化**：解决“操作顺序错了”。
+- **B. 对象/原型/stub 完整性**：解决“这个操作/成员根本不存在”。
+
+---
+
+## 当前状态总览
+
+| 线 | 状态 | 当前结论 |
+|---|---|---|
+| A. ANF 化 | 进行中 | `new`、普通调用已收敛；二元 helper、左值、方法 fast path、对象字面量、模板字符串仍未 ANF 化 |
+| B. 对象完整性 | 进行中 | `String.match`、AudioParam、Promise 全局、Worker stub 已补；`TickerListener.match` 仍可疑 |
+
+最近一次可运行构建：
+
+- `build/test_tmp/main_gen3.exe`
+- 结果：不再段错误，`EXIT=0`
+- 截图：`build/test_tmp/gen3.bmp`，只有 `6x1`，说明真实 Pixi 画布未成功建立/附加
+- 日志：`build/test_tmp/main_gen3.log`
+  - `CHK20 obj.match` ×2
+  - `CHK20 obj.postMessage` ×1
+
+待验证构建：
+
+- `build/test_tmp/main_gen4.exe`
+- 已加入：
+  - `Worker` stub（`postMessage`/`terminate`/事件 no-op）
+  - `_js_chk2` receiver keys 诊断，用于判断 `obj.match` 的 receiver 到底是不是 `TickerListener`
+
+---
+
+## A. ANF 化
+
+### 已完成
+
+- `new C(args)`：
+  - `pkg/lang/js.yac` 中 `new` 两条路径都收敛到 `_js_construct(ctor, evaluatedArgs)`
+  - 参数先求值，`_js_this` 只在 runtime 内部切换
+  - 修复了 `new E(this.tail)` 读到新实例 `tail=0` 的问题
+- 普通调用：
+  - `js_apply_packed` 先绑定 callee，再绑定 packed args
+  - 修复了 callee/参数求值顺序和嵌套临时变量覆盖
+- `new` 临时名全部使用 `js_fresh`，不再写死 `_nc`/`_va`
+- 动态方法调用 `dyn_call`：
+  - receiver、callee、args 分别绑定
+  - 参数打包后才切 `_js_this`
+- `js_pack_list`：逐个 `list_push`，参数从左到右
+
+### 待办
+
+#### A1. 二元 helper 调用
+
+位置：`pkg/lang/js.yac:3321`（`tag == "bin"`）
+
+现状：
+
+```text
+_js_lt(ls, rs)
+_js_band(ls, rs)
+powf(ls, rs)
+str_cat(ls, rs)
+_js_instanceof(ls, rs)
+_js_get(rs, ls)   // in
+```
+
+yac 调用参数是右到左，JS 要求左到右。实测：
+
+```js
+f(9) < f(10)
+```
+
+实际打印 `10, 9`。
+
+建议：
+
+```text
+let a = <l> in
+let b = <r> in
+helper(a, b)
+```
+
+`&&`/`||`/`??` 保持惰性，但左侧必须先绑定。
+
+#### A2. 索引/成员读取与 delete
+
+位置：`pkg/lang/js.yac:3216`（`idx`）、`3694`（`del`）
+
+现状：
+
+```text
+_js_idx_get(obj, key)
+_js_del(obj, key)
+```
+
+实测 `obj()[key()]` 先打印 `key`，再打印 `obj`。
+
+建议先绑定对象，再绑定 key，再调用 helper。
+
+#### A3. 赋值/`++`/`--` 的左值引用
+
+位置：`pkg/lang/js.yac:3796`（`assign`）、`3313`（`prefix/postfix`）、`3133/3149`（`js_rd_tgt/js_st_tgt`）
+
+现状：
+
+- RHS 先于 target 求值；
+- `o[k()] = f()` 中 `o`/`k()` 在 read 和 store 时重复求值；
+- `o[k()] += f()`、`o[k()]++` 问题更明显。
+
+建议增加统一的左值引用：
+
+```text
+js_ref(tgt) -> { base, key, get, set }
+```
+
+target 的 base/key 只求值一次，之后 get/set 只引用 atom。
+
+#### A4. 方法 fast path
+
+位置：`pkg/lang/js.yac:3489`（`mcall`）
+
+涉及：
+
+- string：`slice`、`substring`、`replace`、`indexOf`、`split`、`padStart`、`padEnd` 等
+- array：`push`、`copyWithin`、`fill`、`join`、`map`、`filter` 等
+- `Math`/`Number`/`Object`/`Reflect`/`Promise` 静态调用
+
+实测：
+
+```js
+'abcdef'.slice(f(1), f(3))
+```
+
+实际求值顺序 `3, 1`。
+
+建议所有 fast path 先绑定 receiver 和每个参数，再调用 helper；不要直接拼 `o`、`a0`、`a1`。
+
+#### A5. `console.log` 多参数
+
+位置：`pkg/lang/js.yac:3892`
+
+现状用嵌套 `str_cat`，导致参数从右到左求值：
+
+```js
+console.log(f(1), f(2))
+```
+
+实际先打印 `2`，再打印 `1`。
+
+建议先按顺序绑定/字符串化每个参数，最后 join。
+
+#### A6. 模板字符串
+
+位置：`pkg/lang/js.yac:3664`（`tmpl`）
+
+现状：
+
+```js
+`${f(3)}-${f(4)}`
+```
+
+实际先求值 `4`，再求值 `3`。
+
+建议按 `${}` 出现顺序绑定为 fresh atom，再拼接。
+
+#### A7. 对象字面量的 computed key/value
+
+位置：`pkg/lang/js.yac:3005`（`js_obj_plain`）、`3021`（`js_emit_obj`）
+
+现状把所有 key 收集成一个数组，再把所有 value 收集成另一个数组：
+
+```text
+keys = [k1, k2]
+vals = [v1, v2]
+```
+
+实测：
+
+```js
+{ [f(3)]: f(4), [f(5)]: f(6) }
+```
+
+顺序是 `3, 5, 4, 6`，而 JS 是 `3, 4, 5, 6`。
+
+另外，计算出的数字 key 直接传给 `fmap_put`（只接受字符串），导致属性丢失：
+
+```js
+var o = { [3]: 4 };
+o[3] // 0
+```
+
+建议：
+
+- 按属性对逐个发 `let k = ... in let v = ... in fmap_put(...)`；
+- 数字/非字符串 key 统一 `int_to_str`/`_js_str`，与 `obj_key` 一致；
+- getter/setter 的 key/value 也要先绑定。
+
+#### A8. 构造器特殊分支
+
+位置：`pkg/lang/js.yac:3737`（`new` 特殊分支）
+
+需要检查：
+
+- `Proxy` 的 `["$proxy", t0, h0]`
+- `DataView`
+- `Error`
+- `Map/Set`
+- `RegExp`（已有 `js_regexp_obj` 先绑定，较好）
+
+统一原则：先绑定每个参数，再调用 `_js_construct` 或对应 helper。
+
+#### A9. 语句层
+
+低优先级，但要有测试：
+
+- `for (init(); test(); update())`
+- `switch (f())`
+- `class X extends f() { [g()](){} }`
+- 默认参数 `function f(a = g(), b = h(a))`
+
+---
+
+## B. 对象/原型/stub 完整性
+
+### 已完成
+
+- `String.prototype.match`：
+  - `pkg/lang/jsrt.yac` 新增 `match`，走 `text.re/re_exec`
+  - 支持 string/regex 参数，基本捕获组可用
+- AudioParam：
+  - `app/js/browser.yac` 的 `_js_st_node0` 新增
+    `setValueAtTime`、`linearRampToValueAtTime`、
+    `exponentialRampToValueAtTime`、`setTargetAtTime`、
+    `setValueCurveAtTime`、`cancelScheduledValues`
+- 全局 `Promise`：
+  - 生成头现在绑定一个真实构造器对象
+  - `typeof Promise === "function"`、`Promise.resolve`、`Promise.all`、`Promise.reject` 可用
+- `Worker`：
+  - `app/js/browser.yac` 新增 `_js_st_workerC`
+  - `postMessage`/`terminate`/事件 no-op
+  - 待 `main_gen4` 验证
+
+### 待办
+
+#### B1. `TickerListener.match` 为 0
+
+现象：
+
+```text
+CHK20 obj.match
+_js_apply(0)
+```
+
+来源：Pixi `Ticker.remove` 中：
+
+```js
+k = k.match(c, b) ? k.destroy() : k.next
+```
+
+`TickerListener` 的 `match` 方法在生成代码里确实有：
+
+```text
+_js_set(_js_fn_proto(_cl80300), "match", _v)
+```
+
+需要确认：
+
+- `k` 是不是 `TickerListener` 实例；
+- `_js_ctor_proto(r)` 是否返回了装过 `match` 的那个原型；
+- `_js_find_proto` 的 key 比较是否被结构 `==` 误匹配到别的函数/原型。
+
+已加 `_js_chk2` 诊断：打印 receiver 的 `kind` 和前 4 个 keys。
+
+#### B2. `obj.postMessage` 为 0
+
+已加 Worker stub，待验证。若仍出现，检查：
+
+- Worker 是否被 `js_browser_stub` 表命中；
+- `new Worker` 是否走了正确的 `_js_construct`；
+- 是否有 `MessagePort`/`DedicatedWorkerGlobalScope` 另一条路径。
+
+#### B3. 未绑定全局与 `typeof`
+
+生成器把未绑定全局绑成 `0`，但 `typeof 0 === "number"`，不是 `"undefined"`。
+
+这会让代码误判“某个 API 存在”，然后调用 `0.method`。
+
+需要决策：
+
+- 方案 1：为所有会被探测的浏览器全局补 stub；
+- 方案 2：引入独立 undefined 哨兵，`_js_typeof` 识别；
+- 方案 3：`js_missing` 对象，访问任意成员返回 no-op/0，调用时报明确错误。
+
+短期优先方案 1，长期考虑方案 2/3。
+
+#### B4. 类/原型身份
+
+`_js_instanceof` 仍使用 `w == p`，而 yac 的 `==` 对列表是结构比较。
+
+建议：
+
+- 引入 `ident_eq` 原语，或给 prototype 分配唯一 `$id`；
+- `_js_find_proto`、`_js_instanceof`、`_js_ctor_proto` 使用身份比较。
+
+#### B5. 画布尺寸/挂载
+
+`gen3.bmp` 只有 `6x1`，是 Pixi CanvasPool 的 scratch canvas，不是显示画布。
+
+需要确认：
+
+- Pixi `Application` 是否成功创建 renderer；
+- 主 canvas 是否被 `document.body.appendChild`；
+- `_browser_attach` 是否把 `$attached` 置 1；
+- `YAC_CANVAS_SHOT` 选择的是 attached 最大画布还是 scratch。
+
+---
+
+## 复现与验证
+
+### 快速表达式顺序测试
+
+```js
+function f(x){ console.log(x); return x; }
+console.log("IDX", obj()[key()]);
+console.log("CMP", f(1) < f(2));
+console.log("SL", 'abcdef'.slice(f(1), f(3)));
+console.log("LOG", f(1), f(2));
+var o = { [f(3)]: f(4), [f(5)]: f(6) };
+```
+
+期望顺序：
+
+```text
+obj, key
+1, 2
+1, 3
+1, 2
+3, 4, 5, 6
+```
+
+### 构建/运行
+
+```bash
+make js
+./app/js/js.exe --dump-yac main.js --pkg app --alias js.browser=js.browser --out build/test_tmp/main_gen.yac
+./yc.exe --pkg app build/test_tmp/main_gen.yac -o build/test_tmp/main_gen.exe
+
+YUI_HEADLESS=1 YUI_AUTO_FRAMES=3 YUI_ASSETS=../yui/app/assets \
+  YAC_CANVAS_SHOT=build/test_tmp/gen.bmp \
+  ./build/test_tmp/main_gen.exe
+```
+
+### 回归
+
+```bash
+make test-pkg CASE=lang_js
+```
+
+新增测试应覆盖：
+
+- `new_args_this`
+- `new_nested_args`
+- `promise_global`
+- `string_match`
+- 二元 helper 求值顺序
+- 左值只求值一次
+- computed object key 顺序与数字 key
+- `console.log`/template 参数顺序
+
+---
+
+## 验收标准
+
+- 运行日志不再出现 `_js_apply(0)` / `CHK20`
+- `YAC_CANVAS_SHOT` 生成的 BMP 尺寸接近窗口（不是 `6x1`）
+- `lang_js` 回归全过
+- 新增的 ANF 顺序测试和 Node 行为一致
+- `main.js` 能稳定跑到 `EXIT=0`

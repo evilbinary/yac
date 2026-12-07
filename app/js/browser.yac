@@ -22,7 +22,7 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_store0, _js_st_xhrC, _js_st_ctxC, _js_st_audioC, _js_st_noop,
   _js_st_false, _js_st_empty, _js_st_id, _js_st_spin,
   _js_st_raf, _js_st_caf, _js_st_canvasC, _js_st_ctx2dC, _js_st_imageC,
-  _js_st_imagedataC, _js_st_parserC, _js_st_cib, js_browser_stub, js_browser_boot,
+  _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_cib, js_browser_stub, js_browser_boot,
   js_browser_canvas
 import data.fmap { fmap_new, fmap_get, fmap_put }
 import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot }
@@ -54,6 +54,7 @@ let js_browser_stub(nm) =
   else if nm == "Image" then "_js_st_imageC"
   else if nm == "ImageData" then "_js_st_imagedataC"
   else if nm == "DOMParser" then "_js_st_parserC"
+  else if nm == "Worker" then "_js_st_workerC"
   else if nm == "createImageBitmap" then "_js_st_cib"
   else if nm == "confirm" then "_js_st_false"
   else if nm == "prompt" then "_js_st_empty"
@@ -98,6 +99,18 @@ let _js_st_parserC(...a) =
   let o = ["$o", fmap_new(0)] in
   let _ = fmap_put(nth(o, 1), "parseFromString", fun(x, t) -> ["$o", fmap_new(0)]) in
   o
+/* Worker is a no-op message sink. Pixi's Basis/KTX loaders probe
+ * `typeof Worker` and call `postMessage` on the result; a 0 global made
+ * `new Worker` an unknown object and startup aborted in the async loaders. */
+let _js_st_workerC(...a) =
+  let o = ["$o", fmap_new(0)] in
+  let _ = fmap_put(nth(o, 1), "postMessage", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "terminate", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "onmessage", 0) in
+  let _ = fmap_put(nth(o, 1), "onerror", 0) in
+  o
 let _js_st_cib(...a) = 0
 
 /* Universal AudioNode: chainable members point back at itself. */
@@ -105,6 +118,12 @@ let _js_st_node0 = ["$o", fmap_new(0)]
 let _ = fmap_put(nth(_js_st_node0, 1), "connect", _js_st_noop)
 let _ = fmap_put(nth(_js_st_node0, 1), "start", _js_st_noop)
 let _ = fmap_put(nth(_js_st_node0, 1), "stop", _js_st_noop)
+let _ = fmap_put(nth(_js_st_node0, 1), "setValueAtTime", _js_st_noop)
+let _ = fmap_put(nth(_js_st_node0, 1), "linearRampToValueAtTime", _js_st_noop)
+let _ = fmap_put(nth(_js_st_node0, 1), "exponentialRampToValueAtTime", _js_st_noop)
+let _ = fmap_put(nth(_js_st_node0, 1), "setTargetAtTime", _js_st_noop)
+let _ = fmap_put(nth(_js_st_node0, 1), "setValueCurveAtTime", _js_st_noop)
+let _ = fmap_put(nth(_js_st_node0, 1), "cancelScheduledValues", _js_st_noop)
 let _ = fmap_put(nth(_js_st_node0, 1), "disconnect", _js_st_noop)
 let _ = fmap_put(nth(_js_st_node0, 1), "addEventListener", _js_st_noop)
 let _ = fmap_put(nth(_js_st_node0, 1), "removeEventListener", _js_st_noop)

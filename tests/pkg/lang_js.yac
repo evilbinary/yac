@@ -761,3 +761,10 @@ let _ = check("new_arg_side_effect", "function C(a){this.a=a;} function W(){this
  * `new`, so ClojureScript's `new PersistentArrayMap(..., new Vector(...))`
  * actually invoked the vector constructor and clj->js returned 0. */
 let _ = check("new_nested_args", "function W(a,b,c,d,e,f){this.ca=a;this.Ra=b;this.shift=c;this.root=d;this.tail=e;this.G=f;this.K=167666463;this.Ta=401412;} function Y(a,b,c,d){this.ca=a;this.Ra=b;this.Qa=c;this.G=d;this.K=16647951;this.Ta=401412;} var y=new Y(null,2,['src',new W(null,1,5,0,['a.mp3'],null),'volume',0.1],null); console.log(y.K); console.log(y.Qa.length); console.log(y.Qa[1].K); console.log(y.Qa[1].tail.length);", "16647951\n4\n167666463\n1")
+/* Regression: the global Promise is a function object with resolve/all, not a
+ * zero box. Pixi chose a Promise helper via typeof Promise === "function" and
+ * then called `helper.resolve`, which used to be `0.resolve`. */
+let _ = check("promise_global", "console.log(typeof Promise); console.log(typeof Promise.resolve); var P=Promise; P.resolve(3).then(function(x){ console.log(x); });", "function\nfunction\n3")
+/* Regression: String.prototype.match existed only on strings as a missing
+ * member (Howler/Pixi parse user agents and SVG paths with it). */
+let _ = check("string_match", "console.log('abc123'.match(/[0-9]+/)[0]); console.log('OS 12_3'.match(/OS (\d+)_(\d+)/)[1]);", "123\n12")

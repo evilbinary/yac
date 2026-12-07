@@ -2369,19 +2369,11 @@ let js_nths(av, n, i) =
  * only then does the constructor body run with the fresh instance as `this`.
  * The plain `js_emit_invoke` path packs arguments lazily inside the emitted
  * form, so callers must bind the list before switching `_js_this`. */
-let js_emit_invoke_packed(cf, callee, av, st) =
-  let ctag = nth(callee, 0) in
-  let cf2 =
-    if ctag == "funexpr" then cf
-    else
-      (let _ = box_set(st_obj(st), 1) in
-       let nm =
-         if ctag == "id" then nth(callee, 1)
-         else if len(callee) > 1 and kind(nth(callee, 1)) == 3 and nth(callee, 1) != "" then nth(callee, 1)
-         else ctag in
-       js_cat(["_js_chk(", cf, ", \"", js_esc(nm), "\")"])) in
+let js_apply_packed(cf, packed, st) =
+  let cfv = js_fresh(st, "cf") in
+  let av = js_fresh(st, "av") in
   let _ = box_set(st_lib(st), 1) in
-  js_cat(["_js_apply(", cf2, ", ", av, ")"])
+  js_cat(["(let ", cfv, " = ", cf, " in (let ", av, " = ", packed, " in _js_apply(", cfv, ", ", av, ")))"])
 
 let js_emit_invoke(cf, callee, args, ctx, st) =
   let info =
@@ -2403,16 +2395,12 @@ let js_emit_invoke(cf, callee, args, ctx, st) =
   let spread = js_has_spread(args) in
   let has = if info == 0 then 0 else nth(info, 2) in
   if has == 0 and spread == false then
-    /* Evaluate arguments left-to-right before the call. The native call ABI
-     * evaluates positional arguments right-to-left, so a direct
-     * `f(inc(), inc())` ran the side effects in reverse order. Packing first
-     * (list_push left-to-right) also keeps call-of-a-call callees off LIR's
-     * name-based ycall path. */
-    let _ = box_set(st_lib(st), 1) in
-    js_cat(["_js_apply(", cf2, ", ", js_pack_list(args, ctx, st), ")"])
+    /* Evaluate the callee first, then arguments left-to-right, both into
+     * fresh bindings. `_js_apply` then receives plain values, so no later
+     * expression can observe a partially switched receiver. */
+    js_apply_packed(cf2, js_pack_list(args, ctx, st), st)
   else if info == 0 then
-    let _ = box_set(st_lib(st), 1) in
-    js_cat(["_js_apply(", cf2, ", ", js_pack_list(args, ctx, st), ")"])
+    js_apply_packed(cf2, js_pack_list(args, ctx, st), st)
   else
     let nfixed = nth(info, 1) in
     let _ = if has == 1 and nfixed > 0 then box_set(st_lib(st), 1) else 0 in
@@ -3792,24 +3780,19 @@ let js_emit_expr(e, ctx, st) =
     /* `new Fn` must use Fn.prototype, not the name-keyed class proto:
      * `function F(){}; F.prototype.m = ...` (ClojureScript) stores methods in
      * `_js_fn_proto(Fn)`, while `_js_proto("Fn")` is a different object. */
+    let cv = js_emit_expr(c, ctx, st) in
     let cn = js_fresh(st, "nc") in
     let av = js_fresh(st, "va") in
-    js_cat(["(let ", cn, " = ", js_emit_expr(c, ctx, st), " in (let ", av, " = ", js_pack_list(args, ctx, st), " in (let _o = _js_obj(_js_ctor_proto(", cn, ")) in (let _s = box_get(_js_this) in (let _ = box_set(_js_this, _o) in (let _r = ", js_emit_invoke_packed(cn, c, av, st), " in (let _ = box_set(_js_this, _s) in (if kind(_r) == 2 then (if len(_r) > 0 then (if nth(_r, 0) == \"$o\" then _r else _o) else _o) else _o))))))))"])
+    let _ = box_set(st_lib(st), 1) in
+    js_cat(["(let ", cn, " = ", cv, " in (let ", av, " = ", js_pack_list(args, ctx, st), " in _js_construct(", cn, ", ", av, ")))"])
     else
       /* `new` of a value (class expression / `a.Ctor`). Emit the callee here —
        * going through js_expr_box re-enters this function and can segfault. */
       let cv = js_emit_expr(c, ctx, st) in
-      let _ = box_set(st_jslib(st), 1) in
       let cn = js_fresh(st, "nc") in
-      let pn = js_fresh(st, "np") in
-      let on = js_fresh(st, "no") in
-      let pv = pn in
-      let va = js_fresh(st, "va") in
-      let packed = js_pack_list(args, ctx, st) in
-      let inv = js_cat(["_js_apply(_js_chk(_js_ctorfn2(", cn, "), \"raw\"), ", va, ")"]) in
-      let pend = if cname == "" then js_cat(["_js_obj(", pv, ")"])
-        else js_cat(["(let _p = _js_obj(", pv, ") in (let _ = if ", pn, " != 0 then 0 else _js_pending_add(\"", js_esc(cname), "\", _p) in _p))"]) in
-      js_cat(["(let ", cn, " = ", cv, " in (let ", va, " = ", packed, " in (let ", pn, " = _js_ctor_proto(", cn, ") in (let ", on, " = ", pend, " in (let _s = box_get(_js_this) in (let _ = box_set(_js_this, ", on, ") in (let _r = ", inv, " in (let _ = box_set(_js_this, _s) in (if ", cn, " == 0 then ", on, " else (if kind(_r) == 2 then (if len(_r) > 0 then (if nth(_r, 0) == \"$o\" then _r else ", on, ") else ", on, ") else ", on, "))))))))))"])
+      let av = js_fresh(st, "va") in
+      let _ = box_set(st_lib(st), 1) in
+      js_cat(["(let ", cn, " = ", cv, " in (let ", av, " = ", js_pack_list(args, ctx, st), " in _js_construct(", cn, ", ", av, ")))"])
   else if tag == "assign" then
     /* Target is a box (id), fmap slot (mem) or list slot (idx). Compound ops
      * read the target, apply the base operator, then store. */
@@ -4865,12 +4848,25 @@ let _js_len(v) =
               else js_cat(["import ", p, " { ", names, " }\n"]) in
             rec(i + 1, js_cat([acc, line])) in
       rec(0, "") in
-    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow }\n" in
+    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_construct, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow }\n" in
     let habi = "import lang.jsabi { _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4 }\n" in
     let hinst = if box_get(uobj) == 1 and box_get(ujslib) == 1 then "let _ = js_install(_js_this, _js_proto) in " else "" in
     let hp =
       if box_get(ubuiltin) == 1 then
         "let _ = fmap_put(nth(_js_proto(\"Promise\"), 1), \"then\", fun(f) -> js_promise_then(_js_pq, _js_pd, box_get(_js_this), f, 0)) in let _ = fmap_put(nth(_js_proto(\"Promise\"), 1), \"catch\", fun(f) -> js_promise_then(_js_pq, _js_pd, box_get(_js_this), 0, f)) in "
+      else "" in
+    /* `Promise` is a JS builtin, not a browser stub. Bind its generated global
+     * to a real constructor object; `typeof Promise === "function"` and
+     * `Promise.resolve/all(...)` must work even through aliases. The promise
+     * bodies still run on the synchronous runtime queue. */
+    let hprom =
+      if box_get(ubuiltin) == 1 and js_in(box_get(js_globals), "Promise") then
+        let pm = js_mangle("Promise") in
+        js_cat(["let _js_promise_ctor = fun(exec) -> js_promise_new(_js_pq, _js_pd, exec) in ",
+                "let _ = _js_set(_js_promise_ctor, \"resolve\", fun(v) -> js_promise_of(_js_pq, _js_pd, v)) in ",
+                "let _ = _js_set(_js_promise_ctor, \"all\", fun(xs) -> js_promise_all(_js_pq, _js_pd, xs)) in ",
+                "let _ = _js_set(_js_promise_ctor, \"reject\", fun(v) -> js_promise_new(_js_pq, _js_pd, fun(_r, rej) -> rej(v))) in ",
+                "let _ = box_set(", pm, ", _js_promise_ctor) in "])
       else "" in
     let hglob =
       let xs = box_get(js_globals) in
@@ -4887,7 +4883,7 @@ let _js_len(v) =
           rec(i + 1, js_cat([acc, "let ", m, " = box_new()\nlet _ = box_set(", m, ", ", if v == "" then "0" else v, ")\n"])) in
       rec(0, "") in
     /* main.js ~12× source; +1MB slack for headers / small files. */
-    js_flat(js_cat([h0, h1, h2, hobj, h6, himp, h10, hjsrt, habi, hb, h8, hglob, hinst, hp, body, "\n"]), str_len(src) * 12 + 1048576)
+    js_flat(js_cat([h0, h1, h2, hobj, h6, himp, h10, hjsrt, habi, hb, h8, hglob, hinst, hp, hprom, body, "\n"]), str_len(src) * 12 + 1048576)
 
 /* A statement that owns a nested statement list. Its pieces are printed on
  * their own; emitting the container again would rebuild the whole body. */

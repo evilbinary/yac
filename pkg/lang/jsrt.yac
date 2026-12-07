@@ -13,8 +13,9 @@ export _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter,
-  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow
+  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow
 import text.str {find, trim, starts_with, ends_with}
+import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
 import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc as _js_acc, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
 import lang.jsabi { _js_chk, _js_apply, _js_rest_fn, _js_pre4, _js_pre32, _js_list_cat4 }
@@ -521,6 +522,16 @@ let _js_str_getp(s, k) =
   else if k == "toUpperCase" or k == "toLocaleUpperCase" then fun() -> _js_str_upper(s)
   else if k == "toString" or k == "toLocaleString" or k == "valueOf" then fun() -> s
   else if k == "replace" then fun(a, b) -> (let n = str_len(s) in (let m = str_len(a) in (let find(i) = if i + m > n then 0 - 1 else if str_slice(s, i, m) == a then i else find(i + 1) in (let j = find(0) in (if j < 0 then s else str_cat(str_slice(s, 0, j), str_cat(b, str_slice(s, j + m, n - j - m))))))))
+  else if k == "match" then fun(a) ->
+    let pat = if kind(a) == 3 then a
+      else if kind(a) == 2 and len(a) > 1 then
+        (let p = fmap_get(nth(a, 1), "source") in if kind(p) == 3 then p else "")
+      else "" in
+    let fl = if kind(a) == 2 and len(a) > 1 then
+      (let f = fmap_get(nth(a, 1), "flags") in if kind(f) == 3 then f else "")
+      else "" in
+    let r = re_exec(pat, fl, s) in
+    if r == 0 then 0 else r
   else if k == "charAt" then fun(i) -> str_chr(str_ref(s, i))
   else if k == "charCodeAt" or k == "codePointAt" then fun(i) -> str_ref(s, i)
   else if k == "length" then str_len(s)
@@ -726,6 +737,18 @@ let _js_ctor_proto(c) =
   else if kind(c) != 2 then (let m = box_get(_js_ctors) in if m == 0 then 0 else _js_find_proto(m, c, 0))
   else if nth(c, 0) != "$o" then (let m = box_get(_js_ctors) in if m == 0 then 0 else _js_find_proto(m, c, 0))
   else fmap_get(nth(c, 1), "prototype")
+/* JS `new C(args)`: `args` is already evaluated by the caller (in the
+ * caller's `this` context and left-to-right). Only here do we create the
+ * fresh instance, switch `_js_this`, invoke the constructor and restore it.
+ * A constructor returning an object replaces the fresh instance. */
+let _js_construct(c, args) =
+  let ctor = _js_ctorfn2(c) in
+  let o = _js_obj(_js_ctor_proto(c)) in
+  let s = box_get(_js_this) in
+  let _ = box_set(_js_this, o) in
+  let r = _js_apply(ctor, args) in
+  let _ = box_set(_js_this, s) in
+  if kind(r) == 2 then (if len(r) > 0 then (if nth(r, 0) == "$o" then r else o) else o) else o
 /* `x instanceof C`: walk x's __proto__ chain and compare with C.prototype.
  * Class values are `$o` wrappers, class declarations are closures registered
  * in _js_ctors; _js_ctor_proto covers both. */
