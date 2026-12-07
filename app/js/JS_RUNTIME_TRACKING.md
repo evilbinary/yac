@@ -26,7 +26,7 @@
 | 线 | 状态 | 当前结论 |
 |---|---|---|
 | A. ANF 化 | 进行中 | `new`、普通调用已收敛；二元 helper、左值、方法 fast path、对象字面量、模板字符串仍未 ANF 化 |
-| B. 对象完整性 | 进行中 | `String.match`、AudioParam、Promise、Worker/navigator stub 已补；缺失成员现在会报方法名 |
+| B. 对象完整性 | 进行中 | `String.match`、AudioParam、Promise、Worker/MessageChannel/navigator stub 已补；缺失成员会报方法名 |
 
 最近一次可运行构建：
 
@@ -40,7 +40,7 @@
 已定位/修复：
 
 - `obj.match` 的 receiver 是 0，来自 `navigator.appVersion` 缺失；已补 `appVersion`/`vendor`。
-- `obj.postMessage` 的 receiver 是函数（kind 6），不是 Worker stub 实例；`v_Worker` 绑定已经是 `_js_st_workerC`，还需继续查 `this.worker` 为什么是函数。
+- `obj.postMessage` 的 receiver 是函数（kind 6），来自 `MessageChannel` 缺失：`port2` 走了 unknown-object 的 no-op fallback；已补 `MessageChannel`/`MessagePort` stub。
 
 待验证构建：
 
@@ -293,30 +293,34 @@ receiver 是 `0`，不是 `TickerListener` 实例。实际来源是 Howler 读�
 诊断结果：
 
 ```text
-CHK20 obj.postMessage kd=6 nk=0
+error: obj.postMessage is not a function (receiver kind=6, keys=0, first=)
 ```
 
-receiver 是函数（kind 6），说明生成头里的 `v_Worker` 仍是 `0`。
-原因不是 Worker stub 缺失，而是 **`main.js` 的 yac 是在 `js.exe` 重新编译前生成的**，
-`js_browser_stub("Worker")` 还是旧表，导致：
+receiver 是函数（kind 6）。最终定位：不是 Worker，而是 `MessageChannel`
+缺失。
 
-```text
-box_set(v_Worker, 0)
+Pixi 的 worker 调度 shim 执行：
+
+```js
+let channel = new MessageChannel();
+channel.port2.postMessage(...)
 ```
 
-而不是：
+`MessageChannel` 全局是 0，`new MessageChannel` 变成 unknown object；
+`port2` 由 unknown-object 的 fallback 返回 `_js_fn_noop`（kind 6），
+再读取 `port2.postMessage` 就是 0。
 
-```text
-box_set(v_Worker, _js_st_workerC)
-```
+修复：
 
-修复流程：
+- `app/js/browser.yac` 增加 `_js_st_messageChannelC`；
+- `port1`/`port2` 都是 inert MessagePort，带
+  `postMessage`/`start`/`close`/`addEventListener`/`removeEventListener`；
+- `js_browser_stub` 表增加 `MessageChannel`。
 
-1. 修改 `app/js/browser.yac` / `js_browser_stub` 表后先 `make js`；
-2. 重新生成 `main.js` 的 yac；
-3. 再编译。不能在旧的 `main_*.yac` 上直接重编。
+Worker stub 仍然保留，但它不是这个错误的根因。
 
-通用规则：browser stub 表是**翻译期**信息，必须和生成 yac 同步重建。
+通用规则：unknown-object 的“任意成员返回 no-op 函数”只能兜底，
+不能让 `port2.postMessage` 这种固定 API 静默降级；常用 host API 必须有名字。
 
 #### B3. 缺失成员必须报明确错误
 

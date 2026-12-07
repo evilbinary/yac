@@ -22,7 +22,7 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_store0, _js_st_xhrC, _js_st_ctxC, _js_st_audioC, _js_st_noop,
   _js_st_false, _js_st_empty, _js_st_id, _js_st_spin,
   _js_st_raf, _js_st_caf, _js_st_canvasC, _js_st_ctx2dC, _js_st_imageC,
-  _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_cib, js_browser_stub, js_browser_boot,
+  _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_cib, js_browser_stub, js_browser_boot,
   js_browser_canvas
 import data.fmap { fmap_new, fmap_get, fmap_put }
 import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot }
@@ -55,6 +55,7 @@ let js_browser_stub(nm) =
   else if nm == "ImageData" then "_js_st_imagedataC"
   else if nm == "DOMParser" then "_js_st_parserC"
   else if nm == "Worker" then "_js_st_workerC"
+  else if nm == "MessageChannel" then "_js_st_messageChannelC"
   else if nm == "createImageBitmap" then "_js_st_cib"
   else if nm == "confirm" then "_js_st_false"
   else if nm == "prompt" then "_js_st_empty"
@@ -110,6 +111,23 @@ let _js_st_workerC(...a) =
   let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "onmessage", 0) in
   let _ = fmap_put(nth(o, 1), "onerror", 0) in
+  o
+/* MessageChannel/MessagePort are used by worker shims and scheduler
+ * polyfills. Both ports are inert but callable; missing ports must not
+ * degrade into the unknown-object no-op and then fail on .postMessage. */
+let _js_st_port0(_) =
+  let o = ["$o", fmap_new(0)] in
+  let _ = fmap_put(nth(o, 1), "postMessage", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "start", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "close", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "onmessage", 0) in
+  o
+let _js_st_messageChannelC(...a) =
+  let o = ["$o", fmap_new(0)] in
+  let _ = fmap_put(nth(o, 1), "port1", _js_st_port0(0)) in
+  let _ = fmap_put(nth(o, 1), "port2", _js_st_port0(0)) in
   o
 let _js_st_cib(...a) = 0
 
