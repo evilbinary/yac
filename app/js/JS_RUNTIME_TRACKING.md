@@ -550,7 +550,15 @@ Worker stub 仍然保留，但它不是这个错误的根因。
   - `Oq.aa(null, Km, 0)` 能取到函数；`Km instanceof A` 为 true；
 - 错误来自 Reagent 的 metadata 处理链（`Cq`/`Aq`/`xq`/`zq`）某处把 keyword 当作 seq；
   临时把该 `seq` 改成返回 nil 后不再抛错，但 render 仍返回空，说明 metadata 查找结果仍是错的；
-- 下一步：在 `Cq`/`Aq` 链上打点，确认 `Ee(a)`（meta）返回的是 map 还是 keyword。
+- 在 `Cq`/`Aq`/`xq`/`wq` 打点后定位到：
+  - 组件函数没有 meta，Reagent 合成 `{:reagent-render component}`；
+  - `wq` 把 keyword 转成 class name 时调用 `cp`；
+  - `cp` 执行 `"reagent-render".split(/-/)`，`String.split` 只支持单字符
+    字符串分隔符，regex 分隔符返回 0，`vec(0)` 走进异常路径，
+    最后再次对 keyword 做 seq；
+  - 现在 `String.split` 支持字符串（任意长度）和 RegExp 分隔符，
+    `_js_str_split` 被 `.split()` 和字符串 fast path 共用；
+- `main_gen32` 用 split 修复重新生成，待验证 `reagent-render` 错误是否消失。
 
 
 
