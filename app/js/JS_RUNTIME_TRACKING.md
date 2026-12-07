@@ -30,19 +30,21 @@
 
 最近一次可运行构建：
 
-- `build/test_tmp/main_gen3.exe`
-- 结果：不再段错误，`EXIT=0`
-- 截图：`build/test_tmp/gen3.bmp`，只有 `6x1`，说明真实 Pixi 画布未成功建立/附加
-- 日志：`build/test_tmp/main_gen3.log`
-  - `CHK20 obj.match` ×2
-  - `CHK20 obj.postMessage` ×1
+- `build/test_tmp/main_gen6.exe`
+- 结果：`EXIT=0`，不再段错误
+- 日志：`build/test_tmp/main_gen6.log`
+  - 只剩 `error: obj.postMessage is not a function (receiver kind=6, keys=0, first=)`
+  - `obj.match` 已消失
+- 截图：`build/test_tmp/gen6.bmp`，仍然只有 `6x1`，说明真实 Pixi 画布未成功建立/附加
+
+已定位/修复：
+
+- `obj.match` 的 receiver 是 0，来自 `navigator.appVersion` 缺失；已补 `appVersion`/`vendor`。
+- `obj.postMessage` 的 receiver 是函数（kind 6），不是 Worker stub 实例；`v_Worker` 绑定已经是 `_js_st_workerC`，还需继续查 `this.worker` 为什么是函数。
 
 待验证构建：
 
-- `build/test_tmp/main_gen4.exe`
-- 已加入：
-  - `Worker` stub（`postMessage`/`terminate`/事件 no-op）
-  - `_js_chk2` receiver keys 诊断，用于判断 `obj.match` 的 receiver 到底是不是 `TickerListener`
+- 无（下一轮修复后重新生成 `main_gen7`）。
 
 ---
 
