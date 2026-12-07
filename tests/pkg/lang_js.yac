@@ -756,3 +756,8 @@ let _ = check("rel_string_number", "console.log('5' <= 32); console.log('5' < 32
  * tail (0) and every vector seq came out empty. */
 let _ = check("new_args_this", "function E(a){this.Qa=a;} function W(){this.tail=['a','b','c'];} W.prototype.make=function(){return new E(this.tail);}; var w=new W(); var e=w.make(); console.log(e.Qa.length); console.log(e.Qa[0]); var ns={E:function(a){this.Qa=a;}}; W.prototype.make2=function(){return new ns.E(this.tail);}; var e2=w.make2(); console.log(e2.Qa.length); console.log(e2.Qa[1]);", "3\na\n3\nb")
 let _ = check("new_arg_side_effect", "function C(a){this.a=a;} function W(){this.n=1;} W.prototype.m=function(){return new C(this.n++);}; var w=new W(); var c=w.m(); console.log(c.a); console.log(w.n);", "1\n2")
+/* Regression: nested `new` expressions must not share temporary names. A
+ * hard-coded `_nc` for the outer constructor was overwritten by the inner
+ * `new`, so ClojureScript's `new PersistentArrayMap(..., new Vector(...))`
+ * actually invoked the vector constructor and clj->js returned 0. */
+let _ = check("new_nested_args", "function W(a,b,c,d,e,f){this.ca=a;this.Ra=b;this.shift=c;this.root=d;this.tail=e;this.G=f;this.K=167666463;this.Ta=401412;} function Y(a,b,c,d){this.ca=a;this.Ra=b;this.Qa=c;this.G=d;this.K=16647951;this.Ta=401412;} var y=new Y(null,2,['src',new W(null,1,5,0,['a.mp3'],null),'volume',0.1],null); console.log(y.K); console.log(y.Qa.length); console.log(y.Qa[1].K); console.log(y.Qa[1].tail.length);", "16647951\n4\n167666463\n1")

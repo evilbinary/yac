@@ -3792,7 +3792,9 @@ let js_emit_expr(e, ctx, st) =
     /* `new Fn` must use Fn.prototype, not the name-keyed class proto:
      * `function F(){}; F.prototype.m = ...` (ClojureScript) stores methods in
      * `_js_fn_proto(Fn)`, while `_js_proto("Fn")` is a different object. */
-    js_cat(["(let _nc = ", js_emit_expr(c, ctx, st), " in (let _va = ", js_pack_list(args, ctx, st), " in (let _o = _js_obj(_js_ctor_proto(_nc)) in (let _s = box_get(_js_this) in (let _ = box_set(_js_this, _o) in (let _r = ", js_emit_invoke_packed("_nc", c, "_va", st), " in (let _ = box_set(_js_this, _s) in (if kind(_r) == 2 then (if len(_r) > 0 then (if nth(_r, 0) == \"$o\" then _r else _o) else _o) else _o))))))))"])
+    let cn = js_fresh(st, "nc") in
+    let av = js_fresh(st, "va") in
+    js_cat(["(let ", cn, " = ", js_emit_expr(c, ctx, st), " in (let ", av, " = ", js_pack_list(args, ctx, st), " in (let _o = _js_obj(_js_ctor_proto(", cn, ")) in (let _s = box_get(_js_this) in (let _ = box_set(_js_this, _o) in (let _r = ", js_emit_invoke_packed(cn, c, av, st), " in (let _ = box_set(_js_this, _s) in (if kind(_r) == 2 then (if len(_r) > 0 then (if nth(_r, 0) == \"$o\" then _r else _o) else _o) else _o))))))))"])
     else
       /* `new` of a value (class expression / `a.Ctor`). Emit the callee here —
        * going through js_expr_box re-enters this function and can segfault. */
