@@ -198,7 +198,7 @@ let _js_st_doc0 = ["$o", fmap_new(0)]
 let _ = fmap_put(nth(_js_st_doc0, 1), "appendChild", _js_st_noop)
 let _ = fmap_put(nth(_js_st_doc0, 1), "createTextNode", fun(txt) -> (let f = _dom_hook("createText") in f(txt)))
 let _ = fmap_put(nth(_js_st_doc0, 1), "createEvent", fun(...a) -> (let f = _dom_hook("createElement") in f("#event")))
-let _ = fmap_put(nth(_js_st_doc0, 1), "getElementById", fun(id) -> (let f = _dom_hook("document") in f(id)))
+let _ = fmap_put(nth(_js_st_doc0, 1), "getElementById", fun(id) -> (let f = _dom_hook("documentById") in if f == 0 then (let g = _dom_hook("document") in g(id)) else f(id)))
 let _ = fmap_put(nth(_js_st_doc0, 1), "getElementsByTagName", fun(...a) -> [])
 let _ = fmap_put(nth(_js_st_doc0, 1), "querySelector", fun(sel) -> (let f = _dom_hook("document") in f(sel)))
 let _ = fmap_put(nth(_js_st_doc0, 1), "querySelectorAll", fun(...a) -> [])
@@ -525,6 +525,29 @@ let _dom_document(_) =
     let _ = box_set(_dom_rootnode, n) in
     n
 
+let _dom_find_id(node, id) =
+  let rec(nd) =
+    if nd == 0 then 0
+    else if fmap_get(nth(nd, 1), "id") == id then nd
+    else
+      let kids = fmap_get(nth(nd, 1), "$kids") in
+      let n = len(kids) in
+      let rec2(i) =
+        if i >= n then 0
+        else (let f = rec(nth(kids, i)) in if f != 0 then f else rec2(i + 1)) in
+      rec2(0) in
+  rec(node)
+
+let _dom_get_by_id(id) =
+  let root = _dom_document(0) in
+  let f = _dom_find_id(root, id) in
+  if f != 0 then f
+  else
+    (let node = _dom_node("div", _dom_seqnext(0)) in
+     (let _ = fmap_put(nth(node, 1), "id", id) in
+      (let app = fmap_get(nth(root, 1), "appendChild") in
+       (let _ = app(node) in node))))
+
 let _ = fmap_put(nth(_dom_hooks, 1), "createElement", fun(tag) -> _dom_node(tag, _dom_seqnext(0)))
 let _ = fmap_put(nth(_dom_hooks, 1), "createText", fun(txt) -> (let n = _dom_node("#text", _dom_seqnext(0)) in (let _ = fmap_put(nth(n, 1), "$text", txt) in n)))
 /* `n` is passed into the loop instead of being captured: a closure that
@@ -543,6 +566,7 @@ let _dom_spin(n) =
 
 let _ = fmap_put(nth(_dom_hooks, 1), "spin", fun(n) -> _dom_spin(n))
 let _ = fmap_put(nth(_dom_hooks, 1), "document", fun(_) -> _dom_document(0))
+let _ = fmap_put(nth(_dom_hooks, 1), "documentById", fun(id) -> _dom_get_by_id(id))
 /* Mount points: translated apps call document.body.appendChild(...). They must
  * resolve to the real node, so they are registered here (after _dom_document). */
 let _ = fmap_put(nth(_js_st_doc0, 1), "documentElement", ["$acc", fun(_) -> _dom_document(0), _js_st_noop])

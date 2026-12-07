@@ -407,6 +407,18 @@ Worker stub 仍然保留，但它不是这个错误的根因。
 - `YAC_YUI_SHOT=<path>`：退出时用 `yui_screenshot` 重渲染 YUI 层树（菜单/UI），用于确认 React/Reagent 菜单是否真的渲染；
 - 两个环境变量都在 `app/js/browser.yac` 的 frame 退出路径里触发。
 
+`main_gen8` 结果：
+
+- YUI 截图确实是 `1024x768` PNG，但所有像素都是背景色 `(10,13,18)`；
+- 原因：`document.getElementById(id)` 直接返回 `#document`，没有按 id 查找/创建元素；
+- React root 拿到错误容器，菜单没有挂到 YUI 层。
+
+修复：
+
+- `app/js/browser.yac` 增加 `_dom_find_id` / `_dom_get_by_id`；
+- `getElementById("app")` 现在查找匹配 `id` 的节点，缺失时创建 `div#app` 并挂到 document；
+- `main_gen9` 用于验证菜单是否出现。
+
 
 
 ## 复现与验证
