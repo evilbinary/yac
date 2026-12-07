@@ -94,12 +94,11 @@ let _js_st_timeout(cb, ms) = (let _ = list_push(box_get(_js_st_timerq), cb) in 0
 let _js_st_clear_timeout(id) = 0
 let _js_st_run_timers(_) =
   let q = box_get(_js_st_timerq) in
-  let _ = box_set(_js_st_timerq, list_new()) in
-  let n = len(q) in
-  let rec(i) =
-    if i >= n then 0
-    else (let f = nth(q, i) in (let _ = if kind(f) == 6 then f(0) else 0 in rec(i + 1))) in
-  rec(0)
+  if len(q) == 0 then 0
+  else
+    (let f = nth(q, 0) in
+     (let _ = box_set(_js_st_timerq, tail(q)) in
+      if kind(f) == 6 then f() else 0))
 let _js_st_canvasC(...a) =
   let f = _dom_hook("canvas") in
   if f == 0 then 0 else f(300, 150)

@@ -461,10 +461,12 @@ Worker stub 仍然保留，但它不是这个错误的根因。
 
 修复：
 
-- `app/js/browser.yac` 的 `setTimeout`/`setInterval` 从 no-op 改成同步 timer 队列；
-- 每帧 `_browser_frame` 先 `_js_st_run_timers(0)`，再跑 rAF；
-- Reagent 如果走 setTimeout 批处理，现在能真正执行；
-- `main_gen16` 用于验证菜单是否出现。
+- `app/js/browser.yac` 的 `setTimeout`/`setInterval` 从 no-op 改成 timer 队列；
+- 每帧 `_browser_frame` 先跑 timer，再跑 rAF；
+- 全量泵 timer 会段错误（callback 递归/栈问题），改成每帧只跑一个；
+- `main_gen19` 稳定 `EXIT=0`，但 `YUI_DOM app=0 root=1` 仍为空；
+- 说明 Reagent 的更新调度不只是在 timer 里，或者 React root 的后续更新没有提交；
+- 下一步需要查 Reagent batching / React root update，而不是继续加 host stub。
 
 
 
