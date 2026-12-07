@@ -45,8 +45,9 @@ let js_browser_stub(nm) =
   else if nm == "XMLHttpRequest" then "_js_st_xhrC"
   else if nm == "AudioContext" or nm == "webkitAudioContext" then "_js_st_ctxC"
   else if nm == "Audio" or nm == "HTMLAudioElement" then "_js_st_audioC"
-  else if nm == "setTimeout" or nm == "setInterval" or nm == "clearTimeout" or nm == "clearInterval"
-    or nm == "fetch"
+  else if nm == "setTimeout" or nm == "setInterval" then "_js_st_timeout"
+  else if nm == "clearTimeout" or nm == "clearInterval" then "_js_st_clear_timeout"
+  else if nm == "fetch"
     or nm == "alert" or nm == "getComputedStyle" or nm == "matchMedia" then "_js_st_noop"
   else if nm == "requestAnimationFrame" then "_js_st_raf"
   else if nm == "cancelAnimationFrame" then "_js_st_caf"
@@ -85,6 +86,20 @@ let _js_st_raf(cb) =
   let f = _dom_hook("raf") in
   if f == 0 then 0 else f(cb)
 let _js_st_caf(id) = 0
+/* Synchronous timer queue: Reagent/React scheduling often falls back to
+ * setTimeout. A no-op setTimeout left renders queued forever. */
+let _js_st_timerq = box_new()
+let _ = box_set(_js_st_timerq, list_new())
+let _js_st_timeout(cb, ms) = (let _ = list_push(box_get(_js_st_timerq), cb) in 0)
+let _js_st_clear_timeout(id) = 0
+let _js_st_run_timers(_) =
+  let q = box_get(_js_st_timerq) in
+  let _ = box_set(_js_st_timerq, list_new()) in
+  let n = len(q) in
+  let rec(i) =
+    if i >= n then 0
+    else (let f = nth(q, i) in (let _ = if kind(f) == 6 then f(0) else 0 in rec(i + 1))) in
+  rec(0)
 let _js_st_canvasC(...a) =
   let f = _dom_hook("canvas") in
   if f == 0 then 0 else f(300, 150)
@@ -350,10 +365,10 @@ let _ = fmap_put(nth(_js_st_win0, 1), "location", _js_st_loc0)
 let _ = fmap_put(nth(_js_st_win0, 1), "performance", _js_st_perf0)
 let _ = fmap_put(nth(_js_st_win0, 1), "localStorage", _js_st_store0)
 let _ = fmap_put(nth(_js_st_win0, 1), "sessionStorage", _js_st_store0)
-let _ = fmap_put(nth(_js_st_win0, 1), "setTimeout", _js_st_noop)
-let _ = fmap_put(nth(_js_st_win0, 1), "setInterval", _js_st_noop)
-let _ = fmap_put(nth(_js_st_win0, 1), "clearTimeout", _js_st_noop)
-let _ = fmap_put(nth(_js_st_win0, 1), "clearInterval", _js_st_noop)
+let _ = fmap_put(nth(_js_st_win0, 1), "setTimeout", _js_st_timeout)
+let _ = fmap_put(nth(_js_st_win0, 1), "setInterval", _js_st_timeout)
+let _ = fmap_put(nth(_js_st_win0, 1), "clearTimeout", _js_st_clear_timeout)
+let _ = fmap_put(nth(_js_st_win0, 1), "clearInterval", _js_st_clear_timeout)
 let _ = fmap_put(nth(_js_st_win0, 1), "requestAnimationFrame", _js_st_noop)
 let _ = fmap_put(nth(_js_st_win0, 1), "cancelAnimationFrame", _js_st_noop)
 let _ = fmap_put(nth(_js_st_win0, 1), "AudioContext", _js_st_ctxC)
@@ -1193,6 +1208,7 @@ let _browser_yui_shot(_) =
 
 let _browser_frame(_) =
   let _ = _browser_run_load(0) in
+  let _ = _js_st_run_timers(0) in
   let _ = _browser_run_raf(0) in
   let quit = yui_bridge_tick_quit(0) in
   let _ = _browser_present(0) in

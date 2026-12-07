@@ -455,9 +455,16 @@ Worker stub 仍然保留，但它不是这个错误的根因。
 
 - `La.call` 错误已修复：`typeof <id>` 不再按函数声明静态折叠；
 - boot 标记全部到达：`BOOT_TM` / `BOOT_ROOT` / `BOOT_GS` / `BOOT_US`；
-- 但 `YUI_DOM app=0 root=1`，React root 渲染后没有节点，说明当前 Re-frame screen 状态仍是 nil/空；
-- 这不是 JS runtime 异常，而是应用启动路径/初始 screen 初始化问题；
-- 临时 `main_start2` 在 boot 后直接调用 `Ut(:classic)`，用于验证 Pixi 游戏渲染链路本身。
+- 打印 `v(is)` 确认 Re-frame state 已经是完整的 `main-menu` screen map，不是 nil；
+- 但 `YUI_DOM app=0 root=1`，React root 没有把 Reagent 组件树 append 进去；
+- 说明问题在 Reagent/React 的批处理调度，而不是 screen 初始化。
+
+修复：
+
+- `app/js/browser.yac` 的 `setTimeout`/`setInterval` 从 no-op 改成同步 timer 队列；
+- 每帧 `_browser_frame` 先 `_js_st_run_timers(0)`，再跑 rAF；
+- Reagent 如果走 setTimeout 批处理，现在能真正执行；
+- `main_gen16` 用于验证菜单是否出现。
 
 
 
