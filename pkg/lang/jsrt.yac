@@ -141,10 +141,45 @@ let _js_bshr(a, b) = bshr(_js_bi(a), _js_bi(b))
 /* JS relational comparison never compares object pointers. A keyword/list
  * passed to `get`'s array fast path must not look like a numeric index. */
 let _js_rel_obj(v) = kind(v) == 2 or kind(v) == 5 or kind(v) == 6
-let _js_lt(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else a < b
-let _js_le(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else a <= b
-let _js_gt(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else a > b
-let _js_ge(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else a >= b
+/* Numeric value of a numeric string (stops at the first non-digit). */
+let _js_to_num(s) =
+  let n = str_len(s) in
+  let rec(i, sign, acc) =
+    if i >= n then sign * acc
+    else
+      let c = str_ref(s, i) in
+      if i == 0 and c == 45 then rec(i + 1, 0 - 1, 0)
+      else if c >= 48 and c <= 57 then rec(i + 1, sign, acc * 10 + (c - 48))
+      else if c == 32 then rec(i + 1, sign, acc)
+      else sign * acc in
+  rec(0, 1, 0)
+/* Lexicographic comparison of two JS strings. */
+let _js_str_cmp(a, b) =
+  let na = str_len(a) in
+  let nb = str_len(b) in
+  let n = if na < nb then na else nb in
+  let rec(i) =
+    if i >= n then (if na < nb then 0 - 1 else if na > nb then 1 else 0)
+    else
+      let ca = str_ref(a, i) in
+      let cb = str_ref(b, i) in
+      if ca < cb then 0 - 1 else if ca > cb then 1 else rec(i + 1) in
+  rec(0)
+/* JS `<`/`<=`/`>`/`>=`: strings compare lexicographically only when both
+ * operands are strings; a string beside a number converts to a number.
+ * Returns 2 for NaN so all relational wrappers can return false. */
+let _js_cmp(a, b) =
+  if kind(a) == 3 and kind(b) == 3 then _js_str_cmp(a, b)
+  else
+    let x = if kind(a) == 3 then _js_to_num(a) else a in
+    let y = if kind(b) == 3 then _js_to_num(b) else b in
+    if kind(x) == 7 and x != x then 2
+    else if kind(y) == 7 and y != y then 2
+    else if x < y then 0 - 1 else if x > y then 1 else 0
+let _js_lt(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else _js_cmp(a, b) < 0
+let _js_le(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else _js_cmp(a, b) <= 0
+let _js_gt(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else _js_cmp(a, b) > 0
+let _js_ge(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else _js_cmp(a, b) >= 0
 
 let _js_char_at(s, i) = str_chr(str_ref(s, i))
 
