@@ -468,7 +468,8 @@ Worker stub 仍然保留，但它不是这个错误的根因。
 - 最小 React root 测试触发 `Minified React error #409`：同步 MessageChannel 投递在
   `root.render` 内部重入 React；
 - `MessageChannel` 改为消息队列，每帧 `_js_st_run_msgs` 异步泵一次；
-- `main_gen20` 用于验证 React 更新是否提交、`#app` children 是否 > 0。
+- `main_gen20` 仍然 `app=0`，但不再有 #409；
+- 现在测试“`Us(wg)` 后再次 `gs(root)`”是否能强制用新状态重渲染；如果能，问题就是 Reagent 没有触发更新，而不是 React/DOM。
 
 
 
