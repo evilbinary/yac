@@ -141,6 +141,8 @@ let _ = check("boolcat", "console.log('r=' + (3 > 2));", "r=true")
 let _ = check("break", "let i=0; while(true){ i=i+1; if(i===3){break;} } console.log(i);", "3")
 let _ = check("continue", "let s=0; for(let k=0;k<5;k++){ if(k===2){continue;} s=s+k; } console.log(s);", "8")
 let _ = check("for_var_update", "let s=0; for(var i=0;;){ if(i>=6){break;} s=s+i; i+=2; } console.log(s);", "6")
+let _ = check("for_var_scope", "var h={p:7}; (function(){ for(var h=0;h<3;h++){} for(h=0;h<2;h++){ console.log('H',h); } })(); console.log('P',h.p);", "H 0\nH 1\nP 7")
+let _ = check("for_let_multi_scope", "var h={p:7}; (function(){ for(let a=0,h=0;h<2;h++){} })(); console.log(h.p);", "7")
 let _ = check("symbol_for", "console.log(Symbol.for('x') === Symbol.for('x'));", "true")
 let _ = check("dowhile", "let d=0; do { d=d+1; } while(d<3); console.log(d);", "3")
 let _ = check("switch", "let x=2; switch(x){ case 1: console.log('a'); break; case 2: console.log('b'); break; default: console.log('c'); }", "b")
@@ -162,6 +164,9 @@ let _ = check("noparam", "function f(){ return 7; } console.log(f());", "7")
 let _ = check("arguments_named", "function f(a,b){ console.log(a,b,arguments.length,arguments[0],arguments[1],arguments[2]); } f(1,2,3);", "1 2 3 1 2 3")
 let _ = check("arguments_loop", "function f(a){ var b=[],c=arguments.length,d=0; for(;d<c;d++){ b.push(arguments[d]); } console.log(b.length,b[0]); } f(9);", "1 9")
 let _ = check("fact", "function f(n){ if(n<=1){ return 1; } return n*f(n-1); } console.log(f(5));", "120")
+let _ = check("obj_call_method", "var o={call:function(a){return 5;}}; console.log(o.call(null));", "5")
+let _ = check("obj_key_to_string", "function K(n){this.n=n;} K.prototype.toString=function(){return ':'+this.n;}; var k=new K('x'); var o={}; o[k]=5; console.log(o[k], o[':x']);", "5 5")
+let _ = check("var_fn_call", "var g=function(a){return a+1;}; console.log(g.call(null,41));", "42")
 let _ = check("earlyret", "function f(n){ if(n>0){ return 1; } let z=100; return 2; } console.log(f(5)); console.log(f(0-1));", "1\n2")
 /* Function declarations are installed before the body runs, including in a
  * nested function and inside a block; the source-site declaration must not
@@ -790,6 +795,7 @@ let _ = check("string_match", "console.log('abc123'.match(/[0-9]+/)[0]); console
 let _ = check("regexp_instanceof", "var r=new RegExp('a+'); console.log(r instanceof RegExp);", "true")
 let _ = check("regexp_literal_instanceof", "console.log(/x/ instanceof RegExp); console.log('a-b'.replace(/[-]/g, '_'));", "true\na_b")
 let _ = check("regexp_replace_caps", "console.log('a1b2'.replace(/([a-z])(\\d)/g, '$2$1'));", "1a2b")
+let _ = check("regexp_replace_number", "console.log('a1b2'.replace(/(\\d)/g, function(m){ return 5; }));", "a5b5")
 let _ = check("regexp_match_obj", "var r=new RegExp('a+','g'); var m='caaab'.match(r); console.log(m.length, m[0]);", "1 aaa")
 /* Regression: a missing builtin static method must name the method, not just
  * let the generic call guard print "not a function: 0". */

@@ -505,7 +505,44 @@ Worker stub 仍然保留，但它不是这个错误的根因。
   - 动态 `+` 现在按 JS 语义选择字符串拼接：函数参数没有静态字符串类型，
     之前 `function f(a,b){ return b + a }` 会做指针加法，全局 replace 的
     函数回调因此段错误；
-- `main_gen25` 用以上修复重新生成，待验证 React #321 是否消失、菜单是否可见。
+- 最小复现并修复了第二个段错误：
+  ```js
+  console.log("a1b2".replace(/(\d)/g, function(m){ return 5; }))
+  ```
+  替换回调返回数字时，返回值被直接传给 `str_cat`，原生运行时崩。
+  现在 `String.replace` 对回调和替换串统一做 `_js_str` 转换；
+- 最小复现并修复了 `for (var ...)` 的作用域 bug：
+  ```js
+  var h = {p: 7};
+  (function(){ for (var h=0; h<3; h++) {} for (h=0; h<2; h++) {} })();
+  console.log(h.p);   // 期望 7
+  ```
+  解析 `for (var h=...)` 时把关键字硬编码成了 `"let"`，`h` 没有进入函数级
+  `var` 收集，后续 `h` 解析到外层盒；ClojureScript/Pixi 的模块临时变量
+  `h` 因此覆盖了 `Keyword.prototype` 的 `h`，Reagent 的 keyword `.call`
+  丢失，表现为 `reagent-render is not ISeqable` / `c.call is not a function`。
+  现在保留 `kw`，`for (var ...)` 正确函数作用域化；
+- 最小复现并修复了 `.call` 接收者误判：
+  ```js
+  var o = {call: function(){ return 5; }};
+  console.log(o.call(null));   // 之前把 o.call(...) 降级成 o(...)
+  ```
+  翻译器只要看到 `X.call(...)` 就当成 Function.prototype.call，直接把 `X` 当函数调用。
+  ClojureScript keyword 是“可调用对象 + 自己的 call 方法”，于是报
+  `c.call is not a function` / `reagent-render is not ISeqable`。
+  现在只有静态已知函数才走 fast path，其它走运行时 `_js_fn_getp` 的 call 包装；
+- 最小复现并修复了对象键：
+  ```js
+  var k = {name: "x"};
+  var o = {};
+  o[k] = 5;
+  console.log(o[k]);   // 之前是 0
+  ```
+  `obj_key` 只把整数转成字符串，对象键原样传给 string fmap。现在
+  `_js_getp/_js_setp/_js_hasown` 先做 ToPropertyKey：字符串/整数直接转，
+  其它对象调用 `toString`，没有再退回稳定结构字符串。ClojureScript
+  keyword 作为 metadata key 的查找也依赖这一步；
+- `main_gen27` 用以上修复重新生成，待验证是否还段错误、React #321 是否消失。
 
 
 

@@ -91,6 +91,17 @@ let _js_str(x) =
     else "" in
   go(x)
 
+/* ToPropertyKey: JS object keys are strings; a keyword/object used as a key
+ * must go through toString (or a stable structural string) before the fmap
+ * lookup. Keeping the object itself made `o[kw] = v; o[kw]` return 0. */
+let _js_key(k) =
+  if kind(k) == 3 then k
+  else if is_int(k) then int_to_str(k)
+  else
+    let ts = _js_obj_getp0(k, k, "toString", 0) in
+    if kind(ts) == 6 then _js_str(_js_apply(ts, [k]))
+    else _js_str(k)
+
 /* Boolean -> "true"/"false" (yac's own bool prints as 1/0). */
 let _js_bool(x) = if x then "true" else "false"
 
@@ -244,7 +255,7 @@ let _js_hprops(f) =
   let rec(i) = if i >= n then 0 else (let p = nth(xs, i) in (if nth(p, 0) == f then nth(p, 1) else rec(i + 1))) in
   rec(0)
 let _js_hasown(o, k0) =
-  let k = if is_int(k0) then int_to_str(k0) else k0 in
+  let k = _js_key(k0) in
   if o == 0 then false
   else if kind(o) == 3 then
     (if k == "length" then true
@@ -429,7 +440,9 @@ let _js_str_replace(s, a, b) =
           let mi = find(rest, matched) in
           let mi2 = if mi < 0 then 0 else mi in
           let pre = str_slice(rest, 0, mi2) in
-          let rv = if kind(b) == 6 then _js_repl_call(b, m, i + mi2, s) else _js_repl_str(b, m) in
+          /* JS coerces the replacement result to a string; passing a number
+           * straight to str_cat crashed the native runtime. */
+          let rv = if kind(b) == 6 then _js_str(_js_repl_call(b, m, i + mi2, s)) else _js_repl_str(b, m) in
           let acc2 = str_cat(acc, str_cat(pre, rv)) in
           if glob then
             if ml > 0 then rec(i + mi2 + ml, acc2)
@@ -440,7 +453,7 @@ let _js_str_replace(s, a, b) =
   else
     let i = find(s, a) in
     if i < 0 then s
-    else str_cat(str_slice(s, 0, i), str_cat(b, str_slice(s, i + str_len(a), str_len(s) - i - str_len(a))))
+    else str_cat(str_slice(s, 0, i), str_cat(_js_str(b), str_slice(s, i + str_len(a), str_len(s) - i - str_len(a))))
 
 let _js_isnan(x) = x != x
 
@@ -562,7 +575,9 @@ let _js_arr_getp(o, k) =
   else if k == "findIndex" then fun(f) -> _js_arr_findindex(o, f)
   else if k == "fill" then fun(v, s, e) -> _js_arr_fill(o, v, s, e)
   else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
-  else 0
+  else
+    let i = _js_hidx(k) in
+    if i >= 0 then _js_arr_read(o, i) else 0
 /* r < 0 counts from the end, then clamps to [0, n]. */
 let _js_sidx(i, n) =
   let j = if i < 0 then n + i else i in
@@ -725,7 +740,8 @@ let _js_num_getp(n, k) =
   else if k == "toFixed" then fun(d) -> _js_fixed(n, d)
   else if k == "toPrecision" or k == "toExponential" then fun(d) -> _js_f64_str(n)
   else 0
-let _js_getp(o, self, k) =
+let _js_getp(o, self, k0) =
+  let k = _js_key(k0) in
   if o == 0 then
     (if k == "toString" or k == "toLocaleString" then fun(b) -> (if b == 0 or b == 10 then "0" else _js_int_base(0, b))
      else if k == "valueOf" then fun() -> 0
@@ -750,7 +766,8 @@ let _js_arr_setlen(a, n0) =
   else
     (let rec(i) = if i >= n then a else (let _ = list_push(a, _js_hole) in rec(i + 1)) in
      rec(old))
-let _js_setp(o, self, k, x) =
+let _js_setp(o, self, k0, x) =
+  let k = _js_key(k0) in
   if o == 0 then x
   else if kind(o) == 6 then
     (let m = _js_fnprops_m(o) in

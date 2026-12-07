@@ -1387,12 +1387,12 @@ let js_decl_stmts(binds, kw, i, acc) =
     js_decl_stmts(binds, kw, i + 1, cons(stt, acc))
 
 /* One statement per binding, in source order. A pattern is already a `dlet`. */
-let js_for_let_stmts(binds, i, acc) =
+let js_for_let_stmts(binds, kw, i, acc) =
   if i >= len(binds) then list_rev(acc)
   else
     let b = nth(binds, i) in
-    let stt = if len(b) == 3 then b else ["let", "var", nth(b, 0), nth(b, 1)] in
-    js_for_let_stmts(binds, i + 1, cons(stt, acc))
+    let stt = if len(b) == 3 then b else ["let", kw, nth(b, 0), nth(b, 1)] in
+    js_for_let_stmts(binds, kw, i + 1, cons(stt, acc))
 
 /* Methods of `class ... { ... }`. `j` is the first token inside the braces. */
 let js_parse_class_members(toks, j, st) =
@@ -1597,7 +1597,10 @@ let js_parse_stmts(toks, i, mode, st) =
           let j4 = if js_is(toks, j3, ";") then j3 + 1 else j3 in
           if len(binds) == 1 and len(nth(binds, 0)) == 2 then
             let b0 = nth(binds, 0) in
-            [["let", "let", nth(b0, 0), nth(b0, 1)], j4]
+            /* Preserve the keyword: `for (var h=...)` is function-scoped and
+             * later `for (h=...)` must resolve to the same box. Hard-coding
+             * "let" here made `h` block-local and leaked/aliased an outer h. */
+            [["let", kw, nth(b0, 0), nth(b0, 1)], j4]
           else [["multi", kw, binds], j4]
         else
           let r = js_parse_expr(toks, j0, 0, st) in
@@ -1625,7 +1628,7 @@ let js_parse_stmts(toks, i, mode, st) =
        * bindings: `var` stays visible after the loop, `let` / `const` do not. */
       let stmt =
         if nth(initnode, 0) == "multi" then
-          let packed = append(js_for_let_stmts(nth(initnode, 2), 0, []), cons(forcore, [])) in
+          let packed = append(js_for_let_stmts(nth(initnode, 2), nth(initnode, 1), 0, []), cons(forcore, [])) in
           if nth(initnode, 1) == "var" then ["seq", packed] else ["block", packed]
         else forcore in
       [stmt, nth(b, 1)]
@@ -2446,10 +2449,13 @@ let js_method_invoke(cf, args, ctx, st) =
 let js_is_fn_recv(m, obj, funcs, vars) =
   if m == "call" or m == "apply" then
     let tag = nth(obj, 0) in
-    /* Every name may hold a function (globals included): `Bd.call(...)`
-     * used to fall through to a property read on a yac closure, which is 0. */
+    /* Only statically-known functions use the fast `f.call` lowering. An
+     * arbitrary identifier may be an object with its own `call` method
+     * (ClojureScript keywords), and lowering `c.call(...)` to `c(...)`
+     * called the object as a function. Dynamic receivers go through the
+     * runtime Function.prototype.call wrapper from _js_fn_getp. */
     if tag == "funexpr" then true
-    else if tag == "id" then true
+    else if tag == "id" then js_in(funcs, nth(obj, 1))
     else false
   else false
 
