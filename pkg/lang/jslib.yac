@@ -8,9 +8,9 @@ package lang.jslib
 export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite, js_date_now, js_from_char_code,
   js_native, js_json_stringify, js_json_parse, js_str_pad, js_str_trim_start, js_str_trim_end,
   js_install, js_re_test, js_re_exec, js_regex_exec, js_promise_new, js_promise_of, js_promise_then,
-  js_promise_all, js_await, js_obj_defprop, js_obj_defprops, js_obj_gopds,
+  js_promise_all, js_await, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_gopd, js_obj_assign, js_obj_assign_rest,
   js_obj_values, js_obj_assign2, js_keys_of
-import data.fmap { fmap_new, fmap_get, fmap_put }
+import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
 import lang.jsrt { _js_iter, _js_str }
 import text.re { re_exec, re_exec_from, re_test, re_has }
@@ -316,7 +316,42 @@ let js_obj_gopds(o) =
             (let _ = fmap_put(nth(r, 1), k, d) in go(i + 1)))))))) in
   go(0)
 
+/* Object.getOwnPropertyDescriptor(o, k): accessor descriptors carry get/set,
+ * data descriptors carry value/writable. Reagent/React use this to probe
+ * component protocol fields. */
+let js_obj_gopd(o, k) =
+  if kind(o) != 2 and kind(o) != 5 then 0
+  else
+    let m = nth(o, 1) in
+    if not fmap_has(m, k) then 0
+    else
+      let v = fmap_get(m, k) in
+      let d = ["$o", fmap_new(0)] in
+      let _ =
+        if kind(v) == 2 and len(v) > 0 and nth(v, 0) == "$acc" then
+          (let _ = fmap_put(nth(d, 1), "get", nth(v, 1)) in
+           (let _ = fmap_put(nth(d, 1), "set", nth(v, 2)) in 1))
+        else
+          (let _ = fmap_put(nth(d, 1), "value", v) in
+           (let _ = fmap_put(nth(d, 1), "writable", true) in 1)) in
+      let _ = fmap_put(nth(d, 1), "enumerable", true) in
+      let _ = fmap_put(nth(d, 1), "configurable", true) in
+      d
+
 let js_obj_assign2(t, s) = js_obj_assign(t, [s])
+/* First-class Object.assign: the rest ABI passes the whole argument list.
+ * Build the source slice explicitly; `tail` on a rest-argument list returned
+ * empty here, while len/nth are reliable. */
+let js_obj_assign_rest(xs) =
+  let n = len(xs) in
+  if n == 0 then 0
+  else
+    let srcs = list_new() in
+    let rec(i) =
+      if i >= n then 0
+      else (let _ = list_push(srcs, nth(xs, i)) in rec(i + 1)) in
+    let _ = rec(1) in
+    js_obj_assign(nth(xs, 0), srcs)
 let js_obj_values(o) =
   let ks = js_keys_of(o) in
   let n = len(ks) in
@@ -473,6 +508,7 @@ let js_native(obj, m, args) =
      else if m == "getPrototypeOf" then fmap_get(nth(nth(args, 0), 1), "__proto__")
      else if m == "defineProperty" then js_obj_defprop(nth(args, 0), nth(args, 1), nth(args, 2))
      else if m == "defineProperties" then js_obj_defprops(nth(args, 0), nth(args, 1))
+     else if m == "getOwnPropertyDescriptor" then js_obj_gopd(nth(args, 0), nth(args, 1))
      else if m == "getOwnPropertyDescriptors" then js_obj_gopds(nth(args, 0))
      else if m == "freeze" or m == "seal" or m == "preventExtensions" then nth(args, 0)
      else if m == "is" then nth(args, 0) == nth(args, 1)

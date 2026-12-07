@@ -537,6 +537,66 @@ let _dom_contains(node, c) =
        rec(0))))
   else false
 
+/* Sibling links are derived from the parent's mutable `$kids` list; keeping
+ * them as accessors means insertBefore/removeChild do not leave stale links. */
+let _dom_sibling(o, dir) =
+  let p = fmap_get(nth(o, 1), "$parent") in
+  if p == 0 then 0
+  else
+    let kids = fmap_get(nth(p, 1), "$kids") in
+    let n = len(kids) in
+    let rec(i) =
+      if i >= n then 0
+      else if nth(kids, i) == o then
+        (if dir > 0 then (if i + 1 < n then nth(kids, i + 1) else 0)
+         else (if i > 0 then nth(kids, i - 1) else 0))
+      else rec(i + 1) in
+    rec(0)
+
+/* Insert `c` before `ref` in `o.$kids`. A fresh list is kept on the node and
+ * `childNodes`/`children` read it through accessors, so their identity is
+ * stable as far as JS observers are concerned. */
+let _dom_insert_before(o, c, ref) =
+  let kids = fmap_get(nth(o, 1), "$kids") in
+  let n = len(kids) in
+  let out = list_new() in
+  let rec(i, placed) =
+    if i >= n then (if placed == 0 then list_push(out, c) else 0)
+    else
+      (let k = nth(kids, i) in
+       if k == c then rec(i + 1, placed)
+       else if k == ref and placed == 0 then
+         (let _ = list_push(out, c) in
+          (let _ = list_push(out, k) in
+           rec(i + 1, 1)))
+       else (let _ = list_push(out, k) in rec(i + 1, placed))) in
+  let _ = rec(0, 0) in
+  let _ = fmap_put(nth(o, 1), "$kids", out) in
+  let _ = fmap_put(nth(c, 1), "$parent", o) in
+  let _ = _dom_attach(o, c) in
+  c
+
+let _dom_append(o, c) =
+  let kids = fmap_get(nth(o, 1), "$kids") in
+  let n = len(kids) in
+  let found = box_new() in
+  let _ = box_set(found, 0) in
+  let rec(i) =
+    if i >= n then 0
+    else (let _ = if nth(kids, i) == c then box_set(found, 1) else 0 in rec(i + 1)) in
+  let _ = rec(0) in
+  let fv = box_get(found) in
+  let _ = if fv == 0 then (list_push(kids, c)) else 0 in
+  let _ = if fv == 0 then (fmap_put(nth(c, 1), "$parent", o)) else 0 in
+  let _ = if fv == 0 then (_dom_attach(o, c)) else 0 in
+  c
+
+let _dom_set_text(o, v) =
+  let _ = fmap_put(nth(o, 1), "$text", v) in
+  let id = fmap_get(nth(o, 1), "$id") in
+  let _ = if _dom_ok(0) and id != 0 then yui_bridge_put_text(id, _dom_strval(v)) else 0 in
+  let _ = _dom_pump(0) in 0
+
 let _dom_node(tag, id) =
   let o = ["$o", fmap_new(0)] in
   let _ = fmap_put(nth(o, 1), "$dom", 1) in
@@ -554,18 +614,46 @@ let _dom_node(tag, id) =
   let _ = fmap_put(nth(st, 1), "setProperty", fun(k, v) -> (let _ = fmap_put(nth(st, 1), k, v) in 0)) in
   let _ = fmap_put(nth(st, 1), "removeProperty", fun(k) -> (let _ = fmap_put(nth(st, 1), k, "") in 0)) in
   let _ = fmap_put(nth(o, 1), "style", st) in
-  let _ = fmap_put(nth(o, 1), "childNodes", fmap_get(nth(o, 1), "$kids")) in
-  let _ = fmap_put(nth(o, 1), "children", fmap_get(nth(o, 1), "$kids")) in
-  let _ = fmap_put(nth(o, 1), "appendChild", fun(c) ->
+  /* Accessors, not snapshots: appendChild/removeChild replace `$kids`, and
+   * React reads childNodes/children after mutating the tree. */
+  let _ = fmap_put(nth(o, 1), "childNodes", ["$acc",
+    fun(_) -> fmap_get(nth(o, 1), "$kids"), _js_st_noop]) in
+  let _ = fmap_put(nth(o, 1), "children", ["$acc",
+    fun(_) -> fmap_get(nth(o, 1), "$kids"), _js_st_noop]) in
+  let _ = fmap_put(nth(o, 1), "parentNode", ["$acc",
+    fun(_) -> fmap_get(nth(o, 1), "$parent"),
+    fun(v) -> (let _ = fmap_put(nth(o, 1), "$parent", v) in v)]) in
+  let _ = fmap_put(nth(o, 1), "firstChild", ["$acc",
+    fun(_) -> (let ks = fmap_get(nth(o, 1), "$kids") in if len(ks) == 0 then 0 else nth(ks, 0)),
+    _js_st_noop]) in
+  let _ = fmap_put(nth(o, 1), "lastChild", ["$acc",
+    fun(_) -> (let ks = fmap_get(nth(o, 1), "$kids") in if len(ks) == 0 then 0 else nth(ks, len(ks) - 1)),
+    _js_st_noop]) in
+  let _ = fmap_put(nth(o, 1), "nextSibling", ["$acc", fun(_) -> _dom_sibling(o, 1), _js_st_noop]) in
+  let _ = fmap_put(nth(o, 1), "previousSibling", ["$acc", fun(_) -> _dom_sibling(o, 0), _js_st_noop]) in
+  let _ = fmap_put(nth(o, 1), "appendChild", fun(c) -> _dom_append(o, c)) in
+  let _ = fmap_put(nth(o, 1), "insertBefore", fun(c, ref) -> _dom_insert_before(o, c, ref)) in
+  let _ = fmap_put(nth(o, 1), "replaceChild", fun(nw, old) ->
     (let kids = fmap_get(nth(o, 1), "$kids") in
-     (let _ = list_push(kids, c) in
-      (let _ = fmap_put(nth(c, 1), "$parent", o) in
-       (let _ = _dom_attach(o, c) in
-        c))))) in
+     (let n = len(kids) in
+      (let out = list_new() in
+       (let rec(i, hit) =
+          if i >= n then (if hit == 0 then list_push(out, nw) else 0)
+          else
+            let k = nth(kids, i) in
+            if k == old then
+              (let _ = list_push(out, nw) in rec(i + 1, 1))
+            else if k == nw then rec(i + 1, hit)
+            else (let _ = list_push(out, k) in rec(i + 1, hit)) in
+        (let _ = rec(0, 0) in
+         (let _ = fmap_put(nth(o, 1), "$kids", out) in
+          (let _ = fmap_put(nth(nw, 1), "$parent", o) in
+           (let _ = _dom_detach(o, old) in
+            (let _ = _dom_attach(o, nw) in nw)))))))))) in
   let _ = fmap_put(nth(o, 1), "removeChild", fun(c) ->
     (let _ = fmap_put(nth(o, 1), "$kids", _dom_drop(fmap_get(nth(o, 1), "$kids"), c)) in
      (let _ = _dom_detach(o, c) in
-      0))) in
+      (let _ = fmap_put(nth(c, 1), "$parent", 0) in 0)))) in
   let _ = fmap_put(nth(o, 1), "remove", fun(_) ->
     (let p = fmap_get(nth(o, 1), "$parent") in
      if p == 0 then 0
@@ -584,24 +672,21 @@ let _dom_node(tag, id) =
   let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "textContent", ["$acc",
     fun(_) -> fmap_get(nth(o, 1), "$text"),
-    fun(v) ->
-      (let _ = fmap_put(nth(o, 1), "$text", v) in
-       (let id = fmap_get(nth(o, 1), "$id") in
-        (let _ = if _dom_ok(0) and id != 0 then yui_bridge_put_text(id, _dom_strval(v)) else 0 in
-         (let _ = _dom_pump(0) in 0))))]) in
+    fun(v) -> _dom_set_text(o, v)]) in
   let _ = fmap_put(nth(o, 1), "innerText", fmap_get(nth(o, 1), "textContent")) in
+  /* Text nodes are updated by React through `nodeValue`/`data`; route both to
+   * the same `$text` the YUI bridge renders. */
+  let _ = fmap_put(nth(o, 1), "nodeValue", ["$acc",
+    fun(_) -> fmap_get(nth(o, 1), "$text"),
+    fun(v) -> _dom_set_text(o, v)]) in
+  let _ = fmap_put(nth(o, 1), "data", ["$acc",
+    fun(_) -> fmap_get(nth(o, 1), "$text"),
+    fun(v) -> _dom_set_text(o, v)]) in
   o
 
-let _dom_document(_) =
-  let _ = _dom_ensure(0) in
-  let r = box_get(_dom_rootnode) in
-  if r != 0 then r
-  else
-    let n = _dom_node("#document", "app") in
-    let _ = fmap_put(nth(n, 1), "ownerDocument", n) in
-    let _ = box_set(_dom_rootnode, n) in
-    n
-
+/* The real document object is the root node, not the separate `_js_st_doc0`
+ * facade: React reaches it through `container.ownerDocument` and calls
+ * createElement/createTextNode there. */
 let _dom_find_id(node, id) =
   let rec(nd) =
     if nd == 0 then 0
@@ -614,6 +699,35 @@ let _dom_find_id(node, id) =
         else (let f = rec(nth(kids, i)) in if f != 0 then f else rec2(i + 1)) in
       rec2(0) in
   rec(node)
+
+let _dom_make_element(tag) = _dom_node(tag, _dom_seqnext(0))
+
+let _dom_install_document(n) =
+  let _ = fmap_put(nth(n, 1), "createElement", fun(tag) -> _dom_make_element(tag)) in
+  let _ = fmap_put(nth(n, 1), "createElementNS", fun(_ns, tag) -> _dom_make_element(tag)) in
+  let _ = fmap_put(nth(n, 1), "createTextNode", fun(txt) ->
+    (let t = _dom_node("#text", _dom_seqnext(0)) in
+     (let _ = fmap_put(nth(t, 1), "$text", txt) in t))) in
+  let _ = fmap_put(nth(n, 1), "createComment", fun(txt) ->
+    (let t = _dom_node("#comment", _dom_seqnext(0)) in
+     (let _ = fmap_put(nth(t, 1), "$text", txt) in t))) in
+  let _ = fmap_put(nth(n, 1), "getElementById", fun(id) -> _dom_find_id(n, id)) in
+  let _ = fmap_put(nth(n, 1), "querySelector", fun(_sel) -> 0) in
+  let _ = fmap_put(nth(n, 1), "querySelectorAll", fun(_sel) -> list_new()) in
+  let _ = fmap_put(nth(n, 1), "getElementsByTagName", fun(_tag) -> list_new()) in
+  let _ = fmap_put(nth(n, 1), "defaultView", _js_st_win0) in
+  n
+
+let _dom_document(_) =
+  let _ = _dom_ensure(0) in
+  let r = box_get(_dom_rootnode) in
+  if r != 0 then r
+  else
+    let n = _dom_node("#document", "app") in
+    let _ = fmap_put(nth(n, 1), "ownerDocument", n) in
+    let _ = _dom_install_document(n) in
+    let _ = box_set(_dom_rootnode, n) in
+    n
 
 let _dom_get_by_id(id) =
   let root = _dom_document(0) in

@@ -469,7 +469,40 @@ Worker stub 仍然保留，但它不是这个错误的根因。
   `root.render` 内部重入 React；
 - `MessageChannel` 改为消息队列，每帧 `_js_st_run_msgs` 异步泵一次；
 - `main_gen20` 仍然 `app=0`，但不再有 #409；
-- 现在测试“`Us(wg)` 后再次 `gs(root)`”是否能强制用新状态重渲染；如果能，问题就是 Reagent 没有触发更新，而不是 React/DOM。
+- 最小 React/hello bundle（Vite `target: es2015`，219KB）首次运行报
+  `dt is not a function`；
+- 对应 React 代码是 `var dt = Math.clz32 ? Math.clz32 : mt; function mt(...)`：
+  `mt` 的函数声明在 `dt` 初始化时仍是 0，说明函数声明没有在作用域入口安装；
+- 修 `with_funcs`：函数声明在函数体入口统一 `box_set`，源位置的声明不再重复
+  赋值（否则 `f === g` 会变成两个不同函数对象）；
+- 修这个时发现 yac 本身的 `let` 初值作用域问题：
+  `let n = 1 in let m = (let n = 0 in n) in n` 会得到 0；
+  因此 `with_funcs` 内层 `let n = len(ps)` 覆盖了外层的函数计数，导致
+  hoisted 赋值被放到 body 之后。翻译器内改用 `nps` 规避，编译器本身待修；
+- `useState`/StrictMode 最小 React hello 现在能提交：
+  `YUI_DOM app=1`（`#app` 有 h1 子节点），说明 React root commit 正常；
+- 继续定位时又发现两个通用问题：
+  1. 对象字面量里的 `null` 被 `_js_fnum` 转成 `0.0`，导致
+     `null === pending` 为 false；React 的 `{ pending: null }` 队列头无法自链接。
+     现在只对数值字面量应用 `_js_fnum`，`{ pending: null }` 保持 null；
+  2. `Object.assign` 作为值保存时被翻译成固定两参数
+     `fun(a,b) -> js_obj_assign2(a,b)`，React 的
+     `assign({}, baseState, updatePayload)` 会丢掉第三个参数，payload 永远不合并。
+     现在生成 `_js_rest_fn(fun(xs) -> js_obj_assign_rest(xs), 1)`，保持变参；
+- React hello 的完整链路已确认：
+  `createUpdate(lane)` → `enqueueUpdate` → `finishQueueingConcurrentUpdates`
+  → `processUpdateQueue` 合并 element → `commitRoot` → DOM append；
+- `main_gen22` 首次让 `#app` 出现子节点（`YUI_DOM app=1`），但 Reagent 仍报：
+  - `Object.getOwnPropertyDescriptor is not a function`
+  - `Invalid match arg: [object Object]`
+  - `Minified React error #321`（Invalid hook call）
+- 继续补的通用能力：
+  - `Object.getOwnPropertyDescriptor(o,k)`：数据/访问器 descriptor 都支持；
+  - RegExp 现在有真正的构造器原型：`/x/ instanceof RegExp` 和
+    `new RegExp(...) instanceof RegExp` 都为 true；
+  - `String.prototype.replace(RegExp, ...)` 支持全局替换、`$&`/`$1`..`$9`/`$$`
+    以及函数 replacement（ClojureScript 的 string-replace 走这条路径）；
+- `main_gen24` 用以上修复重新生成，待验证 React #321 是否消失、菜单是否可见。
 
 
 

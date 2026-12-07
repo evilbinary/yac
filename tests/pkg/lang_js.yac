@@ -42,7 +42,7 @@ let _ = assert_has("bool helper import", "console.log(true);", "import lang.jsrt
 /* String variables concatenate; floats stay numeric. */
 let _ = assert_has("string +=", "let s = \"a\"; s += 1;", "str_cat")
 let _ = assert_has("string +", "let s = \"a\"; console.log(s + 1);", "str_cat")
-let _ = assert_has("float numeric +", "console.log(0.5 + 1.5);", "0.5 + 1.5")
+let _ = assert_has("float numeric +", "console.log(0.5 + 1.5);", "_js_add(")
 
 /* i++ / Math.PI. */
 let _ = assert_has("i++", "let i = 0; i++;", "box_set")
@@ -116,12 +116,14 @@ let check(name, js, want) =
   if got == want then 0
   else
     let _ = print(str_cat("FAIL: ", name)) in
+    let _ = print(str_cat(" GOT=[", str_cat(got, "]"))) in
     eq(want, got)
 
 /* expressions */
 let _ = check("arith", "console.log(1 + 2 * 3);", "7")
 let _ = check("concat", "console.log('a' + 'b' + 'c');", "abc")
 let _ = check("mixcat", "console.log('x=' + 5);", "x=5")
+let _ = check("dyn_concat", "function f(a,b){ return b + a; } console.log(f('a',1)); console.log(f(2,3)); console.log(f('c','d'));", "1a\n5\ncd")
 let _ = check("cmp", "console.log(3 > 2);", "true")
 let _ = check("logic", "console.log(true && false);", "false")
 let _ = check("not", "console.log(!false);", "true")
@@ -161,6 +163,13 @@ let _ = check("arguments_named", "function f(a,b){ console.log(a,b,arguments.len
 let _ = check("arguments_loop", "function f(a){ var b=[],c=arguments.length,d=0; for(;d<c;d++){ b.push(arguments[d]); } console.log(b.length,b[0]); } f(9);", "1 9")
 let _ = check("fact", "function f(n){ if(n<=1){ return 1; } return n*f(n-1); } console.log(f(5));", "120")
 let _ = check("earlyret", "function f(n){ if(n>0){ return 1; } let z=100; return 2; } console.log(f(5)); console.log(f(0-1));", "1\n2")
+/* Function declarations are installed before the body runs, including in a
+ * nested function and inside a block; the source-site declaration must not
+ * create a second function object. */
+let _ = check("func_hoist_var", "var f = g; function g(){ return 5; } console.log(f());", "5")
+let _ = check("func_hoist_nested", "function outer(){ var f = inner; function inner(){ return 7; } return f(); } console.log(outer());", "7")
+let _ = check("func_hoist_identity", "var f = g; function g(){} console.log(f === g);", "true")
+let _ = check("func_hoist_block", "if (true) { console.log(f()); function f(){ return 3; } }", "3")
 
 /* arrays / objects */
 let _ = check("array", "let a=[10,20,30]; a[1]=99; console.log(a[1]); console.log(a.length);", "99\n3")
@@ -168,6 +177,16 @@ let _ = check("push", "let a=[1]; a.push(2); a.push(3); console.log(a.length);",
 let _ = check("nestedarr", "let a=[[1,2],[3,4]]; console.log(a[1][0]);", "3")
 let _ = check("arr_obj", "let a=[{v:5},{v:6}]; console.log(a[0].v + a[1].v);", "11")
 let _ = check("object", "let o={a:1,b:2}; o.c=3; console.log(o.a+o.b+o.c);", "6")
+/* `null` properties and numeric-zero properties are distinct. */
+let _ = check("object_null", "var o={x:null}; console.log(o.x === null);", "true")
+let _ = check("object_zero", "var o={x:0}; console.log(o.x === 0, typeof o.x);", "true number")
+/* React's update queue: a null head must self-link the first update. */
+let _ = check("object_queue_link", "var q={pending:null}; var u={lane:256,next:null}; var p=q.pending; if(p===null){u.next=u;}else{u.next=p.next;p.next=u;} q.pending=u; console.log(q.pending.next===u, q.pending.next.lane);", "true 256")
+/* A stored Object.assign must stay variadic (React calls assign({}, a, b)). */
+let _ = check("object_assign_value", "var a=Object.assign; var r=a({}, {x:1}, {x:2}); console.log(r.x);", "2")
+let _ = check("object_assign_variadic", "var a=Object.assign; var r=a({}, {x:1}, {y:2}, {z:3}); console.log(r.x+r.y+r.z);", "6")
+let _ = check("object_gopd", "var o={x:1}; var d=Object.getOwnPropertyDescriptor(o,'x'); console.log(d.value, !!d.writable, !!d.enumerable);", "1 true true")
+let _ = check("object_gopd_value", "var g=Object.getOwnPropertyDescriptor; var d=g({x:2},'x'); console.log(d.value);", "2")
 let _ = check("objstr", "let o={'x y':5}; console.log(o['x y']);", "5")
 let _ = check("obj_arr", "let o={list:[1,2,3]}; console.log(o.list[2]);", "3")
 
@@ -768,6 +787,10 @@ let _ = check("promise_global", "console.log(typeof Promise); console.log(typeof
 /* Regression: String.prototype.match existed only on strings as a missing
  * member (Howler/Pixi parse user agents and SVG paths with it). */
 let _ = check("string_match", "console.log('abc123'.match(/[0-9]+/)[0]); console.log('OS 12_3'.match(/OS (\d+)_(\d+)/)[1]);", "123\n12")
+let _ = check("regexp_instanceof", "var r=new RegExp('a+'); console.log(r instanceof RegExp);", "true")
+let _ = check("regexp_literal_instanceof", "console.log(/x/ instanceof RegExp); console.log('a-b'.replace(/[-]/g, '_'));", "true\na_b")
+let _ = check("regexp_replace_caps", "console.log('a1b2'.replace(/([a-z])(\\d)/g, '$2$1'));", "1a2b")
+let _ = check("regexp_match_obj", "var r=new RegExp('a+','g'); var m='caaab'.match(r); console.log(m.length, m[0]);", "1 aaa")
 /* Regression: a missing builtin static method must name the method, not just
  * let the generic call guard print "not a function: 0". */
 let _ = check("missing_builtin_method", "Object.xxxx(); Math.xxxx();", "error: Object.xxxx is not a function\nerror: Math.xxxx is not a function")

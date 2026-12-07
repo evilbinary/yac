@@ -12,7 +12,7 @@ package lang.jsrt
 export _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat,
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
-  _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter,
+  _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_str_replace, _js_isnan, _js_iter,
   _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
@@ -371,10 +371,76 @@ let _js_arr_sort(a, f0) =
   recgo(0)
 
 /* First literal occurrence of a replaced by b. */
+/* `$&` / `$1`..`$9` / `$$` substitution for a RegExp replacement string. */
+let _js_repl_str(b, m) =
+  let bn = str_len(b) in
+  let rec(i, acc) =
+    if i >= bn then acc
+    else
+      let c = str_ref(b, i) in
+      if c == 36 and i + 1 < bn then
+        let d = str_ref(b, i + 1) in
+        if d == 38 then rec(i + 2, str_cat(acc, nth(m, 0)))
+        else if d == 36 then rec(i + 2, str_cat(acc, "$"))
+        else if d >= 49 and d <= 57 then
+          let k = d - 48 in
+          let g = if k < len(m) then nth(m, k) else 0 in
+          rec(i + 2, str_cat(acc, if kind(g) == 3 then g else ""))
+        else rec(i + 1, str_cat(acc, str_chr(c)))
+      else rec(i + 1, str_cat(acc, str_chr(c))) in
+  rec(0, "")
+
+/* Function replacement receives (match, groups..., offset, wholeString). */
+let _js_repl_call(b, m, off, s) =
+  let args = list_new() in
+  let n = len(m) in
+  let rec(i) =
+    if i >= n then 0
+    else (let _ = list_push(args, nth(m, i)) in rec(i + 1)) in
+  let _ = rec(0) in
+  let _ = list_push(args, off) in
+  let _ = list_push(args, s) in
+  _js_apply(b, args)
+
+/* JS `+`: string concatenation when either operand is a string, numeric
+ * addition otherwise. Dynamic function parameters have no static string
+ * type, so they reach this helper (a raw yac `+` added a pointer). */
+let _js_add(a, b) =
+  let ka = kind(a) in
+  let kb = kind(b) in
+  if (ka == 0 or ka == 7) and (kb == 0 or kb == 7) then a + b
+  else str_cat(_js_str(a), _js_str(b))
+
 let _js_str_replace(s, a, b) =
-  let i = find(s, a) in
-  if i < 0 then s
-  else str_cat(str_slice(s, 0, i), str_cat(b, str_slice(s, i + str_len(a), str_len(s) - i - str_len(a))))
+  let src = if kind(a) == 2 and len(a) > 1 then fmap_get(nth(a, 1), "source") else 0 in
+  if kind(src) == 3 then
+    let fl = fmap_get(nth(a, 1), "flags") in
+    let glob = find(fl, "g") >= 0 in
+    let n = str_len(s) in
+    let rec(i, acc) =
+      if i > n then acc
+      else
+        let rest = str_slice(s, i, n - i) in
+        let m = re_exec(src, fl, rest) in
+        if m == 0 then str_cat(acc, rest)
+        else
+          let matched = nth(m, 0) in
+          let ml = str_len(matched) in
+          let mi = find(rest, matched) in
+          let mi2 = if mi < 0 then 0 else mi in
+          let pre = str_slice(rest, 0, mi2) in
+          let rv = if kind(b) == 6 then _js_repl_call(b, m, i + mi2, s) else _js_repl_str(b, m) in
+          let acc2 = str_cat(acc, str_cat(pre, rv)) in
+          if glob then
+            if ml > 0 then rec(i + mi2 + ml, acc2)
+            else if i + mi2 >= n then acc2
+            else rec(i + mi2 + 1, str_cat(acc2, str_slice(rest, mi2, 1)))
+          else str_cat(acc2, str_slice(rest, mi2 + ml, str_len(rest) - mi2 - ml)) in
+    rec(0, "")
+  else
+    let i = find(s, a) in
+    if i < 0 then s
+    else str_cat(str_slice(s, 0, i), str_cat(b, str_slice(s, i + str_len(a), str_len(s) - i - str_len(a))))
 
 let _js_isnan(x) = x != x
 
