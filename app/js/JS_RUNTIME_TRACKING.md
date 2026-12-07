@@ -542,7 +542,15 @@ Worker stub 仍然保留，但它不是这个错误的根因。
   `_js_getp/_js_setp/_js_hasown` 先做 ToPropertyKey：字符串/整数直接转，
   其它对象调用 `toString`，没有再退回稳定结构字符串。ClojureScript
   keyword 作为 metadata key 的查找也依赖这一步；
-- `main_gen27` 用以上修复重新生成，待验证是否还段错误、React #321 是否消失。
+- `main_gen27` 不再段错误；`c.call` 消失；
+- `main_gen30/31` 仍停在 `reagent-render is not ISeqable`，`#app` 为空；
+- 已确认 ReagentInput 的 metadata map 本身正确：
+  - `Qa` 长度 8；
+  - key 是 `reagent-render` keyword，值是 render 函数；
+  - `Oq.aa(null, Km, 0)` 能取到函数；`Km instanceof A` 为 true；
+- 错误来自 Reagent 的 metadata 处理链（`Cq`/`Aq`/`xq`/`zq`）某处把 keyword 当作 seq；
+  临时把该 `seq` 改成返回 nil 后不再抛错，但 render 仍返回空，说明 metadata 查找结果仍是错的；
+- 下一步：在 `Cq`/`Aq` 链上打点，确认 `Ee(a)`（meta）返回的是 map 还是 keyword。
 
 
 
