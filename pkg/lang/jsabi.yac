@@ -8,19 +8,19 @@ package lang.jsabi
 import lang.object { obj_rest_put, obj_rest_get, obj_keys as _js_dbg_keys }
 export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4
 
-/* Calling a non-function is reported by the runtime itself
- * (`error: not a function: <callee>`), so these guards are passthroughs. */
-let _js_chk(f, t) = if f == 0 then (let _ = print(str_cat("CHK0 ", t)) in f) else f
+/* Missing-call diagnostics: keep the generated call shape (a function), but
+ * report the exact path and receiver shape instead of letting _js_apply print
+ * a context-free "not a function: 0". */
+let _js_bad(t, extra) = fun(...a) -> (let _ = print(str_cat("error: ", str_cat(t, str_cat(" is not a function", extra)))) in 0)
+let _js_chk(f, t) = if f == 0 then _js_bad(t, "") else f
 let _js_chk2(f, t, o) =
   if f == 0 then
     let ks = _js_dbg_keys(o) in
     let n = len(ks) in
-    let _ = print(str_cat("CHK20 ", str_cat(t, str_cat(" nk=", int_to_str(n))))) in
-    let _ = if n > 0 then print(str_cat("K0 ", nth(ks, 0))) else 0 in
-    let _ = if n > 1 then print(str_cat("K1 ", nth(ks, 1))) else 0 in
-    let _ = if n > 2 then print(str_cat("K2 ", nth(ks, 2))) else 0 in
-    let _ = if n > 3 then print(str_cat("K3 ", nth(ks, 3))) else 0 in
-    f
+    let kd = int_to_str(kind(o)) in
+    let k0 = if n > 0 then nth(ks, 0) else "" in
+    let extra = str_cat(" (receiver kind=", str_cat(kd, str_cat(", keys=", str_cat(int_to_str(n), str_cat(", first=", str_cat(k0, ")")))))) in
+    _js_bad(t, extra)
   else f
 
 /* Mark a function whose last parameter is a rest list. `n` is nfixed+1;

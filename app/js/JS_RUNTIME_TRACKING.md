@@ -26,7 +26,7 @@
 | 线 | 状态 | 当前结论 |
 |---|---|---|
 | A. ANF 化 | 进行中 | `new`、普通调用已收敛；二元 helper、左值、方法 fast path、对象字面量、模板字符串仍未 ANF 化 |
-| B. 对象完整性 | 进行中 | `String.match`、AudioParam、Promise 全局、Worker stub 已补；实例方法查找返回 0 的问题仍可疑 |
+| B. 对象完整性 | 进行中 | `String.match`、AudioParam、Promise、Worker/navigator stub 已补；缺失成员现在会报方法名 |
 
 最近一次可运行构建：
 
@@ -258,46 +258,88 @@ o[3] // 0
 
 ### 待办
 
-#### B1. 实例方法查找返回 0
+#### B1. 成员 receiver 为 0（`main.js` 中表现为 `obj.match`）
 
-通用最小复现：
-
-```js
-class R { match(x) { return this.a === x; } }
-var r = new R();
-console.log(typeof r.match);
-console.log(r.match(1));
-```
-
-`main.js` 中表现为 `obj.match`：
+诊断结果：
 
 ```text
-CHK20 obj.match
-_js_apply(0)
+CHK20 obj.match kd=0 zero nk=0
 ```
 
-这**不是**“给 TickerListener 补一个 match”能解决的问题。需要检查通用对象模型：
+receiver 是 `0`，不是 `TickerListener` 实例。实际来源是 Howler 读取
+`navigator.appVersion`，而浏览器 stub 只有 `userAgent`，没有 `appVersion`，
+于是生成了 `0.match(...)`。
+
+修复：
+
+- `app/js/browser.yac` 的 `_js_st_nav0` 补 `appVersion` 和 `vendor`。
+- 通用规则：宿主字段缺失会返回 0，随后 `0.method()` 必须报明确错误；
+  不能因为 `main.js` 里出现 `obj.match` 就假定是某个类的方法没装上。
+
+这类问题仍需要通用对象模型检查：
 
 - 实例的 `__proto__` 是否等于 `_js_fn_proto(构造函数)`；
 - `_js_ctor` / `_js_reg` / `_js_ctor_proto` 是否返回了同一个 prototype；
 - `_js_find_proto` 的 key 比较是否被 yac 的结构 `==` 误匹配到别的函数/原型；
-- 通过模块导出拿到的构造函数（`p.Ctor`）是否和安装方法的函数是同一个对象；
-- 是否存在同名压缩类导致的 prototype 污染。
+- 通过模块导出拿到的构造函数（`p.Ctor`）是否和安装方法的函数是同一个对象。
 
-已加 `_js_chk2` 诊断：打印 receiver 的 `kind` 和前 4 个 keys，用来区分“receiver 类型不对”和“prototype 没装方法”。
+`_js_chk2` 现在会打印 receiver 的 `kind`、keys 数量和第一个 key，用于区分
+“receiver 是 0/函数/错误对象”和“prototype 没装方法”。
 
 #### B2. `obj.postMessage` 为 0
 
-已加 Worker stub，待验证。若仍出现，检查：
+诊断结果：
 
-- Worker 是否被 `js_browser_stub` 表命中；
-- `new Worker` 是否走了正确的 `_js_construct`；
-- 是否有 `MessagePort`/`DedicatedWorkerGlobalScope` 另一条路径。
+```text
+CHK20 obj.postMessage kd=6 nk=0
+```
 
-#### B3. 未绑定全局与 `typeof`
+receiver 是函数（kind 6），说明生成头里的 `v_Worker` 仍是 `0`。
+原因不是 Worker stub 缺失，而是 **`main.js` 的 yac 是在 `js.exe` 重新编译前生成的**，
+`js_browser_stub("Worker")` 还是旧表，导致：
+
+```text
+box_set(v_Worker, 0)
+```
+
+而不是：
+
+```text
+box_set(v_Worker, _js_st_workerC)
+```
+
+修复流程：
+
+1. 修改 `app/js/browser.yac` / `js_browser_stub` 表后先 `make js`；
+2. 重新生成 `main.js` 的 yac；
+3. 再编译。不能在旧的 `main_*.yac` 上直接重编。
+
+通用规则：browser stub 表是**翻译期**信息，必须和生成 yac 同步重建。
+
+#### B3. 缺失成员必须报明确错误
+
+已实现：
+
+- `lang.jsabi/_js_chk(f, t)`：callee 为 0 时报告
+  `error: <t> is not a function`，返回一个 no-op 函数，避免后续再出现
+  context-free 的 `_js_apply(0)`。
+- `lang.jsabi/_js_chk2(f, t, o)`：额外报告 receiver 的 `kind`、keys 数量、
+  第一个 key。
+- `lang.jslib/js_missing(obj, m)`：`Object.xxxx`、`Math.xxxx`、
+  `JSON.xxxx` 等未知静态方法报告
+  `error: Object.xxxx is not a function`，不再静默返回 0。
+
+待办：
+
+- 决定是否把这类错误同时写入 `_js_exc`，让调用方停止继续执行；
+- 对 `Object.getOwnPropertyDescriptor` 等目前缺失但常用的静态方法，
+  逐个补实现或明确列为 unsupported；
+- 增加最小回归：
+  `Object.xxxx()` / `Math.xxxx()` 必须输出带方法名的错误。
+
+#### B4. 未绑定全局与 `typeof`
 
 生成器把未绑定全局绑成 `0`，但 `typeof 0 === "number"`，不是 `"undefined"`。
-
 这会让代码误判“某个 API 存在”，然后调用 `0.method`。
 
 需要决策：
@@ -308,7 +350,7 @@ _js_apply(0)
 
 短期优先方案 1，长期考虑方案 2/3。
 
-#### B4. 类/原型身份
+#### B5. 类/原型身份
 
 `_js_instanceof` 仍使用 `w == p`，而 yac 的 `==` 对列表是结构比较。
 
@@ -317,7 +359,7 @@ _js_apply(0)
 - 引入 `ident_eq` 原语，或给 prototype 分配唯一 `$id`；
 - `_js_find_proto`、`_js_instanceof`、`_js_ctor_proto` 使用身份比较。
 
-#### B5. 画布尺寸/挂载
+#### B6. 画布尺寸/挂载
 
 `gen3.bmp` 只有 `6x1`，是 Pixi CanvasPool 的 scratch canvas，不是显示画布。
 
