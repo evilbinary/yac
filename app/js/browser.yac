@@ -22,13 +22,13 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_store0, _js_st_xhrC, _js_st_ctxC, _js_st_audioC, _js_st_noop,
   _js_st_false, _js_st_empty, _js_st_id, _js_st_spin,
   _js_st_raf, _js_st_caf, _js_st_canvasC, _js_st_ctx2dC, _js_st_imageC,
-  _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_cib, js_browser_stub, js_browser_boot,
+  _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_urlC, _js_st_cib, js_browser_stub, js_browser_boot,
   js_browser_canvas
 import data.fmap { fmap_new, fmap_get, fmap_put }
 import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_screenshot }
 import os.env { get as env_get }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
-import lang.jsrt { _js_ctor_proto }
+import lang.jsrt { _js_ctor_proto, _js_set }
 import lang.object { obj_this as _js_this }
 
 /* Name table: JS global identifier -> stub singleton exported above.
@@ -57,6 +57,7 @@ let js_browser_stub(nm) =
   else if nm == "DOMParser" then "_js_st_parserC"
   else if nm == "Worker" then "_js_st_workerC"
   else if nm == "MessageChannel" then "_js_st_messageChannelC"
+  else if nm == "URL" then "_js_st_urlC"
   else if nm == "createImageBitmap" then "_js_st_cib"
   else if nm == "confirm" then "_js_st_false"
   else if nm == "prompt" then "_js_st_empty"
@@ -158,6 +159,21 @@ let _js_st_messageChannelC(...a) =
   let _ = fmap_put(nth(o, 1), "port1", p1) in
   let _ = fmap_put(nth(o, 1), "port2", p2) in
   o
+/* URL + object URLs: Pixi's worker/path code requires a string href; a 0
+ * from createObjectURL reached path.extname and threw "Path must be a string". */
+let _js_st_urlC(u, b) =
+  let s = if kind(u) == 3 then u else "blob:yac" in
+  let o = ["$o", fmap_new(0)] in
+  let _ = fmap_put(nth(o, 1), "href", s) in
+  let _ = fmap_put(nth(o, 1), "origin", "http://yac") in
+  let _ = fmap_put(nth(o, 1), "protocol", "blob:") in
+  let _ = fmap_put(nth(o, 1), "pathname", s) in
+  let _ = fmap_put(nth(o, 1), "search", "") in
+  let _ = fmap_put(nth(o, 1), "hash", "") in
+  let _ = fmap_put(nth(o, 1), "toString", fun(_) -> s) in
+  o
+let _ = _js_set(_js_st_urlC, "createObjectURL", fun(...a) -> "blob:yac")
+let _ = _js_set(_js_st_urlC, "revokeObjectURL", _js_st_noop)
 let _js_st_cib(...a) = 0
 
 /* Universal AudioNode: chainable members point back at itself. */
@@ -254,6 +270,7 @@ let _ = fmap_put(nth(_js_st_nav0, 1), "maxTouchPoints", 0)
 
 let _js_st_loc0 = ["$o", fmap_new(0)]
 let _ = fmap_put(nth(_js_st_loc0, 1), "href", "file:///")
+let _ = fmap_put(nth(_js_st_loc0, 1), "origin", "http://yac")
 let _ = fmap_put(nth(_js_st_loc0, 1), "protocol", "file:")
 let _ = fmap_put(nth(_js_st_loc0, 1), "host", "")
 let _ = fmap_put(nth(_js_st_loc0, 1), "hostname", "")
@@ -532,6 +549,10 @@ let _dom_node(tag, id) =
   let _ = fmap_put(nth(o, 1), "setAttribute", fun(k, v) -> (let _ = fmap_put(nth(o, 1), k, v) in 0)) in
   let _ = fmap_put(nth(o, 1), "getAttribute", fun(k) -> fmap_get(nth(o, 1), k)) in
   let _ = fmap_put(nth(o, 1), "contains", fun(c) -> _dom_contains(o, c)) in
+  let _ = fmap_put(nth(o, 1), "canPlayType", fun(...a) -> "probably") in
+  let _ = fmap_put(nth(o, 1), "play", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "pause", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "load", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "textContent", ["$acc",
@@ -1163,6 +1184,11 @@ let _browser_shot(_) =
  * that is not a native canvas). Generic headless verification hook. */
 let _browser_yui_shot(_) =
   let p = env_get("YAC_YUI_SHOT") in
+  let r = _dom_document(0) in
+  let app = _dom_get_by_id("app") in
+  let nk = len(fmap_get(nth(app, 1), "$kids")) in
+  let nr = len(fmap_get(nth(r, 1), "$kids")) in
+  let _ = print(str_cat("YUI_DOM app=", str_cat(int_to_str(nk), str_cat(" root=", int_to_str(nr))))) in
   if p == 0 then 0 else yui_screenshot(p)
 
 let _browser_frame(_) =
