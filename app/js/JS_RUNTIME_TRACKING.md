@@ -401,6 +401,12 @@ Worker stub 仍然保留，但它不是这个错误的根因。
 1. 截图目标是菜单（YUI 层）还是游戏（Pixi canvas）；
 2. 若游戏，提供通用的“模拟用户事件/自动启动”测试入口，而不是改 `main.js` 或写死游戏逻辑。
 
+通用验证钩子：
+
+- `YAC_CANVAS_SHOT=<path>`：截最大的 canvas（游戏画布）；
+- `YAC_YUI_SHOT=<path>`：退出时用 `yui_screenshot` 重渲染 YUI 层树（菜单/UI），用于确认 React/Reagent 菜单是否真的渲染；
+- 两个环境变量都在 `app/js/browser.yac` 的 frame 退出路径里触发。
+
 
 
 ## 复现与验证

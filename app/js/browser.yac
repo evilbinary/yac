@@ -25,7 +25,7 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_cib, js_browser_stub, js_browser_boot,
   js_browser_canvas
 import data.fmap { fmap_new, fmap_get, fmap_put }
-import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot }
+import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_screenshot }
 import os.env { get as env_get }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
 import lang.jsrt { _js_ctor_proto }
@@ -1106,13 +1106,19 @@ let _browser_shot(_) =
   if p == 0 then 0
   else (let n = len(_browser_cvlist) in _browser_shot_pick(n, 0, 0, 0, 0, 0, p))
 
+/* Debug/CI: YAC_YUI_SHOT=<path> re-renders the YUI layer tree (the menu/UI
+ * that is not a native canvas). Generic headless verification hook. */
+let _browser_yui_shot(_) =
+  let p = env_get("YAC_YUI_SHOT") in
+  if p == 0 then 0 else yui_screenshot(p)
+
 let _browser_frame(_) =
   let _ = _browser_run_load(0) in
   let _ = _browser_run_raf(0) in
   let quit = yui_bridge_tick_quit(0) in
   let _ = _browser_present(0) in
   if quit != 0 then
-    (let _ = _browser_shot(0) in 0)
+    (let _ = _browser_shot(0) in (let _ = _browser_yui_shot(0) in 0))
   else _browser_frame(0)
 
 let js_browser_canvas(w, h) = _browser_canvas(w, h)
