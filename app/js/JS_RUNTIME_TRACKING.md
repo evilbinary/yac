@@ -27,6 +27,7 @@
 |---|---|---|
 | A. ANF 化 | 进行中 | `new`、普通调用已收敛；二元 helper、左值、方法 fast path、对象字面量、模板字符串仍未 ANF 化 |
 | B. 对象完整性 | 进行中 | `String.match`、AudioParam、Promise、Worker/MessageChannel/navigator stub 已补；缺失成员会报方法名 |
+| C. 启动/截图 | 进行中 | `main_gen7` 已无错误，但停在菜单；Pixi 画布只在 `Ut`/`solo` 事件启动游戏时创建 |
 
 最近一次可运行构建：
 
@@ -377,6 +378,30 @@ Worker stub 仍然保留，但它不是这个错误的根因。
 - `YAC_CANVAS_SHOT` 选择的是 attached 最大画布还是 scratch。
 
 ---
+
+## C. 启动与截图
+
+`main_gen7` 已经无运行时错误、`EXIT=0`，但 `YAC_CANVAS_SHOT` 仍只得到 `6x1` 的 Pixi scratch canvas。
+
+启动路径：
+
+- 应用初始停在 React/Reagent 菜单；
+- Pixi `Application` 只在 `Ut`（开始游戏）里创建；
+- `Ut` 由事件 `solo`（`Wh340`）触发，初始菜单不会自动调用；
+- 因此没有显示画布可截。
+
+验证用临时构建：
+
+- `build/test_tmp/main_startdbg.yac`
+- 尝试在文件末尾直接调用 `Ut(:classic)`，但 `Ut` 是前一个顶层作用域的局部绑定，末尾不可见（`unbound variable '_v_Ut1072'`）。
+- 要验证游戏画布，需在 `Ut` 同一作用域内触发，或实现通用的“模拟菜单事件/自动启动”入口；不能靠末尾全局调用。
+
+如果这一步成功，说明 runtime/Pixi 链路已通；最终需要决定：
+
+1. 截图目标是菜单（YUI 层）还是游戏（Pixi canvas）；
+2. 若游戏，提供通用的“模拟用户事件/自动启动”测试入口，而不是改 `main.js` 或写死游戏逻辑。
+
+
 
 ## 复现与验证
 
