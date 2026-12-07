@@ -502,7 +502,10 @@ Worker stub 仍然保留，但它不是这个错误的根因。
     `new RegExp(...) instanceof RegExp` 都为 true；
   - `String.prototype.replace(RegExp, ...)` 支持全局替换、`$&`/`$1`..`$9`/`$$`
     以及函数 replacement（ClojureScript 的 string-replace 走这条路径）；
-- `main_gen24` 用以上修复重新生成，待验证 React #321 是否消失、菜单是否可见。
+  - 动态 `+` 现在按 JS 语义选择字符串拼接：函数参数没有静态字符串类型，
+    之前 `function f(a,b){ return b + a }` 会做指针加法，全局 replace 的
+    函数回调因此段错误；
+- `main_gen25` 用以上修复重新生成，待验证 React #321 是否消失、菜单是否可见。
 
 
 
