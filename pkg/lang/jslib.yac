@@ -8,7 +8,7 @@ package lang.jslib
 export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite, js_date_now, js_from_char_code,
   js_native, js_json_stringify, js_json_parse, js_str_pad, js_str_trim_start, js_str_trim_end,
   js_install, js_re_test, js_re_exec, js_regex_exec, js_promise_new, js_promise_of, js_promise_then,
-  js_promise_all, js_await, js_promise_proto, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_gopd, js_obj_assign, js_obj_assign_rest,
+  js_promise_all, js_await, js_promise_proto, js_set_from, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_gopd, js_obj_assign, js_obj_assign_rest,
   js_obj_values, js_obj_assign2, js_keys_of
 import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
@@ -571,6 +571,24 @@ let js_map(self, op, args) =
      (let rec(i) = (if i >= n then 0 else (let e = nth(d, i) in (let _ = (_jl_ck(f, "map.forEach"))(nth(e, 1), nth(e, 0)) in rec(i + 1)))) in
       (let _ = rec(0) in 0))))
   else 0
+
+let js_list_has(xs, v) =
+  let n = len(xs) in
+  let rec(i) = if i >= n then false else if nth(xs, i) == v then true else rec(i + 1) in
+  rec(0)
+
+/* `new Set(iterable)`: normalize through _js_iter and drop duplicates. */
+let js_set_from(xs) =
+  let src = _js_iter(xs) in
+  let out = list_new() in
+  let n = len(src) in
+  let rec(i) =
+    if i >= n then 0
+    else
+      let v = nth(src, i) in
+      let _ = if js_list_has(out, v) then 0 else list_push(out, v) in
+      rec(i + 1) in
+  let _ = rec(0) in out
 
 let js_set(self, op, args) =
   let d = js_map_data(self) in

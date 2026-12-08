@@ -2359,7 +2359,7 @@ let js_pack_list(args, ctx, st) =
         let si = str_cat(sw, "i") in
         let se = js_call_expr(nth(el, 1), ctx, st) in
         let code =
-          js_cat(["(let ", sv, " = ", se, " in (let ", sw, "(", si, ") = (if ", si, " < len(", sv,
+          js_cat(["(let ", sv, " = _js_iter(", se, ") in (let ", sw, "(", si, ") = (if ", si, " < len(", sv,
             ") then (let _ = list_push(", a, ", nth(", sv, ", ", si, ")) in ", sw, "(", si,
             " + 1)) else 0) in ", sw, "(0)))"]) in
         go(i + 1, js_cat([acc, "let _ = ", code, " in "]))
@@ -2980,7 +2980,7 @@ let js_arr_spread(el, a, ctx, st) =
   let sw = js_fresh(st, "sw") in
   let si = str_cat(sw, "i") in
   let se = js_ex(nth(el, 1), ctx, st) in
-  js_cat(["(let ", sv, " = ", se, " in (let ", sw, "(", si, ") = (if ", si, " < len(", sv, ") then (let _ = list_push(", a, ", nth(", sv, ", ", si, ")) in ", sw, "(", si, " + 1)) else 0) in ", sw, "(0)))"])
+  js_cat(["(let ", sv, " = _js_iter(", se, ") in (let ", sw, "(", si, ") = (if ", si, " < len(", sv, ") then (let _ = list_push(", a, ", nth(", sv, ", ", si, ")) in ", sw, "(", si, " + 1)) else 0) in ", sw, "(0)))"])
 
 let js_arr_take(ys, ctx, st, acc) =
   if js_empty(ys) then [list_rev(acc), ys]
@@ -3852,8 +3852,13 @@ let js_emit_expr(e, ctx, st) =
       js_cat(["_js_dvnew(", (if len(args) > 0 then js_emit_expr(nth(args, 0), ctx, st) else "0"), ")"])
     else if cname == "Map" or cname == "Set" or cname == "WeakMap" or cname == "WeakSet" then
       (let _ = box_set(st_jslib(st), 1) in
+       let _ = box_set(st_lib(st), 1) in
        let canon = if cname == "Map" or cname == "WeakMap" then "Map" else "Set" in
-       js_cat(["(let _o = _js_obj(_js_proto(\"", js_esc(canon), "\")) in (let _ = fmap_put(nth(_o, 1), \"$data\", list_new()) in (let _ = fmap_put(nth(_o, 1), \"size\", 0) in (let _ = fmap_put(nth(_o, 1), \"$kind\", \"", js_esc(canon), "\") in _o))))"]))
+       let mk(init) =
+         js_cat(["(let _o = _js_obj(_js_proto(\"", js_esc(canon), "\")) in (let _d = ", init, " in (let _ = fmap_put(nth(_o, 1), \"$data\", _d) in (let _ = fmap_put(nth(_o, 1), \"size\", len(_d)) in (let _ = fmap_put(nth(_o, 1), \"$kind\", \"", js_esc(canon), "\") in _o)))))"]) in
+       if len(args) == 0 then mk("list_new()")
+       else if canon == "Set" then mk(js_cat(["js_set_from(", js_emit_expr(nth(args, 0), ctx, st), ")"]))
+       else mk(js_cat(["_js_iter(", js_emit_expr(nth(args, 0), ctx, st), ")"])))
     else if cname != "" and js_in(funcs, cname) then
     /* JS semantics: a constructor returning an object yields that object
      * instead of the fresh `this` (Howler's stub ctors rely on this). */
@@ -4936,7 +4941,7 @@ let _js_len(v) =
      * `_js_Object0` ("unbound variable", 2026-10-26). Pre-scan globals. */
     let _ = if js_in(box_get(js_globals), "Object") then box_set(uobj, 1) else 0 in
     let h8 = "" in
-    let h10 = if box_get(ujslib) == 1 then "import lang.jslib { js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite, js_native, js_str_pad, js_str_trim_start, js_str_trim_end, js_install, js_re_test, js_re_exec, js_regex_exec, js_promise_new, js_promise_of, js_promise_then, js_promise_all, js_await, js_promise_proto, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_gopd, js_obj_assign, js_obj_assign_rest, js_obj_values, js_obj_assign2, js_keys_of }\n" else "" in
+    let h10 = if box_get(ujslib) == 1 then "import lang.jslib { js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite, js_native, js_str_pad, js_str_trim_start, js_str_trim_end, js_install, js_re_test, js_re_exec, js_regex_exec, js_promise_new, js_promise_of, js_promise_then, js_promise_all, js_await, js_promise_proto, js_set_from, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_gopd, js_obj_assign, js_obj_assign_rest, js_obj_values, js_obj_assign2, js_keys_of }\n" else "" in
     let himp =
       let seen = list_new() in
       let rec(i, acc) =
