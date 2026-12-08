@@ -131,6 +131,7 @@ test-compiler: $(TEST_HARNESS)
 # compiler/cases via yc --cps:  make test-cps   |  make test-cps add  |  CASE=add
 # REPL: make test-repl   |  make test-repl import  |  CASE="let a then b"
 # pkg:  make test-pkg    |  make test-pkg lang_js  |  CASE=lang_js
+# Test262: make test-js262 [LIMIT=n] [DIRS=test/language/...]
 CASE ?=
 test-cps: $(TEST_HARNESS)
 	@c="$(if $(CASE),$(CASE),$(word 2,$(MAKECMDGOALS)))"; \
@@ -149,6 +150,11 @@ $(EXTRA_SUITE_CASE):
 	@:
 endif
 endif
+
+# ECMAScript Test262 subset (external checkout under build/test262).
+#   make test-js262 [LIMIT=100] [DIRS=test/language/statements/if]
+test-js262:
+	node tests/js262/run.mjs --root build/test262 $(if $(LIMIT),--limit $(LIMIT),) $(if $(DIRS),--dirs $(DIRS),)
 
 test-pkg: $(TEST_HARNESS)
 	./$(TEST_HARNESS) pkg $(if $(CASE),$(CASE),$(word 2,$(MAKECMDGOALS)))
