@@ -70,6 +70,8 @@ let _ = assert_has("in", "let o = { a: 1 }; console.log('a' in o);", "fmap_get")
 let _ = assert_has("compound bitand", "let x = 6; x &= 3;", "band(")
 
 /* Execution: prints JS_OK only if the control flow is actually correct. */
+
+
 let _ = run(js_to_yac("let ok = true;\nlet i=0; while(true){ i=i+1; if(i===3){break;} } if(i!==3){ ok=false; }\nlet s=0; for(let k=0;k<5;k++){ if(k===2){continue;} s=s+k; } if(s!==8){ ok=false; }\nlet d=0; do { d=d+1; } while(d<3); if(d!==3){ ok=false; }\nlet x=2; let r='z'; switch(x){ case 1: r='a'; break; case 2: r='b'; break; default: r='c'; } if(r!=='b'){ ok=false; }\nif(!(3>2)){ ok=false; }\nif((6 & 3) !== 2){ ok=false; }\nif((1 << 4) !== 16){ ok=false; }\nif((~0) !== (0 - 1)){ ok=false; }\nlet oo={a:1}; if(!('a' in oo)){ ok=false; }\nif(typeof 1 !== 'number'){ ok=false; }\nif(ok){ console.log('JS_OK'); } else { console.log('JS_BAD'); }\n0;"))
 
 /* ---- value tests: compile + run each example, compare stdout ---- */
@@ -123,7 +125,7 @@ let check(name, js, want) =
 let _ = check("arith", "console.log(1 + 2 * 3);", "7")
 let _ = check("concat", "console.log('a' + 'b' + 'c');", "abc")
 let _ = check("mixcat", "console.log('x=' + 5);", "x=5")
-let _ = check("dyn_concat", "function f(a,b){ return b + a; } console.log(f('a',1)); console.log(f(2,3)); console.log(f('c','d'));", "1a\n5\ncd")
+let _ = check("dyn_concat", "function f(a,b){ return b + a; } console.log(f('a',1)); console.log(f(2,3)); console.log(f('c','d'));", "1a\n5\ndc")
 let _ = check("cmp", "console.log(3 > 2);", "true")
 let _ = check("logic", "console.log(true && false);", "false")
 let _ = check("not", "console.log(!false);", "true")
@@ -814,3 +816,10 @@ let _ = check("missing_builtin_method", "Object.xxxx(); Math.xxxx();", "error: O
  * `function La(){}; var La=0` and used to statically fold typeof La to
  * "function", then call La.call on a numeric payload. */
 let _ = check("typeof_reassigned", "function t(){ function La(){}; var La=0; console.log(typeof La); } t(); function u(){ var x='a'; x=0; console.log(typeof x); } u();", "number\nnumber")
+/* Regression: the read side of a compound member assignment must not treat a
+ * local as a top-level function/class when the names collide. React's
+ * `yl(e,...){ e.flags&=-16777217 }` read `_js_static_get("e","flags")` (0)
+ * because the bundle also declares a function `e`, wiping the Placement flag
+ * on the host fiber and skipping the initial mount. */
+let _ = check("compound_assign_shadowed_fn", "function e(){return 1;} function f(e){e.flags&=-3;return e.flags;} function g(e){e.n|=1;return e.n;} var o={flags:134217730}; console.log(f(o)); var p={n:2}; console.log(g(p));", "134217728
+3")

@@ -3880,7 +3880,7 @@ let js_emit_expr(e, ctx, st) =
       if t == "id" then js_cat(["box_get(", js_var(vars, nth(tgt, 1)), ")"])
       else if t == "mem" then
         let tobj2 = nth(tgt, 1) in
-        if nth(tobj2, 0) == "id" and (js_in(nth(ctx, 1), nth(tobj2, 1)) or js_arity_find(st, nth(tobj2, 1)) != 0) then
+        if nth(tobj2, 0) == "id" and (js_in(nth(ctx, 1), nth(tobj2, 1)) or js_arity_find(st, nth(tobj2, 1)) != 0) and js_local_q(nth(ctx, 0), nth(tobj2, 1)) == 0 then
           (let _ = box_set(st_obj(st), 1) in
            js_cat(["_js_static_get(\"", js_esc(nth(tobj2, 1)), "\", \"", js_esc(nth(tgt, 2)), "\")"]))
         else
@@ -4248,6 +4248,14 @@ let js_emit_stmts(stmts, ctx, k, st) =
        * the no-match fallback with body_default. */
       let d = js_fresh(st, "d") in
       let sc = js_fresh(st, "sc") in
+      /* A switch is breakable but not a loop: `break;` (code 1) must not
+       * escape into the enclosing loop. Keep a private box, but propagate
+       * any other code (label break, continue) to the outer box. A label
+       * directly on the switch (`a: switch (...) { ... break a; }`) is
+       * consumed here as well. */
+      let outer = nth(ctx2, 5) in
+      let mine = box_get(js_lab_here) in
+      let _ = box_set(js_lab_here, 0) in
       let c3 = with_brk(ctx2, sc) in
       let cls = nth(s, 2) in
       let n = len(cls) in
@@ -4264,7 +4272,17 @@ let js_emit_stmts(stmts, ctx, k, st) =
         else
           let cl = nth(cls, i) in
           js_cat(["(if ", d, " == (", js_emit_expr(nth(cl, 0), c3, st), ") then ", body(i), " else ", chain(i + 1), ")"]) in
-      js_cat(["(let ", sc, " = box_new() in (let ", d, " = ", js_emit_expr(nth(s, 1), ctx2, st), " in ", chain(0), "))"])
+      let rv = js_fresh(st, "rv") in
+      let sv = js_fresh(st, "sv") in
+      let own =
+        if mine == 0 then js_cat(["(box_get(", sc, ") == 1)"])
+        else js_cat(["(box_get(", sc, ") == 1 or box_get(", sc, ") == ", int_to_str(mine), ")"]) in
+      let after =
+        if outer == 0 then
+          js_cat(["(let _ = box_set(", sc, ", 0) in ", rv, ")"])
+        else
+          js_cat(["(if ", own, " then (let _ = box_set(", sc, ", 0) in ", rv, ") else (let ", sv, " = box_get(", sc, ") in (let _ = box_set(", sc, ", 0) in (let _ = box_set(", outer, ", ", sv, ") in ", rv, "))))"]) in
+      js_cat(["(let ", sc, " = box_new() in (let ", d, " = ", js_emit_expr(nth(s, 1), ctx2, st), " in (let ", rv, " = ", chain(0), " in ", after, ")))"])
     else if tag == "throw" then
       /* Record the value in the global exception box; the guard after this
        * statement (and in every enclosing body / loop) stops the rest. */

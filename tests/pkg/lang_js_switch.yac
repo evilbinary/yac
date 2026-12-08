@@ -1,0 +1,68 @@
+/* Focused regression for labelled break/continue through a switch and for
+ * ToPropertyKey's `this` receiver.
+ *
+ * React/Reagent's vec-to-elem builds a hiccup element like:
+ *
+ *   else if (Cp(d) || typeof d === "string")
+ *     a: { for (;;) { switch (e) { case -1: a = cr(...); break a; ... } } 
+ *          a = void 0; }
+ *
+ * The switch used a private status box and dropped `break a` (code 5), so
+ * `a = void 0` ran and React committed a text node "0" instead of the menu.
+ *
+ * The program prints SWITCH_OK only after every check; tests/run.yac uses that
+ * needle, so an early `eq` failure really fails this pkg case. */
+import lang.js
+import test.assert
+import yc.compiler
+import fs.io
+
+let strip_cr(s) =
+  let b = bytes_new() in
+  let n = str_len(s) in
+  let rec(i) =
+    if i >= n then bytes_to_str(b)
+    else
+      let c = str_ref(s, i) in
+      let _ = if c == 13 then 0 else bytes_append(b, c) in
+      rec(i + 1) in
+  rec(0)
+
+let trim_nl(s) =
+  let k = str_len(s) in
+  let rec(j) = if j <= 0 then 0 else if str_ref(s, j - 1) == 10 then rec(j - 1) else j in
+  str_slice(s, 0, rec(k))
+
+let seq = box_new()
+let _ = box_set(seq, 0)
+let run_js(js) =
+  let n = box_get(seq) in
+  let _ = box_set(seq, n + 1) in
+  let base = str_cat("build/test_tmp/lang_js_switch_val", int_to_str(n)) in
+  let yf = str_cat(base, ".yac") in
+  let xf = str_cat(base, ".exe") in
+  let of = str_cat(base, ".out") in
+  let _ = write_file(yf, js_to_yac(js)) in
+  let rc = compile_file(yf, xf) in
+  if rc != 0 then "<compile_fail>"
+  else
+    let _ = system(str_cat(xf, str_cat(" > ", str_cat(of, " 2>&1")))) in
+    let o = read_or_0(of) in
+    if o == 0 then "<no_out>" else trim_nl(strip_cr(o))
+
+let check(name, js, want) =
+  let got = run_js(js) in
+  if got == want then 0
+  else
+    let _ = print(str_cat("FAIL: ", name)) in
+    let _ = print(str_cat(" GOT=[", str_cat(got, "]"))) in
+    eq(want, got)
+
+let _ = check("label_switch_block_break", "function f(){var a=0;a:{for(;;){switch(1){case 1:a=42;break a;}break;}a=7;}return a;} console.log(f());", "42")
+let _ = check("label_switch_direct", "function f(x){var a=0;a:switch(x){case 1:a=42;break a;default:a=7;}return a;} console.log(f(1));", "42")
+let _ = check("switch_break_local", "function f(){var s=0;for(var i=0;i<3;i++){switch(i){case 1:break;default:s=s+1;}s=s+10;}return s;} console.log(f());", "32")
+let _ = check("switch_continue_loop", "function f(){var s=0;for(var i=0;i<4;i++){switch(i){case 1:continue;default:s=s+1;}s=s+10;}return s;} console.log(f());", "33")
+let _ = check("switch_nested_label", "function f(){var a=0;a:{for(;;){switch(1){case 1:switch(2){case 2:a=9;break a;}}}}return a;} console.log(f());", "9")
+let _ = check("obj_key_to_string", "function K(n){this.n=n;} K.prototype.toString=function(){return ':'+this.n;}; var k=new K('x'); var o={}; o[k]=5; console.log(o[k], o[':x']);", "5 5")
+let _ = check("obj_key_to_string_rev", "function K(n){this.n=n;} K.prototype.toString=function(){return ':'+this.n;}; var k=new K('x'); var o={':x':7}; console.log(o[k]);", "7")
+let _ = print("SWITCH_OK")

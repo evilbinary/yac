@@ -1351,6 +1351,15 @@ let _browser_shot(_) =
 
 /* Debug/CI: YAC_YUI_SHOT=<path> re-renders the YUI layer tree (the menu/UI
  * that is not a native canvas). Generic headless verification hook. */
+let _dom_dump_str(v) = if is_int(v) and v == 0 then "" else _dom_strval(v)
+let _dom_dump_tree(n, d) =
+  let f = nth(n, 1) in
+  let _ = print(str_cat("D", str_cat(int_to_str(d), str_cat(" ", str_cat(fmap_get(f, "$tag"), str_cat("#", str_cat(_dom_dump_str(fmap_get(f, "id")), str_cat(" class=", str_cat(_dom_dump_str(fmap_get(f, "class")), str_cat(" text=", _dom_dump_str(fmap_get(f, "$text")))))))))))) in
+  let ks = fmap_get(f, "$kids") in
+  let nk = len(ks) in
+  let rec(i) = if i >= nk then 0 else (let _ = _dom_dump_tree(nth(ks, i), d + 1) in rec(i + 1)) in
+  rec(0)
+
 let _browser_yui_shot(_) =
   let p = env_get("YAC_YUI_SHOT") in
   let r = _dom_document(0) in
@@ -1358,6 +1367,7 @@ let _browser_yui_shot(_) =
   let nk = len(fmap_get(nth(app, 1), "$kids")) in
   let nr = len(fmap_get(nth(r, 1), "$kids")) in
   let _ = print(str_cat("YUI_DOM app=", str_cat(int_to_str(nk), str_cat(" root=", int_to_str(nr))))) in
+  let _ = if env_get("YAC_DEBUG_DOM") != 0 then (let _ = print("DUMP app") in (let _ = _dom_dump_tree(app, 0) in (let _ = print("DUMP root") in _dom_dump_tree(r, 0)))) else 0 in
   if p == 0 then 0 else yui_screenshot(p)
 
 let _browser_frame(_) =

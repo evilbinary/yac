@@ -99,7 +99,15 @@ let _js_key(k) =
   else if is_int(k) then int_to_str(k)
   else
     let ts = _js_obj_getp0(k, k, "toString", 0) in
-    if kind(ts) == 6 then _js_str(_js_apply(ts, [k])) else _js_str(k)
+    if kind(ts) == 6 then
+      /* ToPropertyKey: Call(key.toString, key). Without switching _js_this the
+       * method read `this.n` as 0, so `o[k] = 5` stored under ":0" while
+       * `o[':x']` missed. */
+      (let saved = box_get(_js_this) in
+       (let _ = box_set(_js_this, k) in
+        (let r = _js_apply(ts, [k]) in
+         (let _ = box_set(_js_this, saved) in _js_str(r)))))
+    else _js_str(k)
 
 /* Boolean -> "true"/"false" (yac's own bool prints as 1/0). */
 let _js_bool(x) = if x then "true" else "false"
