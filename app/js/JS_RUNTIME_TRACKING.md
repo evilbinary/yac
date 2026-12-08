@@ -806,3 +806,40 @@ centered, gray, 24px, with 72px rows.
   always reach `qs` after the async boot. The screenshot hook is deterministic,
   the key injection still needs a post-boot "listener registered" handshake.
 - Pixi asset loading still fails with `Path must be a string. Received 0`.
+
+---
+
+## 2026-12-08: Set/Map iteration, Pixi renderer
+
+Fixed the generic Set/Map/array semantics that blocked Pixi's resolver:
+
+- `[...set]` / `f(...set)` were lowered to numeric `len`/`nth` loops. A Set is
+  `["$o", fmap]`, so spreading produced `"$o"` and the fmap. Spreads now
+  normalize the source with `_js_iter` (Set values, Map entries, string chars).
+- `new Set(iterable)` and `new Map(entries)` ignored the argument and created
+  empty maps. They now initialize `$data`/`size`; Set deduplicates.
+- Regressions: `set_spread`, `set_spread_num`, `new_map_entries`.
+
+Effect: `[...new Set(Object.values(resolved))]` in Pixi's resolver works, and
+the `Path must be a string. Received 0` error is gone. `main` now reaches Pixi
+renderer initialization.
+
+### Current game blocker
+
+Starting solo now reaches Pixi and fails in renderer systems:
+
+```text
+error: obj.addResourceHash<f.gc> is not a function (receiver kind=0)
+THROW {message: "Unable to convert color {_value:16777215,
+  _components:[1,1,1,1], _int:16777215}"}
+```
+
+- `renderer.gc` is 0 while GC-managed resources (BindGroup/Texture) are being
+  constructed. The `GCSystem` extension is declared with priority 0; the
+  extension/system install order (or a WebGPU->WebGL fallback path) is the
+  next suspect.
+- Pixi's `Color._normalize` receives an existing Color object; it only handles
+  number/string/array, so `colord(object)` fails and the constructor throws.
+  `Color.setValue(colorObject)` / `multiply` are the likely call sites.
+
+The canvas is still `6x1`; the game screen has not rendered yet.
