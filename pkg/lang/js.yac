@@ -3824,9 +3824,38 @@ let js_emit_expr(e, ctx, st) =
   in
   if tag == "opt" then
     /* `base?.rest`. Emit here — js_expr_box re-entry segfaults. */
+    let e1 = nth(e, 1) in
+    let e2 = nth(e, 2) in
+    /* `obj.m?.(args)` must call m with `this = obj`. The generic opt path
+     * called the method value as a plain function, so Pixi's
+     * `f.init?.(p)` left RenderGroup.root unset. */
+    let hole_call =
+      nth(e2, 0) == "call" and nth(nth(e2, 1), 0) == "raw"
+      and nth(nth(e2, 1), 1) == "HOLE" in
+    let recv =
+      if not hole_call then 0
+      else if nth(e1, 0) == "mem" then e1
+      else if nth(e1, 0) == "idx" then e1
+      else 0 in
+    if recv != 0 then
+      let _ = box_set(st_obj(st), 1) in
+      let _ = box_set(st_fmap(st), 1) in
+      let _ = box_set(st_lib(st), 1) in
+      let ob = js_fresh(st, "ob") in
+      let fn = js_fresh(st, "of") in
+      let sv = js_fresh(st, "os") in
+      let rr = js_fresh(st, "or") in
+      let robj = js_emit_expr(nth(recv, 1), ctx, st) in
+      let getf =
+        if nth(recv, 0) == "mem" then
+          js_cat(["_js_get(", ob, ", \"", js_esc(nth(recv, 2)), "\")"])
+        else js_cat(["_js_idx_get(", ob, ", ", js_emit_expr(nth(recv, 2), ctx, st), ")"]) in
+      let packed = js_pack_list(nth(e2, 2), ctx, st) in
+      js_cat(["(let ", ob, " = ", robj, " in (let ", fn, " = ", getf, " in (if ", fn, " == 0 then 0 else (let ", sv, " = box_get(_js_this) in (let _ = box_set(_js_this, ", ob, ") in (let ", rr, " = _js_apply(", fn, ", ", packed, ") in (let _ = box_set(_js_this, ", sv, ") in ", rr, ")))))))"])
+    else
     let b = js_fresh(st, "ob") in
-    let base = js_emit_expr(nth(e, 1), ctx, st) in
-    let cont = js_emit_expr(js_opt_fill(nth(e, 2), b), ctx, st) in
+    let base = js_emit_expr(e1, ctx, st) in
+    let cont = js_emit_expr(js_opt_fill(e2, b), ctx, st) in
     js_cat(["(let ", b, " = ", base, " in (if ", b, " == 0 then 0 else ", cont, "))"])
   else if tag == "tmpl" then
     /* Template literal: str_cat of literal segments and stringified exprs. */
