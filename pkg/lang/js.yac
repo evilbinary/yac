@@ -4178,7 +4178,9 @@ let js_emit_stmts(stmts, ctx, k, st) =
   let brk = nth(ctx, 5) in
   let top0 = if len(ctx) > 6 then nth(ctx, 6) else 0 in
   /* ctx with a different innermost loop-status box (index 5). */
-  let with_brk(c, b) = [nth(c, 0), nth(c, 1), nth(c, 2), nth(c, 3), nth(c, 4), b] in
+  let with_brk(c, b) =
+    let base = [nth(c, 0), nth(c, 1), nth(c, 2), nth(c, 3), nth(c, 4), b] in
+    if len(c) > 6 then append(base, [nth(c, 6)]) else base in
   /* After a loop body: a fired return wins. Status 0 / 2 / this loop's
    * continue-code iterate. Status 1 / this loop's break-code stop. A code for
    * an outer label is left in the box so that label can see it. */
@@ -4216,8 +4218,10 @@ let js_emit_stmts(stmts, ctx, k, st) =
     if outer == 0 then js_cat(["(let ", sc, " = box_new() in ", core, ")"]) else core in
   /* One statement, with its own continuation k2 (only loops use k2). */
   let sstmt(s, ctx2, k2) =
-    let topflag = if len(ctx2) > 6 then nth(ctx2, 6) else 0 in
-    let ctx2 = if len(ctx2) > 6 then [nth(ctx2, 0), nth(ctx2, 1), nth(ctx2, 2), nth(ctx2, 3), nth(ctx2, 4), nth(ctx2, 5)] else ctx2 in
+    /* Keep ctx field 6 (top-level script flag) for nested blocks/try/loops.
+     * A top-level `var` inside catch must become a script global, not a box
+     * that dies with the catch scope. Function bodies build a fresh 6-field
+     * context, so this does not leak into functions. */
     let tag = nth(s, 0) in
     if tag == "expr" then js_emit_expr(nth(s, 1), ctx2, st)
     else if tag == "block" then js_emit_stmts(nth(s, 1), ctx2, "0", st)
@@ -4414,7 +4418,8 @@ let js_emit_stmts(stmts, ctx, k, st) =
         if nth(cn, 0) == "str" then
           let nm = nth(cn, 1) in
           let m = js_fresh(st, js_mangle(nm)) in
-          let cctx = [cons([nm, m], nth(ctx2, 0)), nth(ctx2, 1), nth(ctx2, 2), nth(ctx2, 3), nth(ctx2, 4), nth(ctx2, 5)] in
+          let cctx0 = [cons([nm, m], nth(ctx2, 0)), nth(ctx2, 1), nth(ctx2, 2), nth(ctx2, 3), nth(ctx2, 4), nth(ctx2, 5)] in
+          let cctx = if len(ctx2) > 6 then append(cctx0, [nth(ctx2, 6)]) else cctx0 in
           let cE = js_emit_stmts(cxs, cctx, "0", st) in
           js_cat(["(if box_get(_js_exc) != 0 then (let ", m, " = box_new() in (let _ = box_set(", m, ", box_get(_js_exc)) in (let _ = box_set(_js_exc, 0) in ", cE, "))) else 0)"])
         else "0" in
@@ -4433,7 +4438,8 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let outer = nth(lab, 1) in
       let mine = nth(lab, 2) in
       let p = js_fresh(st, "i") in
-      let c3 = [cons([nm, m], nth(ctx2, 0)), nth(ctx2, 1), nth(ctx2, 2), nth(ctx2, 3), cons(nm, nth(ctx2, 4)), sc] in
+      let c30 = [cons([nm, m], nth(ctx2, 0)), nth(ctx2, 1), nth(ctx2, 2), nth(ctx2, 3), cons(nm, nth(ctx2, 4)), sc] in
+      let c3 = if len(ctx2) > 6 then append(c30, [nth(ctx2, 6)]) else c30 in
       let bodyE = js_emit_stmts(body, c3, "0", st) in
       let step = js_sc_step(sc, mine, js_cat([w, "(", p, " + 1)"])) in
       let thenP = js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", nth(", ks, ", ", p, ")) in (let _ = box_set(", sc, ", 0) in (let _ = ", bodyE, " in (if box_get(_js_exc) != 0 then 0 else ", step, ")))))"]) in
@@ -4454,7 +4460,8 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let av = js_fresh(st, "a") in
       let _ = box_set(st_lib(st), 1) in
       let arr = js_cat(["_js_iter(", js_emit_expr(obj, ctx2, st), ")"]) in
-      let c3 = [cons([nm, m], nth(ctx2, 0)), nth(ctx2, 1), nth(ctx2, 2), nth(ctx2, 3), nth(ctx2, 4), sc] in
+      let c30 = [cons([nm, m], nth(ctx2, 0)), nth(ctx2, 1), nth(ctx2, 2), nth(ctx2, 3), nth(ctx2, 4), sc] in
+      let c3 = if len(ctx2) > 6 then append(c30, [nth(ctx2, 6)]) else c30 in
       let bodyE = js_emit_stmts(body, c3, "0", st) in
       let step = js_sc_step(sc, mine, js_cat([w, "(", p, " + 1)"])) in
       let thenP = js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", nth(", av, ", ", p, ")) in (let _ = box_set(", sc, ", 0) in (let _ = ", bodyE, " in (if box_get(_js_exc) != 0 then 0 else ", step, ")))))"]) in
@@ -4728,7 +4735,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
           if len(cs) == 0 then "0"
           else
             let s0 = nth(cs, 0) in
-            let se = sstmt(s0, [vars2, funcs2, retf, retv, strs2, brk2], k2) in
+            let se = sstmt(s0, [vars2, funcs2, retf, retv, strs2, brk2, top], k2) in
             if nth(s0, 0) == "ret" then se
             else js_cat(["(let _ = ", se, " in\n", after(nth(s0, 0), emit_chunk(tail(cs))), ")"]) in
         if len(chunk) >= 32 then
@@ -4741,7 +4748,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
             if len(cs) == 0 then go(more, vars2, funcs2, strs2, brk2, k2, top)
             else
               let s0 = nth(cs, 0) in
-              let se = sstmt(s0, [vars2, funcs2, retf, retv, strs2, brk2], k2) in
+              let se = sstmt(s0, [vars2, funcs2, retf, retv, strs2, brk2, top], k2) in
               if nth(s0, 0) == "ret" then se
               else js_cat(["(let _ = ", se, " in\n", after(nth(s0, 0), emit_onto(tail(cs))), ")"]) in
           emit_onto(chunk) in
@@ -5115,8 +5122,13 @@ let _js_len(v) =
           let v = if v0 == "" and nm == "Object" then (let _ = box_set(uobj, 1) in "_js_Object0") else if v0 == "" and nm == "RegExp" then "_js_regexp_ctor" else v0 in
           rec(i + 1, js_cat([acc, "let ", m, " = box_new()\nlet _ = box_set(", m, ", ", if v == "" then "0" else v, ")\n"])) in
       rec(0, "") in
+    /* Report an exception still pending after the top-level program ends.
+     * Caught throws only print `THROW`; this marker lets test runners tell
+     * an unhandled exception from a handled one. */
+    let body2 =
+      js_cat(["(let _ = ", body, " in (if box_get(_js_exc) != 0 then (let _ = print(str_cat(\"UNCAUGHT \", _js_str(box_get(_js_exc)))) in 0) else 0))"]) in
     /* main.js ~12× source; +1MB slack for headers / small files. */
-    js_flat(js_cat([h0, h1, h2, hobj, h6, himp, h10, hjsrt, habi, hb, h8, hregexp, hglob, hinst, hp, hprom, body, "\n"]), str_len(src) * 12 + 1048576)
+    js_flat(js_cat([h0, h1, h2, hobj, h6, himp, h10, hjsrt, habi, hb, h8, hregexp, hglob, hinst, hp, hprom, body2, "\n"]), str_len(src) * 12 + 1048576)
 
 /* A statement that owns a nested statement list. Its pieces are printed on
  * their own; emitting the container again would rebuild the whole body. */

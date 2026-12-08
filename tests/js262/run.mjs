@@ -121,7 +121,9 @@ function skipReason(src, fm) {
   return "";
 }
 
-const ERROR_RE = /(^|\n)(THROW |error: |FAIL:|Test262Error|AssertionError|ReferenceError|TypeError)/;
+// THROW is printed for every throw, including caught ones. UNCAUGHT is
+// emitted only when the exception is still pending at program exit.
+const ERROR_RE = /(^|\n)(UNCAUGHT |error: |FAIL:|Test262Error|AssertionError|ReferenceError|TypeError)/;
 
 function runOne(file, code, idx) {
   return new Promise(async (resolve) => {
