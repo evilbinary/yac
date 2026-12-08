@@ -8,11 +8,12 @@ package lang.jslib
 export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite, js_date_now, js_from_char_code,
   js_native, js_json_stringify, js_json_parse, js_str_pad, js_str_trim_start, js_str_trim_end,
   js_install, js_re_test, js_re_exec, js_regex_exec, js_promise_new, js_promise_of, js_promise_then,
-  js_promise_all, js_await, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_gopd, js_obj_assign, js_obj_assign_rest,
+  js_promise_all, js_await, js_promise_proto, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_gopd, js_obj_assign, js_obj_assign_rest,
   js_obj_values, js_obj_assign2, js_keys_of
 import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
-import lang.jsrt { _js_iter, _js_str }
+import lang.jsrt { _js_iter, _js_str, js_promise_proto_set }
+import lang.object { obj_this as _js_this }
 import text.re { re_exec, re_exec_from, re_test, re_has }
 
 /* Callback guards are passthroughs; a non-function is reported by the
@@ -708,6 +709,13 @@ let js_promise_of(q, d, v) =
   else js_promise_new(q, d, fun(res, _rej) -> res(v))
 
 let js_promise_then(q, d, p, f, r) = js_promise_step(2, q, d, p, f, r, 0, 0)
+/* Methods for a promise instance. The receiver is `_js_this` (set by the
+ * member-call path); `js_promise_then` itself expects the promise object. */
+let js_promise_proto(q, d) =
+  let m = fmap_new(0) in
+  let _ = fmap_put(m, "then", fun(f) -> js_promise_then(q, d, box_get(_js_this), f, 0)) in
+  let _ = fmap_put(m, "catch", fun(f) -> js_promise_then(q, d, box_get(_js_this), 0, f)) in
+  m
 
 let js_promise_all(q, d, xs) =
   js_promise_new(q, d, fun(res, _rej) ->

@@ -13,7 +13,7 @@ export _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_str_split, _js_str_replace, _js_isnan, _js_iter,
-  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow
+  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
@@ -796,6 +796,14 @@ let _js_num_getp(n, k) =
   else if k == "toFixed" then fun(d) -> _js_fixed(n, d)
   else if k == "toPrecision" or k == "toExponential" then fun(d) -> _js_f64_str(n)
   else 0
+/* Promise objects are `["$p", state, value, jobs]` lists, so ordinary
+ * member access used to fall into the array branch and `.then` read 0.
+ * jslib registers `then`/`catch` here; the method reads `_js_this` (the
+ * promise) at call time. */
+let _js_promise_proto = box_new()
+let _ = box_set(_js_promise_proto, 0)
+let js_promise_proto_set(m) = box_set(_js_promise_proto, m)
+
 let _js_getp(o, self, k0) =
   let k = _js_key(k0) in
   if o == 0 then
@@ -808,6 +816,10 @@ let _js_getp(o, self, k0) =
   else if kind(o) == 6 then _js_fn_getp(o, k)
   else if kind(o) == 0 or kind(o) == 7 then _js_num_getp(o, k)
   else if nth(o, 0) == "$proxy" then (let h = nth(o, 2) in (let g = fmap_get(nth(h, 1), "get") in (if g == 0 then _js_getp(nth(o, 1), self, k) else _js_apply(_js_chk(g, "proxy.get"), [nth(o, 1), k]))))
+  else if kind(o) == 2 and len(o) > 0 and nth(o, 0) == "$p" then
+    (let m = box_get(_js_promise_proto) in
+     (let f = if m == 0 then 0 else fmap_get(m, k) in
+      (if f == 0 then _js_arr_getp(o, k) else f)))
   else if kind(o) == 5 then (if k == "length" then len(o) else (if k == "toString" or k == "join" then fun(sep) -> _js_arr_tostr(o) else _js_arr_getp(o, k)))
   else if kind(o) == 2 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" then (if k == "length" then len(o) else (if k == "toString" or k == "join" then fun(sep) -> _js_arr_tostr(o) else _js_arr_getp(o, k)))
   else _js_obj_getp(o, self, k)

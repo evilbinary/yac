@@ -701,3 +701,70 @@ make test-pkg CASE=lang_js
 - `lang_js` 回归全过
 - 新增的 ANF 顺序测试和 Node 行为一致
 - `main.js` 能稳定跑到 `EXIT=0`
+
+---
+
+## 2026-12-08: React mount / YUI capture / Promise.then
+
+### A. 翻译器与语义
+
+- **复合赋值的对象名遮蔽**（已提交）：`e.flags &= -16777217` 的读取端在局部变量 `e` 与顶层函数同名时，被误判为静态成员 `_js_static_get("e","flags")`，读到 0 后把 React 的 Placement 标志清掉。读取端现在同样检查 `js_local_q`。
+- **switch 的 label 传播**（已提交）：switch 保留自己的 status box（`break;` 只退出 switch），但把 `break label` / `continue` 写回外层 box；直接挂在 switch 上的 label 由 switch 自己消费。
+- **ToPropertyKey 的 `this`**（已提交）：对象作为属性键时，`toString` 调用现在把 `_js_this` 切到键对象；之前 `o[k]=5` 存成 `":0"`，`o[":x"]` 读不到。
+- **async 函数的 `.then`**（本轮）：async 函数返回 `["$p", ...]`，但属性读取走数组分支，`.then` 是 0。`_js_getp` 增加 promise 分支，jslib 注册 `then`/`catch` 方法（读取调用时的 `_js_this`）。Reagent 的 `push screen` 依赖 `Ts(...).then(...)`，这是游戏 screen 能切换的前提。
+
+### B. 宿主与对象完整性
+
+- **YUI 截图永远是 clear color**：`yui_screenshot` 调用 `yui_yac_screenshot`，DIRTY 模式下所有层都被跳过。改为调用 `yui_yac_shoot`（先 `mark_all` 再截图）。
+- **YUI 层创建顺序**：React 先 append 文本到尚未插入文档的 `h1`，`yui_dom_create` 因父层不存在返回 `-2`，文本层永久丢失。`_dom_attach` 现在把子节点标记为 pending；父层创建成功后用 work list 递归补挂。`removeChild` 会清掉整棵子树的 `$ylayer`。
+- **缺失文本被当成 "0"**：`$text` 的缺失标记是整数 0，`_dom_strval(0)` 会生成字符串 "0"，导致每个无文本节点都创建 `Label "0"`。文本改用 `_dom_textval`。
+- **window 事件**：`addEventListener("keydown")` 以前直接丢弃；现在按类型保存，`removeEventListener` 真正删除，重复注册去重。`YAC_AUTO_KEY=<event.code>` + `YAC_AUTO_N=<count>` 在第 90、120… 帧注入通用 keydown，用于 CI 打开菜单/开始游戏。
+
+### 当前状态
+
+菜单已经真实挂载并截图：
+
+```text
+YUI_DOM app=1 root=1
+#app > div.screen-main-menu
+  div.menu-item text=单人
+  div.menu-item text=多人
+  div.menu-item text=选项
+```
+
+`YAC_AUTO_KEY=Enter YAC_AUTO_N=1` 会进入单人子菜单；`N=2` 会走到 `VS solo` 并执行 `Ts(...).then`。回归：
+
+```text
+make test-pkg CASE=lang_js         PASS
+make test-pkg CASE=lang_js_switch  PASS (SWITCH_OK)
+make test-pkg CASE=list            PASS
+```
+
+### 剩余阻塞：Pixi 资产路径
+
+第二次 Enter 后日志：
+
+```text
+WSENT marathon marathon 0
+ONENTER true solo marathon
+VS solo solo
+TSAWAIT object true
+VSTHEN object true
+error: obj.get is not a function (receiver kind=0, ...) x4
+error: obj.forEach is not a function (receiver kind=0, ...)
+PATHBAD number 0
+THROW { message: "Path must be a string. Received 0" }
+```
+
+- `Ef.Assets` 本身存在（模块 720 的 `Q.Assets` 为真），所以不是模块导出缺失。
+- solo screen 初始化会构建 `assets/gameplay/effect/chiptune/...ogg` 并调用 Pixi `Assets.load({alias,src})`；某处把 0 传给了 `path` 的 `join/toAbsolute`。
+- 下一处最小复现应从 Pixi Resolver/AssetManager 的 `Map.get`/`manifest.bundles.forEach` 入手：4 次 `get` + 1 次 `forEach` 的 receiver 都是 0，随后才是 path 0。
+
+复现命令：
+
+```bash
+YUI_HEADLESS=1 YUI_AUTO_FRAMES=200 YAC_AUTO_KEY=Enter YAC_AUTO_N=2 \
+  YUI_ASSETS=../yui/app/assets \
+  YAC_YUI_SHOT=build/test_tmp/menu.bmp \
+  ./build/test_tmp/main_gen61.exe
+```

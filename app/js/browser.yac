@@ -474,6 +474,9 @@ let _dom_seqnext(_) =
   str_cat("n", int_to_str(n))
 
 let _dom_strval(v) = if is_int(v) then int_to_str(v) else if kind(v) == 3 then v else ""
+/* Text content: the integer 0 is the runtime's null marker (missing $text),
+ * not the string "0". React passes strings to createTextNode/nodeValue. */
+let _dom_textval(v) = if kind(v) == 3 then v else if is_int(v) and v != 0 then int_to_str(v) else ""
 
 /* JSON escaping for the fragment we build by hand (quotes/backslashes only --
  * the text here comes from textContent, so newlines/tabs are rare). */
@@ -507,7 +510,7 @@ let _dom_attach_yui(pid, cid, c) =
   else if pid == 0 or cid == 0 then 0
   else
     (let q = str_chr(34) in
-     (let txt = _dom_json_esc(_dom_strval(fmap_get(nth(c, 1), "$text"))) in
+     (let txt = _dom_json_esc(_dom_textval(fmap_get(nth(c, 1), "$text"))) in
       /* A layer with rect 0 is culled, so text nodes carry an explicit
        * "size": yui does not measure a Label on create. Width is estimated
        * from the character count (~0.6em per glyph). */
@@ -523,18 +526,70 @@ let _dom_attach_yui(pid, cid, c) =
         (let n = len(parts) in
          (let rec(i, acc) = if i >= n then acc else rec(i + 1, str_cat(acc, nth(parts, i))) in
           (let j = rec(0, "") in
+           (let _ = if env_get("YAC_DEBUG_DOM") != 0 then
+             print(str_cat("YUIAT ", str_cat(pid, str_cat(" <- ", str_cat(cid, str_cat(" ", str_cat(fmap_get(nth(c, 1), "$tag"), str_cat(" txt=", txt)))))))) else 0 in
            (let r = yui_bridge_create(pid, j) in
-            (let _ = _dom_pump(0) in r)))))))))
+            (let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("YUIR ", int_to_str(r))) else 0 in
+            (let _ = _dom_pump(0) in r)))))))))))
 
-let _dom_attach(p, c) =
+/* Clear layer markers for a detached subtree; re-attaching recreates it. */
+let _dom_ylayer_clear(n) =
+  let _ = fmap_put(nth(n, 1), "$ylayer", 0) in
+  let ks = fmap_get(nth(n, 1), "$kids") in
+  let nk = len(ks) in
+  let rec(i) = if i >= nk then 0 else (let _ = _dom_ylayer_clear(nth(ks, i)) in rec(i + 1)) in
+  rec(0)
+
+let _dom_attach_one(p, c) =
   let af = _dom_hook("attachcv") in
   let pid = fmap_get(nth(p, 1), "$id") in
   let cid = fmap_get(nth(c, 1), "$id") in
-  if af != 0 then (if af(c) != 0 then c else _dom_attach_yui(pid, cid, c)) else _dom_attach_yui(pid, cid, c)
+  let cv = if af != 0 then af(c) else 0 in
+  if cv != 0 then (let _ = fmap_put(nth(c, 1), "$ylayer", 1) in c)
+  else if fmap_get(nth(c, 1), "$ylayer") == 1 then c
+  else if not _dom_ok(0) then 0
+  else if fmap_get(nth(p, 1), "$ylayer") != 1 then
+    (let _ = fmap_put(nth(c, 1), "$ypend", 1) in 0)
+  else
+    (let r = _dom_attach_yui(pid, cid, c) in
+     if r < 0 then (let _ = fmap_put(nth(c, 1), "$ypend", 1) in 0)
+     else
+       (let _ = fmap_put(nth(c, 1), "$ypend", 0) in
+        (let _ = fmap_put(nth(c, 1), "$ylayer", 1) in c)))
+
+/* After a node's yui layer appears, replay the children that were appended
+ * while the parent was still detached (React builds bottom-up). */
+let _dom_attach_pending(root) =
+  let work = list_new() in
+  let _ = list_push(work, root) in
+  let rec(i) =
+    if i >= len(work) then root
+    else
+      let n = nth(work, i) in
+      let ks = fmap_get(nth(n, 1), "$kids") in
+      let nk = len(ks) in
+      let rec2(j) =
+        if j >= nk then 0
+        else
+          let k = nth(ks, j) in
+          let _ =
+            if fmap_get(nth(k, 1), "$ylayer") == 0 and fmap_get(nth(k, 1), "$ypend") == 1 then
+              (let rr = _dom_attach_one(n, k) in
+               if rr == 0 then 0 else list_push(work, k))
+            else 0 in
+          rec2(j + 1) in
+      let _ = rec2(0) in
+      rec(i + 1) in
+  rec(0)
+
+let _dom_attach(p, c) =
+  let r = _dom_attach_one(p, c) in
+  if r == 0 then c else _dom_attach_pending(c)
 
 let _dom_detach(p, c) =
   let pid = fmap_get(nth(p, 1), "$id") in
   let cid = fmap_get(nth(c, 1), "$id") in
+  let _ = _dom_ylayer_clear(c) in
   if not _dom_ok(0) then 0
   else if pid == 0 or cid == 0 then 0
   else yui_bridge_del(pid, cid)
@@ -621,7 +676,7 @@ let _dom_append(o, c) =
 let _dom_set_text(o, v) =
   let _ = fmap_put(nth(o, 1), "$text", v) in
   let id = fmap_get(nth(o, 1), "$id") in
-  let _ = if _dom_ok(0) and id != 0 then yui_bridge_put_text(id, _dom_strval(v)) else 0 in
+  let _ = if _dom_ok(0) and id != 0 and fmap_get(nth(o, 1), "$ylayer") == 1 then yui_bridge_put_text(id, _dom_textval(v)) else 0 in
   let _ = _dom_pump(0) in 0
 
 let _dom_node(tag, id) =
@@ -632,6 +687,11 @@ let _dom_node(tag, id) =
   let _ = fmap_put(nth(o, 1), "$tag", tag) in
   let _ = fmap_put(nth(o, 1), "$kids", list_new()) in
   let _ = fmap_put(nth(o, 1), "$parent", 0) in
+  /* 1 once the YUI layer exists. Children are often appended before their
+   * parent is inserted into the document (React builds detached trees), so
+   * creating the child's yui layer then returns -2 and it never appears. */
+  let _ = fmap_put(nth(o, 1), "$ylayer", if tag == "#document" then 1 else 0) in
+  let _ = fmap_put(nth(o, 1), "$ypend", 0) in
   let nt = if tag == "#document" then 9 else if tag == "#text" then 3 else 1 in
   let _ = fmap_put(nth(o, 1), "nodeType", nt) in
   let _ = fmap_put(nth(o, 1), "nodeName", tag) in
@@ -804,6 +864,16 @@ let _browser_rafq = box_new()
 let _ = box_set(_browser_rafq, list_new())
 let _browser_booted = box_new()
 let _ = box_set(_browser_booted, 0)
+/* DOM event listeners by type (keydown ...) and the headless frame counter
+ * used by YAC_AUTO_KEY. */
+let _browser_ev = box_new()
+let _ = box_set(_browser_ev, fmap_new(0))
+let _browser_fn = box_new()
+let _ = box_set(_browser_fn, 0)
+let _browser_fire = box_new()
+let _ = box_set(_browser_fire, 90)
+let _browser_keyleft = box_new()
+let _ = box_set(_browser_keyleft, 0)
 
 let _browser_hv(c) =
   if c >= 48 and c <= 57 then c - 48
@@ -1282,10 +1352,68 @@ let _browser_create_element(tag) =
           (let _ = fmap_put(nth(o, 1), "type", "text/css") in o)))))
     else o
 
+let _browser_mem(xs, x) =
+  if xs == 0 then false
+  else
+    let n = len(xs) in
+    let rec(i) = if i >= n then false else if nth(xs, i) == x then true else rec(i + 1) in
+    rec(0)
+
+let _browser_list_del(xs, x) =
+  let out = list_new() in
+  let n = if xs == 0 then 0 else len(xs) in
+  let rec(i) =
+    if i >= n then 0
+    else (let _ = if nth(xs, i) == x then 0 else list_push(out, nth(xs, i)) in rec(i + 1)) in
+  let _ = rec(0) in out
+
+/* addEventListener must ignore a duplicate callback; the app removes and
+ * re-adds `qs` after its async boot, and removeEventListener used to be a
+ * no-op, so one keydown ran the menu handler two or three times. */
 let _browser_listen(t, cb) =
   if t == "load" or t == "DOMContentLoaded" then
     (let _ = list_push(box_get(_browser_loadq), cb) in 0)
+  else
+    (let m = box_get(_browser_ev) in
+     (let cur = fmap_get(m, t) in
+      (let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("EVLISTEN ", t)) else 0 in
+      (let _ = if _browser_mem(cur, cb) then 0 else fmap_put(m, t, cons(cb, if cur == 0 then list_new() else cur)) in 0))))
+
+let _browser_unlisten(t, cb) =
+  let m = box_get(_browser_ev) in
+  fmap_put(m, t, _browser_list_del(fmap_get(m, t), cb))
+
+let _browser_key_code_of(k) =
+  if k == "Enter" then 13
+  else if k == "Escape" then 27
+  else if k == "Space" or k == " " then 32
+  else if k == "ArrowLeft" then 37
+  else if k == "ArrowUp" then 38
+  else if k == "ArrowRight" then 39
+  else if k == "ArrowDown" then 40
   else 0
+
+let _browser_key_event(t, code, key, kc) =
+  let o = ["$o", fmap_new(0)] in
+  let _ = fmap_put(nth(o, 1), "type", t) in
+  let _ = fmap_put(nth(o, 1), "code", code) in
+  let _ = fmap_put(nth(o, 1), "key", key) in
+  let _ = fmap_put(nth(o, 1), "keyCode", kc) in
+  let _ = fmap_put(nth(o, 1), "which", kc) in
+  let _ = fmap_put(nth(o, 1), "repeat", false) in
+  let _ = fmap_put(nth(o, 1), "defaultPrevented", false) in
+  let _ = fmap_put(nth(o, 1), "preventDefault", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "stopPropagation", _js_st_noop) in
+  o
+
+let _browser_dispatch(t, ev) =
+  let xs = fmap_get(box_get(_browser_ev), t) in
+  let n = if xs == 0 then 0 else len(xs) in
+  let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("EVDISP ", str_cat(t, str_cat(" ", int_to_str(n))))) else 0 in
+  let rec(i) =
+    if i >= n then 0
+    else (let f = nth(xs, i) in (let _ = if kind(f) == 6 then f(ev) else 0 in rec(i + 1))) in
+  rec(0)
 
 let _browser_raf(cb) = (let _ = list_push(box_get(_browser_rafq), cb) in 0)
 
@@ -1371,10 +1499,21 @@ let _browser_yui_shot(_) =
   if p == 0 then 0 else yui_screenshot(p)
 
 let _browser_frame(_) =
+  let fn0 = box_get(_browser_fn) + 1 in
+  let _ = box_set(_browser_fn, fn0) in
   let _ = _browser_run_load(0) in
   let _ = _js_st_run_msgs(0) in
   let _ = _js_st_run_timers(0) in
   let _ = _browser_run_raf(0) in
+  /* Headless automation: dispatch one keydown after the app has mounted.
+   * Generic (any event.code); used by CI to open the main menu / start a game. */
+  let an = env_get("YAC_AUTO_N") in
+  let total = if an == "2" then 2 else if an == "3" then 3 else if an == "4" then 4 else 1 in
+  let _ = if env_get("YAC_DEBUG_DOM") != 0 and fn0 == box_get(_browser_fire) and box_get(_browser_keyleft) < total then print(str_cat("AUTOKEY ", int_to_str(fn0))) else 0 in
+  let _ = if env_get("YAC_AUTO_KEY") != 0 and fn0 == box_get(_browser_fire) and box_get(_browser_keyleft) < total then
+    (let _ = box_set(_browser_fire, fn0 + 30) in
+     (let _ = box_set(_browser_keyleft, box_get(_browser_keyleft) + 1) in
+      _browser_dispatch("keydown", _browser_key_event("keydown", env_get("YAC_AUTO_KEY"), env_get("YAC_AUTO_KEY"), _browser_key_code_of(env_get("YAC_AUTO_KEY")))))) else 0 in
   let quit = yui_bridge_tick_quit(0) in
   let _ = _browser_present(0) in
   if quit != 0 then
@@ -1400,6 +1539,8 @@ let _ = fmap_put(nth(_dom_hooks, 1), "attachcv", fun(c) ->
   if cid == 0 then 0 else (let _ = fmap_put(nth(c, 1), "$attached", 1) in 1))
 let _ = fmap_put(nth(_js_st_win0, 1), "addEventListener", fun(t, cb) -> _browser_listen(t, cb))
 let _ = fmap_put(nth(_js_st_doc0, 1), "addEventListener", fun(t, cb) -> _browser_listen(t, cb))
+let _ = fmap_put(nth(_js_st_win0, 1), "removeEventListener", fun(t, cb) -> _browser_unlisten(t, cb))
+let _ = fmap_put(nth(_js_st_doc0, 1), "removeEventListener", fun(t, cb) -> _browser_unlisten(t, cb))
 let _ = fmap_put(nth(_js_st_perf0, 1), "now", fun(_) -> yui_ticks(0))
 let _ = fmap_put(nth(_js_st_win0, 1), "requestAnimationFrame", _js_st_raf)
 
