@@ -1574,7 +1574,7 @@ let js_parse_stmts(toks, i, mode, st) =
         let tmp = str_cat("_of", int_to_str(n0)) in
         let tg = if js_is(toks, jp, "of") then "forof" else "forin" in
         let body = cons(["dlet", nth(pr, 0), ["id", tmp]], cons(nth(b, 0), [])) in
-        [[tg, tmp, nth(it, 0), body], nth(b, 1)]
+        [[tg, tmp, nth(it, 0), body, kw0], nth(b, 1)]
       else
       /* for ( [let|var|const] k in obj ) body */
       let forin_target = js_k(js_at(toks, j0)) == "id" and (js_t(js_at(toks, j0)) == "let" or js_t(js_at(toks, j0)) == "var" or js_t(js_at(toks, j0)) == "const") in
@@ -1585,7 +1585,8 @@ let js_parse_stmts(toks, i, mode, st) =
         let j2 = if js_is(toks, nth(it, 1), ")") then nth(it, 1) + 1 else nth(it, 1) in
         let b = js_parse_stmts(toks, j2, ["one"], st) in
         let tg = if js_is(toks, jn0 + 1, "of") then "forof" else "forin" in
-        [[tg, nm, nth(it, 0), [nth(b, 0)]], nth(b, 1)]
+        let kwd = if forin_target then js_t(js_at(toks, j0)) else "" in
+        [[tg, nm, nth(it, 0), [nth(b, 0)], kwd], nth(b, 1)]
       else
       let init =
         if js_is(toks, j0, ";") then [["null"], j0 + 1]
@@ -2631,7 +2632,13 @@ let js_collect_vars(stmts) =
               append(acc, js_collect_vars(nth(init, 1)))
             else acc in
           append(a0, js_collect_vars(nth(s, 4)))
-        else if tag == "forin" or tag == "forof" then append(acc, js_collect_vars(nth(s, 3)))
+        else if tag == "forin" or tag == "forof" then
+          /* `for (var k in o)` is function-scoped: k must be hoisted too,
+           * otherwise a later `k = ...` assigns the script global and can
+           * clobber a same-named core constructor (Pixi's for(var E in x)). */
+          let kwv = if len(s) > 4 then nth(s, 4) else "" in
+          let a0 = if kwv == "var" then js_var_add(acc, nth(s, 1)) else acc in
+          append(a0, js_collect_vars(nth(s, 3)))
         else if tag == "switch" then
           /* `switch (x) { case 1: var v = ...; }` must hoist its `var`s into
            * the enclosing function, otherwise a free `v` resolves to an
@@ -4431,11 +4438,12 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let nm = nth(s, 1) in
       let obj = nth(s, 2) in
       let body = nth(s, 3) in
+      let kwv = if len(s) > 4 then nth(s, 4) else "" in
       let _ = box_set(st_obj(st), 1) in
       let _ = box_set(st_fmap(st), 1) in
       let ks = js_fresh(st, "ks") in
       let w = js_fresh(st, "w") in
-      let m = js_fresh(st, js_mangle(nm)) in
+      let m = if kwv == "var" then js_var(nth(ctx2, 0), nm) else js_fresh(st, js_mangle(nm)) in
       let lab = take_lab(ctx2) in
       let sc = nth(lab, 0) in
       let outer = nth(lab, 1) in
@@ -4453,7 +4461,8 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let nm = nth(s, 1) in
       let obj = nth(s, 2) in
       let body = nth(s, 3) in
-      let m = js_fresh(st, js_mangle(nm)) in
+      let kwv = if len(s) > 4 then nth(s, 4) else "" in
+      let m = if kwv == "var" then js_var(nth(ctx2, 0), nm) else js_fresh(st, js_mangle(nm)) in
       let lab = take_lab(ctx2) in
       let sc = nth(lab, 0) in
       let outer = nth(lab, 1) in
