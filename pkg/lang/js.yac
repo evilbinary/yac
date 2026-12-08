@@ -2560,7 +2560,8 @@ let js_bind_flat(flat, inner) =
 /* `if raw == 0 then dv else raw` (JS default when the argument is missing). */
 let js_def_if0(raw, dv, st) =
   let t = js_fresh(st, "df") in
-  js_cat(["(let ", t, " = ", raw, " in if ", t, " == 0 then ", dv, " else ", t, ")"])
+  let _ = box_set(st_lib(st), 1) in
+  js_cat(["(let ", t, " = ", raw, " in if _js_undef(", t, ") then ", dv, " else ", t, ")"])
 
 /* Bind each param to a fresh box, create fresh return flag/value boxes (flag
  * initialised to false), then the body. Returns [param-signature, body-expr].
@@ -2663,6 +2664,10 @@ let js_collect_lex_nodes(stmts) =
       let tag = if len(s) == 0 then "" else nth(s, 0) in
       if tag == "let" and nth(s, 1) != "var" then go(i + 1, cons(s, acc))
       else if tag == "dlet" then go(i + 1, cons(s, acc))
+      /* A directive like `"use strict";` or a nested plain block shares the
+       * same lexical scope; its direct declarations need the same boxes. */
+      else if tag == "seq" or tag == "block" then
+        go(i + 1, append(js_collect_lex_nodes(nth(s, 1)), acc))
       else go(i + 1, acc) in
   go(0, [])
 
@@ -3288,7 +3293,11 @@ let js_emit_expr(e, ctx, st) =
   let funcs = nth(ctx, 1) in
   let tag = nth(e, 0) in
   /* Leaves / common nodes: no nested helper closures. */
-  if tag == "num" then nth(e, 1)
+  if tag == "num" then
+    /* Real numeric zero is 0.0; integer 0 is the runtime's null/undefined
+     * marker (`(1-1) != null` must be true). */
+    let tx = nth(e, 1) in
+    if tx == "0" or tx == "0.0" or tx == ".0" or tx == "0e0" then "0.0" else tx
   else if tag == "bool" then
     /* Always a string leaf (never a host bool — js_flat skips those). */
     if nth(e, 1) == "false" then "false" else "true"
@@ -3317,7 +3326,7 @@ let js_emit_expr(e, ctx, st) =
     let op = nth(e, 1) in
     let a = js_emit_expr(nth(e, 2), ctx, st) in
     if op == "!" then js_cat(["(not ", js_truth(a, st), ")"])
-    else if op == "-" then js_cat(["(0 - ", a, ")"])
+    else if op == "-" then js_cat(["_js_fnum(0 - ", a, ")"])
     else if op == "~" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bxor(", a, ", 0 - 1)"]))
     else if op == "void" then js_cat(["(let _ = ", a, " in 0)"])
     else a
@@ -3434,11 +3443,11 @@ let js_emit_expr(e, ctx, st) =
   else if tag == "postfix" then
     let tgt = nth(e, 1) in
     let op0 = if nth(e, 2) == "++" then "+" else "-" in
-    js_cat(["(let _old = ", js_rd_tgt(tgt, ctx, st), " in (let _ = ", js_st_tgt(tgt, js_cat(["(_old ", op0, " 1)"]), ctx, st), " in _old))"])
+    js_cat(["(let _old = ", js_rd_tgt(tgt, ctx, st), " in (let _ = ", js_st_tgt(tgt, js_cat(["_js_fnum(_old ", op0, " 1)"]), ctx, st), " in _old))"])
   else if tag == "prefix" then
     let tgt = nth(e, 2) in
     let op0 = if nth(e, 1) == "++" then "+" else "-" in
-    js_cat(["(let _v = (", js_rd_tgt(tgt, ctx, st), " ", op0, " 1) in (let _ = ", js_st_tgt(tgt, "_v", ctx, st), " in _v))"])
+    js_cat(["(let _v = _js_fnum(", js_rd_tgt(tgt, ctx, st), " ", op0, " 1) in (let _ = ", js_st_tgt(tgt, "_v", ctx, st), " in _v))"])
   else if tag == "bin" then
     let op = nth(e, 1) in
     let l = nth(e, 2) in
@@ -3472,7 +3481,8 @@ let js_emit_expr(e, ctx, st) =
         js_cat(["(let ", t, " = ", ls, " in if ", js_truth(t, st), " then ", t, " else ", rs, ")"])
       else if op == "??" then
         let t = js_fresh(st, "nil") in
-        js_cat(["(let ", t, " = ", ls, " in if ", t, " == 0 then ", rs, " else ", t, ")"])
+        let _ = box_set(st_lib(st), 1) in
+        js_cat(["(let ", t, " = ", ls, " in if _js_undef(", t, ") then ", rs, " else ", t, ")"])
       else if op == "===" or op == "!==" or op == "==" or op == "!=" then
         let is_nullish(x) =
           if nth(x, 0) == "null" or nth(x, 0) == "undef" then true
@@ -3510,7 +3520,7 @@ let js_emit_expr(e, ctx, st) =
          if nth(r, 0) == "id" and nth(r, 1) == "Array" then js_cat(["_js_is_array(", ls, ")"])
          else seq2(ls, rs, fun(a, b) -> js_cat(["_js_instanceof(", a, ", ", b, ")"])))
       else if op == "/" then seq2(ls, rs, fun(a, b) -> js_cat(["(1.0 * ", a, " / ", b, ")"]))
-      else seq2(ls, rs, fun(a, b) -> js_cat(["(", a, " ", op, " ", b, ")"]))
+      else seq2(ls, rs, fun(a, b) -> js_cat(["_js_fnum(", a, " ", op, " ", b, ")"]))
   else
   /* Destructure / call helpers only for the remaining tags. */
   let dest(pat, ae) =
