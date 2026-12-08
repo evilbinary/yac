@@ -5,16 +5,24 @@
  * translator and runtime have a clean boundary. */
 
 package lang.jsabi
-import lang.object { obj_rest_put, obj_rest_get, obj_keys as _js_dbg_keys }
-export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4
+import lang.object { obj_rest_put, obj_rest_get, obj_keys as _js_dbg_keys, obj_new as _js_obj }
+export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv
+
+/* Unique value for an absent object property. yac boxes coerce `false` to
+ * integer 0, so a plain 0 is indistinguishable from `false`; strict checks
+ * like Pixi's `options.manageImports === false` then ran on absent options.
+ * The sentinel is an identity-compared heap object (not a listbuf, which
+ * `Array.isArray` would accept), so it never equals a number, string, or user
+ * object. Lives here so the call ABI can reject it like the old integer 0. */
+let _js_undefv = _js_obj(0)
 
 /* Missing-call diagnostics: keep the generated call shape (a function), but
  * report the exact path and receiver shape instead of letting _js_apply print
  * a context-free "not a function: 0". */
 let _js_bad(t, extra) = fun(...a) -> (let _ = print(str_cat("error: ", str_cat(t, str_cat(" is not a function", extra)))) in 0)
-let _js_chk(f, t) = if f == 0 then _js_bad(t, "") else f
+let _js_chk(f, t) = if f == 0 or f == _js_undefv then _js_bad(t, "") else f
 let _js_chk2(f, t, o) =
-  if f == 0 then
+  if f == 0 or f == _js_undefv then
     let ks = _js_dbg_keys(o) in
     let n = len(ks) in
     let kd = int_to_str(kind(o)) in

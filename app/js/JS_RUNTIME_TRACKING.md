@@ -1028,6 +1028,158 @@ This is also a Test262-relevant scope rule; regressions `forin_var_hoist`,
   from the resource instead of the BindGroup and EventEmitter.on threw
   "The listener must be a function". Regression `optcall_arg_this`.
 
+### Default derived class constructors
+
+Minimal repro:
+
+```js
+class Base { constructor(v) { this.v = v; } }
+class Sub extends Base {}
+console.log(new Sub(9).v);
+```
+
+Before: `0`; after: `9`.
+
+Two translator bugs:
+
+- a class **declaration** with no explicit constructor emitted an empty body
+  (not even `super()`), so the parent constructor never ran and none of its
+  own fields existed;
+- a class **expression** emitted `super()` without forwarding arguments.
+
+Pixi's `BatchableSprite`/`BatchableText` are `class ... extends ... {}`; the
+missing parent call left `batcherName` undefined, so
+`BatcherPipe.addToBatch` compared `this._activeBatch.name !== 0`, looked up
+`_activeBatches[0]`, and the subsequent batcher had no geometry
+(`obj.setDataWithSize<l.indexBuffer>`, `obj.push<c[]>`).
+
+Fix:
+
+- both class emitters now generate
+  `constructor(...args) { super(...args) }` when a derived class has no
+  explicit constructor;
+- class constructors with a rest parameter are marked with `_js_rest_fn`
+  (class constructors bypass `js_wrap_fun`), so `_js_apply` packs `new T(x)`
+  arguments as one list and the spread forwards `x` unchanged.
+
+Regressions in `lang_js_switch`: `class_default_super`,
+`class_default_super_args`, `class_default_super_expr`.
+
+Test262 spot check (12 per directory, class subclass/super):
+53 ran, 5 passed, 48 failed, 23 skipped. The failures are dominated by
+unsupported builtin subclassing (`Map`/`Error`/`Function`), `extends null`
+and missing Reflect/construct semantics, not the default-constructor shape.
+
+### Compound arithmetic assignment
+
+Minimal repro:
+
+```js
+function d(c) { c /= 255; return c; }
+console.log(d(parseInt("ee", 16)) > 0); // false before, true after
+```
+
+Binary `/` is lowered as `(1.0 * a / b)`, but compound `c /= 255` emitted a
+plain yac division. Yac `/` truncated raw machine ints, so `238 / 255` became
+`0`; `_js_undef(0)` treats int zero as undefined, so Pixi's
+`Color._normalize` skipped its result and threw
+`Unable to convert color #eeeeee` while creating the game title. The same
+divergence affected `+= -= *= %=` (e.g. `x += "2"` did not select string
+concatenation).
+
+Compound arithmetic now uses the same coercion helpers as binary operators:
+`_js_add`, `_js_sub`, `_js_mul`, `_js_mod`, and float-forced division.
+
+Regressions in `lang_js_switch`: `compound_div_float`, `compound_add_mixed`,
+`compound_mul_sub`.
+
+### Arrow functions as object literal properties
+
+Minimal repro:
+
+```js
+var o = { v: 7, make: function() { return { g: () => this.v }; } };
+console.log(o.make().g()); // 0 before, 7 after
+```
+
+`js_obj_take` retagged every function expression used as an object property
+as a method (`"method"` mode) so `...rest` parameters could collect positional
+extras. That rewrite also matched arrows and dropped their `"arrow"` marker,
+so the emitted function was a plain `fun` instead of `_js_arrow(fun)` and lost
+the lexical `this`. Pixi sprites store
+`new ObservablePoint({ _onUpdate: () => this.onViewUpdate() })`; the observer
+call made `this` the observer object, producing
+`obj.onViewUpdate<this> is not a function` on every anchored Sprite/Text.
+
+Fix: the method retag now skips nodes whose sixth element is `"arrow"`.
+
+Regressions in `lang_js_switch`: `arrow_obj_prop_this`,
+`arrow_obj_prop_new`.
+
+### Method rest parameters after a fixed parameter
+
+Minimal repro:
+
+```js
+var t = { h: function(first, ...rest) { console.log(first, rest.length); } };
+t.h(7, 8, 9); // 7 32 before, 7 2 after
+```
+
+Methods collect their rest tail from positional parameters via
+`_js_pre32`, but the generated parameter list used `nfixed + 32` slots.
+`_js_apply_pos` supplies at most 32, so the last dummy slot stayed an
+unknown object; `_js_pre32` saw it as non-zero and returned all 32 slots.
+This made `extensions.add(first, ...rest)`-style APIs observe bogus tails
+(and a related symptom was `extensions.add` apparently losing arguments).
+
+Fix: cap generated method positionals at 32 and pad the `_js_pre32` call
+to exactly 32 arguments. Without the padding, the missing last parameter
+was sometimes a stale/closure value, so the same generated method could
+return a rest length of 2 or 32 depending on layout.
+
+Regressions in `lang_js_switch`: `rest_method_named`, `rest_method_only`.
+
+### Missing properties must not equal `false`
+
+Minimal repro:
+
+```js
+var q = {};
+console.log(q.manageImports === false); // true before, false after
+```
+
+yac boxes coerce booleans to integers, so `false` is the same integer 0
+that the object model returned for an absent property. Pixi's
+`AbstractRenderer.init` does
+
+```js
+const skip = opts.skipExtensionImports === true
+          || opts.manageImports === false;
+```
+
+With an absent `manageImports`, the second test was true, so environment
+extensions were skipped; `browserExt.load()` never ran, `FilterPipe` was
+never registered, and the Canvas renderer had no `filter` pipe
+(`obj.push<c[]>` on every filtered title).
+
+Fix: an absent object property now returns a unique identity-compared
+sentinel (`_js_undefv`, an empty heap object — not a listbuf, which
+`Array.isArray` would accept). Truthiness, `typeof`, string
+conversion, ToPrimitive and the nullish/undefined tests recognise it.
+The integer-0 fallback is kept for older paths, but `q.missing === false`
+now compares a sentinel object with false's integer and is false.
+
+Regressions in `lang_js_switch`: `missing_not_false`, `missing_truthy`,
+`env_import_guard`, `missing_not_array`.
+
+Follow-up: destructuring defaults (`const {name = "pixi-program"} = opts`)
+and optional calls (`opts.fn?.()`) compared the value with integer 0 rather
+than the undefined sentinel. A missing `name` therefore skipped its default
+and reached `.replace` as an empty object
+(`obj.replace<c> is not a function`). Both paths now use `_js_undef` /
+`_js_chk`'s sentinel-aware check. Regressions: `pat_default_missing`,
+`optcall_missing_prop`.
+
 ### Game start after the two fixes
 
 With `for (var k in ...)` hoisting and optional-method-call receiver/args
@@ -1039,7 +1191,8 @@ fixed, `main_gen94` starts the game:
 - the canvas is now 800x600 and contains rendered pixels (previously pure
   black/white), the YUI game screen shows its two `0` labels.
 
-Remaining render blocker: the Canvas renderer's batch pipe still logs
+Remaining render blocker at that point: the Canvas renderer's batch pipe
+logged
 
 ```text
 obj.push<c[]> / obj.pop<c[]> receiver 0
@@ -1047,7 +1200,22 @@ obj.setDataWithSize<l.indexBuffer> receiver 0
 obj.setDataWithSize<l.buffers[]> receiver kind=1
 ```
 
-so a Batcher/Geometry has no buffers yet and the board is only partially
-drawn. Next: find which Batcher is constructed with an empty/undefined
-geometry (the `_availableBatchers`/CanvasPipes extension path) and fix it
-generically.
+Root cause was the default derived class constructor bug above: Pixi's
+`BatchableSprite`/`BatchableText` never ran their parent constructor, so
+`batcherName`/geometry were absent. A second blocker was the undefined vs
+`false` mix-up: `manageImports === false` was true for absent options, so
+`loadEnvironmentExtensions` was skipped and `FilterPipe` was never added to
+the Canvas pipe list.
+
+With both fixed (plus method-rest padding and pattern-default fixes),
+`main_gen112` runs with:
+
+- **0** `error:` lines;
+- environment extensions loaded (filter pipe present; Canvas2D then reports
+  `filter "Filter" is not supported in Canvas2D and will be skipped`);
+- no batch/geometry errors and a 800x600 canvas with rendered pixels.
+
+Current visual gap: the canvas still draws only a small board/title area in
+the top-left, and the YUI game screen shows its two `0` labels. Next work is
+layout/update-loop and game-UI completeness, not the JS runtime call ABI.
+
