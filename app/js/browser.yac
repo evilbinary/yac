@@ -732,7 +732,8 @@ let _dom_attach_size(c) =
   let win = _dom_win(0) in
   let ww = nth(win, 0) in
   let wh = nth(win, 1) in
-  if _dom_strval(fmap_get(f, "id")) == "app" then [ww, wh]
+  let sid = _dom_strval(fmap_get(f, "$id")) in
+  if _dom_strval(fmap_get(f, "id")) == "app" or sid == "app" then [ww, wh]
   else if tag == "#text" then
     let p = fmap_get(f, "$parent") in
     let st = if kind(p) == 0 then _dom_style(f, 0) else _dom_style(nth(p, 1), 0) in
@@ -820,7 +821,16 @@ let _dom_ylayer_clear(n) =
 
 let _dom_update_size(x) =
   let f = nth(x, 1) in
-  let iv = fmap_get(f, "id") in
+  /* The #document shell has $id "app" but its YUI layer is the window root;
+   * resizing it from its DOM children shrank the whole screen to 200x72. */
+  let tag0 = fmap_get(f, "$tag") in
+  if tag0 == "#document" then 0
+  else
+  /* DOM ids live in $id; React does not set an `id` attribute on menu
+   * containers. Reading "id" made every resize a no-op (3-item container
+   * stayed 216px tall after the 4th item was appended). */
+  let iv0 = fmap_get(f, "$id") in
+  let iv = if iv0 != 0 then iv0 else fmap_get(f, "id") in
   let id = if kind(iv) == 3 then iv else "" in
   if fmap_get(f, "$ylayer") != 1 or id == "" then 0
   else
@@ -828,7 +838,10 @@ let _dom_update_size(x) =
     let j = str_cat("{\"target\":\"", str_cat(id,
       str_cat("\",\"change\":{\"size\":[", str_cat(int_to_str(nth(sz, 0)),
         str_cat(",", str_cat(int_to_str(nth(sz, 1)), "]}}")))))) in
-    yui_update(j)
+    let r = yui_update(j) in
+    let _ = if env_get("YAC_DEBUG_DOM") != 0 then
+      print(str_cat("YUISZ ", str_cat(id, str_cat(" ", str_cat(j, str_cat(" rc=", int_to_str(r))))))) else 0 in
+    r
 
 /* A newly attached child can grow its containers (3 main items -> 4 submenu
  * items). YUI keeps the size the layer was created with unless updated. */
