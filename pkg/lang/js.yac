@@ -3293,7 +3293,12 @@ let js_emit_expr(e, ctx, st) =
   let funcs = nth(ctx, 1) in
   let tag = nth(e, 0) in
   /* Leaves / common nodes: no nested helper closures. */
-  if tag == "num" then nth(e, 1)
+  if tag == "num" then
+    /* A source-level numeric zero is a real JS number, not the runtime's
+     * integer-0 null/undefined marker. String/list APIs coerce integral
+     * floats (`_js_int`), so this stays safe as an index/length too. */
+    let tx = nth(e, 1) in
+    if tx == "0" or tx == "0.0" or tx == ".0" or tx == "0e0" then "0.0" else tx
   else if tag == "bool" then
     /* Always a string leaf (never a host bool — js_flat skips those). */
     if nth(e, 1) == "false" then "false" else "true"
