@@ -964,3 +964,48 @@ is fine (`z(config, :piece-generator)` succeeds). Next: verify whether the
 vector tail is missing (`BV b.Ra b.tail`) or `E`/ArraySeq over the Yac listbuf
 returns one 0. Fixing this gives `:piece-generator`, so the `next-piece`
 multimethod can dispatch.
+
+---
+
+## 2026-12-08: for-in/for-of `var` hoisting clobbered the CLJS core
+
+Root cause of the missing `:piece-generator`:
+
+Pixi's `Shader` constructor contains
+
+```js
+for (var E in x) { ... }
+...
+E = 0;
+for (var H in y) { ... }
+```
+
+`for (var E in x)` was parsed as `["forin", "E", obj, body]` without the
+declaration kind, and `js_collect_vars` only collected the loop body. `E`
+therefore resolved to the **script-global** `E`, which in this bundle is the
+ClojureScript `ArraySeq` constructor. Setting `E = 0` overwrote that
+constructor; `W.da()` then built a seq without `Ea`/`Xa`, so `select-keys`
+saw a single `0` instead of the eight keyword keys. The game state lost
+`:piece-generator`, and the `next-piece` multimethod had no dispatch value.
+
+Minimal repro (now `R number function 42`):
+
+```js
+function E(){ this.x = 1; }
+E.prototype.foo = function(){ return 42; };
+function f(o) {
+  for (var E in o) { }
+  E = 0;
+  return typeof E;
+}
+console.log(f({a:1}), typeof E, new E().foo());
+```
+
+Fix:
+
+- `for (var k in/of ...)` keeps its declaration kind in the AST;
+- `js_collect_vars` hoists the `var` loop binding to the function scope;
+- the loop assigns that existing box (`let`/`const` still get per-loop boxes).
+
+This is also a Test262-relevant scope rule; regressions `forin_var_hoist`,
+`forof_var_hoist`, `vector_seq_loop` were added to `lang_js_switch`.
