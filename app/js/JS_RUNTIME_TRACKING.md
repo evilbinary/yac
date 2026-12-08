@@ -1023,3 +1023,7 @@ This is also a Test262-relevant scope rule; regressions `forin_var_hoist`,
   receiver and never set `renderGroup.root`; every frame failed at
   `renderGroup.localTransform` / `collectRenderablesWithEffects` and the
   canvas stayed black. Plain `f?.(args)` keeps the old path.
+  Arguments must also be evaluated before `_js_this` is switched to the
+  receiver: `f.on?.("change", this.onResourceChange, this)` read the handler
+  from the resource instead of the BindGroup and EventEmitter.on threw
+  "The listener must be a function". Regression `optcall_arg_this`.
