@@ -25,8 +25,9 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_urlC, _js_st_cib, js_browser_stub, js_browser_boot,
   js_browser_canvas
 import data.fmap { fmap_new, fmap_get, fmap_put }
-import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_screenshot }
+import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_screenshot, yui_window_size }
 import os.env { get as env_get }
+import text.str { trim, find }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
 import lang.jsrt { _js_ctor_proto, _js_set }
 import lang.object { obj_this as _js_this }
@@ -502,35 +503,301 @@ let _dom_pump(_) =
   let _ = _dom_ensure(0) in
   if _dom_ok(0) then yui_bridge_pump(0) else 0
 
-/* Attach/detach a child in yui (ids come from the node objects).
- * A canvas is not a YUI layer: the attach hook marks it visible and the render
- * loop presents its framebuffer on top of the YUI frame. */
+/* ---- minimal CSS for the DOM bridge ------------------------------------
+ * The app injects rules through CSSStyleSheet.insertRule / style text. Parse
+ * the small subset the menu uses (color, font-size, padding, text-align) so
+ * YUI layers get real sizes instead of YUI's equal-height vertical layout. */
+let _css_rules = box_new()
+let _ = box_set(_css_rules, list_new())
+
+let _css_find(s, i, ch) =
+  let n = str_len(s) in
+  let rec(j) =
+    if j >= n then 0 - 1
+    else if str_slice(s, j, 1) == ch then j
+    else rec(j + 1) in
+  rec(i)
+
+let _css_split(s, sep) =
+  let n = str_len(s) in
+  let rec(i, start, acc) =
+    if i >= n then list_rev(cons(str_slice(s, start, n - start), acc))
+    else if str_slice(s, i, 1) == sep then
+      rec(i + 1, i + 1, cons(str_slice(s, start, i - start), acc))
+    else rec(i + 1, start, acc) in
+  rec(0, 0, [])
+
+let _css_words(s) =
+  let xs = _css_split(s, " ") in
+  let n = len(xs) in
+  let out = list_new() in
+  let rec(i) =
+    if i >= n then out
+    else if trim(nth(xs, i)) == "" then rec(i + 1)
+    else (let _ = list_push(out, trim(nth(xs, i))) in rec(i + 1)) in
+  rec(0)
+
+let _css_num(s, i, acc) =
+  let n = str_len(s) in
+  if i >= n then acc
+  else
+    let c = str_ref(s, i) in
+    if c >= 48 and c <= 57 then _css_num(s, i + 1, acc * 10 + (c - 48))
+    else acc
+
+let _css_px(v) =
+  if v == 0 or v == "" then 0
+  else
+    let n = str_len(v) in
+    if str_slice(v, n - 1, 1) == "%" then 0 else _css_num(v, 0, 0)
+
+let _css_props(body) =
+  let parts = _css_split(body, ";") in
+  let out = fmap_new(0) in
+  let n = len(parts) in
+  let rec(i) =
+    if i >= n then out
+    else
+      (let part = trim(nth(parts, i)) in
+       (let c = _css_find(part, 0, ":") in
+        (if c < 0 then rec(i + 1)
+         else
+           (let k = trim(str_slice(part, 0, c)) in
+            (let v = trim(str_slice(part, c + 1, str_len(part) - c - 1)) in
+             (let _ = if k == "" then 0 else fmap_put(out, k, v) in rec(i + 1))))))) in
+  rec(0)
+
+let _css_add_sel(sel, props) =
+  let xs = _css_split(sel, ",") in
+  let n = len(xs) in
+  let rec(i) =
+    if i >= n then 0
+    else
+      (let s = trim(nth(xs, i)) in
+       (let _ = if s == "" then 0 else list_push(box_get(_css_rules), [s, props]) in
+        rec(i + 1))) in
+  rec(0)
+
+let _css_parse(s) =
+  let n = str_len(s) in
+  let rec(i) =
+    if i >= n then 0
+    else
+      (let b = _css_find(s, i, "{") in
+       (if b < 0 then 0
+        else
+          (let e = _css_find(s, b + 1, "}") in
+           (let e2 = if e < 0 then n else e in
+            (let sel = trim(str_slice(s, i, b - i)) in
+             (let body = str_slice(s, b + 1, e2 - b - 1) in
+              (let _ = if sel == "" or str_slice(sel, 0, 1) == "@" then 0
+                       else _css_add_sel(sel, _css_props(body)) in
+               rec(if e < 0 then n else e + 1)))))))) in
+  rec(0)
+
+let _css_class_has(cls, c) =
+  let xs = _css_words(cls) in
+  let n = len(xs) in
+  let rec(i) = if i >= n then false else if nth(xs, i) == c then true else rec(i + 1) in
+  rec(0)
+
+let _css_match(sel, f) =
+  if sel == "*" then true
+  else
+    let c0 = str_slice(sel, 0, 1) in
+    if c0 == "#" then
+      sel == str_cat("#", _dom_strval(fmap_get(f, "id")))
+    else if c0 == "." then
+      let c = str_slice(sel, 1, str_len(sel) - 1) in
+      if find(c, "hover") >= 0 then false
+      else _css_class_has(_dom_strval(fmap_get(f, "class")), c)
+    else sel == _dom_strval(fmap_get(f, "$tag"))
+
+let _css_get(st, k) =
+  let v = fmap_get(st, k) in
+  if kind(v) == 3 then v else ""
+
+let _css_copy(st, out, k) =
+  let v = fmap_get(st, k) in
+  if kind(v) == 3 then (let _ = fmap_put(out, k, v) in 0) else 0
+
+let _css_merge(rs, f, out) =
+  let n = len(rs) in
+  let rec(i) =
+    if i >= n then 0
+    else
+      (let r = nth(rs, i) in
+       (let _ =
+          if _css_match(nth(r, 0), f) then
+            (let p = nth(r, 1) in
+             (let _ = _css_copy(p, out, "color") in
+              (let _ = _css_copy(p, out, "font-size") in
+               (let _ = _css_copy(p, out, "padding") in
+                (let _ = _css_copy(p, out, "padding-top") in
+                 (let _ = _css_copy(p, out, "padding-bottom") in
+                  (let _ = _css_copy(p, out, "padding-left") in
+                   (let _ = _css_copy(p, out, "padding-right") in
+                    (let _ = _css_copy(p, out, "text-align") in
+                     _css_copy(p, out, "width"))))))))))
+          else 0 in
+        rec(i + 1))) in
+  rec(0)
+
+let _dom_style(f, ps) =
+  let out = fmap_new(0) in
+  let _ =
+    if ps == 0 then 0
+    else
+      (let v = fmap_get(ps, "color") in
+       (let _ = if kind(v) == 3 then fmap_put(out, "color", v) else 0 in
+        (let v = fmap_get(ps, "font-size") in
+         (let _ = if kind(v) == 3 then fmap_put(out, "font-size", v) else 0 in
+          (let v = fmap_get(ps, "text-align") in
+           if kind(v) == 3 then fmap_put(out, "text-align", v) else 0))))) in
+  let _ = _css_merge(box_get(_css_rules), f, out) in
+  let st = fmap_get(f, "style") in
+  let _ =
+    if st == 0 then 0
+    else
+      (let m = nth(st, 1) in
+       (let _ = _css_copy(m, out, "color") in
+        (let _ = _css_copy(m, out, "font-size") in
+         (let _ = _css_copy(m, out, "fontSize") in
+          (let _ = _css_copy(m, out, "padding") in
+           (let _ = _css_copy(m, out, "paddingTop") in
+            (let _ = _css_copy(m, out, "paddingBottom") in
+             (let _ = _css_copy(m, out, "paddingLeft") in
+              (let _ = _css_copy(m, out, "paddingRight") in
+               (let _ = _css_copy(m, out, "text-align") in
+                _css_copy(m, out, "textAlign"))))))))))) in
+  let _ =
+    if _css_get(out, "font-size") == "" and _css_get(out, "fontSize") != "" then
+      fmap_put(out, "font-size", _css_get(out, "fontSize"))
+    else 0 in
+  let _ =
+    if _css_get(out, "text-align") == "" and _css_get(out, "textAlign") != "" then
+      fmap_put(out, "text-align", _css_get(out, "textAlign"))
+    else 0 in
+  out
+
+let _css_fs(st) =
+  let v = _css_get(st, "font-size") in
+  if v == "" then 16
+  else (let n = _css_num(v, 0, 0) in if n < 8 then 16 else n)
+
+let _css_hex(v) =
+  if v == "" then "#222222"
+  else
+    let n = str_len(v) in
+    if str_slice(v, 0, 1) == "#" and n == 4 then
+      let r = str_slice(v, 1, 1) in
+      let g = str_slice(v, 2, 1) in
+      let b = str_slice(v, 3, 1) in
+      str_cat("#", str_cat(r, str_cat(r, str_cat(g, str_cat(g, str_cat(b, b))))))
+    else if str_slice(v, 0, 1) == "#" and n == 7 then v
+    else "#222222"
+
+let _css_pad(st) =
+  let xs = _css_words(_css_get(st, "padding")) in
+  let n = len(xs) in
+  let a = if n > 0 then _css_px(nth(xs, 0)) else 0 in
+  let b = if n > 1 then _css_px(nth(xs, 1)) else a in
+  let c = if n > 2 then _css_px(nth(xs, 2)) else a in
+  let d = if n > 3 then _css_px(nth(xs, 3)) else b in
+  let t = _css_px(_css_get(st, "padding-top")) in
+  let bt = _css_px(_css_get(st, "padding-bottom")) in
+  let l = _css_px(_css_get(st, "padding-left")) in
+  let r = _css_px(_css_get(st, "padding-right")) in
+  [if t > 0 then t else a, if r > 0 then r else b,
+   if bt > 0 then bt else c, if l > 0 then l else d]
+
+let _dom_win(_) =
+  let v = yui_window_size(0) in
+  let w = bshr(v, 16) in
+  let h = band(v, 65535) in
+  if w <= 0 or h <= 0 then [1024, 768] else [w, h]
+
+let _dom_has_kid_tag(f, tg) =
+  let kids = fmap_get(f, "$kids") in
+  let n = len(kids) in
+  let rec(i) =
+    if i >= n then false
+    else if fmap_get(nth(nth(kids, i), 1), "$tag") == tg then true
+    else rec(i + 1) in
+  rec(0)
+
+let _dom_attach_size(c) =
+  let f = nth(c, 1) in
+  let tag = fmap_get(f, "$tag") in
+  let win = _dom_win(0) in
+  let ww = nth(win, 0) in
+  let wh = nth(win, 1) in
+  if _dom_strval(fmap_get(f, "id")) == "app" then [ww, wh]
+  else if tag == "#text" then
+    let p = fmap_get(f, "$parent") in
+    let st = if kind(p) == 0 then _dom_style(f, 0) else _dom_style(nth(p, 1), 0) in
+    let fs = _css_fs(st) in
+    let color = if _css_get(st, "color") == "" then "#222222" else _css_hex(_css_get(st, "color")) in
+    let _ = fmap_put(f, "$lcolor", color) in
+    let _ = fmap_put(f, "$lfs", fs) in
+    [str_len(_dom_textval(fmap_get(f, "$text"))) * fs + 8, fs + 6]
+  else
+    let st = _dom_style(f, 0) in
+    let fs = _css_fs(st) in
+    let kids = fmap_get(f, "$kids") in
+    let nk = len(kids) in
+    if _dom_textval(fmap_get(f, "$text")) != "" then
+      let color = if _css_get(st, "color") == "" then "#222222" else _css_hex(_css_get(st, "color")) in
+      let _ = fmap_put(f, "$lcolor", color) in
+      let _ = fmap_put(f, "$lfs", fs) in
+      [str_len(_dom_textval(fmap_get(f, "$text"))) * fs + 8, fs + 6]
+    else if _dom_has_kid_tag(f, "#text") then
+      [if nk * fs + 32 > 200 then nk * fs + 32 else 200, fs + 48]
+    else if nk > 0 then [200, nk * 72]
+    else [16, 16]
+
 let _dom_attach_yui(pid, cid, c) =
   if not _dom_ok(0) then 0
   else if pid == 0 or cid == 0 then 0
   else
-    (let q = str_chr(34) in
-     (let txt = _dom_json_esc(_dom_textval(fmap_get(nth(c, 1), "$text"))) in
-      /* A layer with rect 0 is culled, so text nodes carry an explicit
-       * "size": yui does not measure a Label on create. Width is estimated
-       * from the character count (~0.6em per glyph). */
-      (let wpx = str_len(txt) * 11 + 16 in
-       (let parts =
-          if txt != "" then
-            ["{", q, "type", q, ":", q, "Label", q, ",", q, "id", q, ":", q, cid, q, ",",
-             q, "text", q, ":", q, txt, q, ",",
-             q, "size", q, ":", "[", int_to_str(wpx), ",", "28", "]", ",",
-             q, "style", q, ":", "{", q, "color", q, ":", q, "#222222", q, ",",
-             q, "fontSize", q, ":", "18", "}", "}"]
-          else ["{", q, "type", q, ":", q, "View", q, ",", q, "id", q, ":", q, cid, q, "}"] in
-        (let n = len(parts) in
-         (let rec(i, acc) = if i >= n then acc else rec(i + 1, str_cat(acc, nth(parts, i))) in
-          (let j = rec(0, "") in
-           (let _ = if env_get("YAC_DEBUG_DOM") != 0 then
-             print(str_cat("YUIAT ", str_cat(pid, str_cat(" <- ", str_cat(cid, str_cat(" ", str_cat(fmap_get(nth(c, 1), "$tag"), str_cat(" txt=", txt)))))))) else 0 in
-           (let r = yui_bridge_create(pid, j) in
-            (let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("YUIR ", int_to_str(r))) else 0 in
-            (let _ = _dom_pump(0) in r)))))))))))
+    let q = str_chr(34) in
+    let f = nth(c, 1) in
+    let tag = fmap_get(f, "$tag") in
+    if tag == "style" or tag == "script" then 0
+    else
+      let sz = _dom_attach_size(c) in
+      let txt = _dom_json_esc(_dom_textval(fmap_get(f, "$text"))) in
+      let w2 = nth(sz, 0) in
+      let h2 = nth(sz, 1) in
+      let color = _dom_strval(fmap_get(f, "$lcolor")) in
+      let color2 = if color == "" then "#222222" else color in
+      let fs = fmap_get(f, "$lfs") in
+      let fs2 = if fs == 0 then 24 else fs in
+      let is_app = _dom_strval(fmap_get(f, "id")) == "app" in
+      let lay =
+        if is_app then [q, "type", q, ":", q, "center", q]
+        else [q, "type", q, ":", q, "vertical", q, ",",
+              q, "align", q, ":", q, "center", q] in
+      let parts =
+        if txt != "" then
+          ["{", q, "type", q, ":", q, "Label", q, ",", q, "id", q, ":", q, cid, q, ",",
+           q, "text", q, ":", q, txt, q, ",",
+           q, "size", q, ":", "[", int_to_str(w2), ",", int_to_str(h2), "]", ",",
+           q, "style", q, ":", "{", q, "color", q, ":", q, color2, q, ",",
+           q, "fontSize", q, ":", int_to_str(fs2), "}", "}"]
+        else
+          append(["{", q, "type", q, ":", q, "View", q, ",", q, "id", q, ":", q, cid, q, ",",
+                  q, "size", q, ":", "[", int_to_str(w2), ",", int_to_str(h2), "]", ",",
+                  q, "layout", q, ":", "{"],
+                 append(lay, ["}", "}"])) in
+      let n = len(parts) in
+      let rec(i, acc) = if i >= n then acc else rec(i + 1, str_cat(acc, nth(parts, i))) in
+      let j = rec(0, "") in
+      let _ = if env_get("YAC_DEBUG_DOM") != 0 then
+        print(str_cat("YUIAT ", str_cat(pid, str_cat(" <- ", str_cat(cid, str_cat(" ", str_cat(tag, str_cat(" txt=", txt)))))))) else 0 in
+      let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("YUIR ", j)) else 0 in
+      let _ = _dom_pump(0) in
+      yui_bridge_create(pid, j)
 
 /* Clear layer markers for a detached subtree; re-attaching recreates it. */
 let _dom_ylayer_clear(n) =
@@ -673,11 +940,36 @@ let _dom_append(o, c) =
   let _ = if fv == 0 then (_dom_attach(o, c)) else 0 in
   c
 
+/* `textContent = "..."` replaces an element's children (with one text node,
+ * or none for ""). React clears a container this way; the old implementation
+ * only stored $text, so stale menu items survived a screen switch. */
+let _dom_clear_kids(o) =
+  let ks = fmap_get(nth(o, 1), "$kids") in
+  let n = len(ks) in
+  let rec(i) =
+    if i >= n then 0
+    else
+      (let c = nth(ks, i) in
+       (let _ = _dom_detach(o, c) in
+        (let _ = fmap_put(nth(c, 1), "$parent", 0) in rec(i + 1)))) in
+  let _ = rec(0) in
+  fmap_put(nth(o, 1), "$kids", list_new())
+
 let _dom_set_text(o, v) =
-  let _ = fmap_put(nth(o, 1), "$text", v) in
-  let id = fmap_get(nth(o, 1), "$id") in
-  let _ = if _dom_ok(0) and id != 0 and fmap_get(nth(o, 1), "$ylayer") == 1 then yui_bridge_put_text(id, _dom_textval(v)) else 0 in
-  let _ = _dom_pump(0) in 0
+  let f = nth(o, 1) in
+  let tag = fmap_get(f, "$tag") in
+  if tag == "#text" or tag == "#comment" then
+    (let _ = fmap_put(f, "$text", v) in
+     (let id = fmap_get(f, "$id") in
+      (let _ = if _dom_ok(0) and id != 0 and fmap_get(f, "$ylayer") == 1 then yui_bridge_put_text(id, _dom_textval(v)) else 0 in
+       (let _ = _dom_pump(0) in 0))))
+  else
+    (let _ = _dom_clear_kids(o) in
+     (let _ = fmap_put(f, "$text", v) in
+      (let _ = if tag == "style" then _css_parse(_dom_textval(v)) else 0 in
+       (let id = fmap_get(f, "$id") in
+        (let _ = if _dom_ok(0) and id != 0 and fmap_get(f, "$ylayer") == 1 then yui_bridge_put_text(id, _dom_textval(v)) else 0 in
+         (let _ = _dom_pump(0) in 0))))))
 
 let _dom_node(tag, id) =
   let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("NODE ", tag)) else 0 in
@@ -739,16 +1031,18 @@ let _dom_node(tag, id) =
            (let _ = _dom_detach(o, old) in
             (let _ = _dom_attach(o, nw) in nw)))))))))) in
   let _ = fmap_put(nth(o, 1), "removeChild", fun(c) ->
-    (let _ = fmap_put(nth(o, 1), "$kids", _dom_drop(fmap_get(nth(o, 1), "$kids"), c)) in
-     (let _ = _dom_detach(o, c) in
-      (let _ = fmap_put(nth(c, 1), "$parent", 0) in 0)))) in
+    (let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("REMCHILD ", str_cat(_dom_dbg_node(o), str_cat(" <- ", _dom_dbg_node(c))))) else 0 in
+     (let _ = fmap_put(nth(o, 1), "$kids", _dom_drop(fmap_get(nth(o, 1), "$kids"), c)) in
+      (let _ = _dom_detach(o, c) in
+       (let _ = fmap_put(nth(c, 1), "$parent", 0) in 0))))) in
   let _ = fmap_put(nth(o, 1), "remove", fun(_) ->
-    (let p = fmap_get(nth(o, 1), "$parent") in
+    (let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("REMOVE ", _dom_dbg_node(o))) else 0 in
+     (let p = fmap_get(nth(o, 1), "$parent") in
      if p == 0 then 0
      else
        (let _ = fmap_put(nth(p, 1), "$kids", _dom_drop(fmap_get(nth(p, 1), "$kids"), o)) in
         (let _ = _dom_detach(p, o) in
-         (let _ = fmap_put(nth(o, 1), "$parent", 0) in 0))))) in
+         (let _ = fmap_put(nth(o, 1), "$parent", 0) in 0)))))) in
   let _ = fmap_put(nth(o, 1), "setAttribute", fun(k, v) -> (let _ = fmap_put(nth(o, 1), k, v) in 0)) in
   let _ = fmap_put(nth(o, 1), "getAttribute", fun(k) -> fmap_get(nth(o, 1), k)) in
   let _ = fmap_put(nth(o, 1), "contains", fun(c) -> _dom_contains(o, c)) in
@@ -871,7 +1165,7 @@ let _ = box_set(_browser_ev, fmap_new(0))
 let _browser_fn = box_new()
 let _ = box_set(_browser_fn, 0)
 let _browser_fire = box_new()
-let _ = box_set(_browser_fire, 90)
+let _ = box_set(_browser_fire, 200)
 let _browser_keyleft = box_new()
 let _ = box_set(_browser_keyleft, 0)
 
@@ -1345,7 +1639,7 @@ let _browser_create_element(tag) =
   else
     let o = _dom_node(tag, _dom_seqnext(0)) in
     if tag == "style" then
-      (let _ = fmap_put(nth(o, 1), "insertRule", fun(...a) -> 0) in
+      (let _ = fmap_put(nth(o, 1), "insertRule", fun(rule, idx) -> (let _ = _css_parse(rule) in 0)) in
        (let _ = fmap_put(nth(o, 1), "deleteRule", fun(...a) -> 0) in
         (let _ = fmap_put(nth(o, 1), "cssRules", list_new()) in
          (let _ = fmap_put(nth(o, 1), "sheet", o) in

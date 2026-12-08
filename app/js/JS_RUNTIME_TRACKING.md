@@ -768,3 +768,41 @@ YUI_HEADLESS=1 YUI_AUTO_FRAMES=200 YAC_AUTO_KEY=Enter YAC_AUTO_N=2 \
   YAC_YUI_SHOT=build/test_tmp/menu.bmp \
   ./build/test_tmp/main_gen61.exe
 ```
+
+---
+
+## 2026-12-08: YUI menu layout (minimal CSS subset)
+
+The first menu capture was centered incorrectly: YUI's default vertical layout
+gave every child an equal share of the parent height, and the CSS injected by
+`jp` (via `CSSStyleSheet.insertRule`) was discarded.
+
+Implemented in `app/js/browser.yac`:
+
+- CSS capture: `insertRule` and `<style>.textContent` feed a small rule list.
+- Matching/merge: `#id`, `.class`, tag, `*`; properties `color`, `font-size`,
+  `padding` and `text-align`. `*-hover-class` rules are skipped because the
+  headless menu has no real pointer hover (the app state marks one item as
+  hovered, which made it white-on-white).
+- Sizing:
+  - `#app` = window size, YUI `layout: center`.
+  - A menu container = `200 x (children * 72)`, YUI `layout: vertical, align:
+    center`.
+  - A menu item = `200 x 72`, YUI `layout: center`.
+  - Text = `len * font-size + 8` wide, `font-size + 6` high; color/font-size
+    come from the parent's matching class rules.
+- `<style>` / `<script>` DOM subtrees are not mirrored into YUI layers.
+
+Result: `build/test_tmp/menu_styled.bmp` shows the three main-menu items
+centered, gray, 24px, with 72px rows.
+
+### Remaining menu mismatch
+
+- The reference screenshot is the **submenu** (马拉松/经典/自定义/返回). Switching
+  screens still leaves the previous menu's DOM nodes in place: React never calls
+  `removeChild`, and the screen div's current fiber has one Fragment child while
+  the DOM keeps the old three items. The main menu alone renders correctly.
+- `YAC_AUTO_KEY` timing is app-boot dependent; the Enter injection does not
+  always reach `qs` after the async boot. The screenshot hook is deterministic,
+  the key injection still needs a post-boot "listener registered" handshake.
+- Pixi asset loading still fails with `Path must be a string. Received 0`.
