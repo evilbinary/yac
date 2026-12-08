@@ -12,7 +12,7 @@ export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite
   js_obj_values, js_obj_assign2, js_keys_of
 import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
-import lang.jsrt { _js_iter, _js_str, js_promise_proto_set }
+import lang.jsrt { _js_iter, _js_str, _js_fnum, js_promise_proto_set }
 import lang.object { obj_this as _js_this }
 import text.re { re_exec, re_exec_from, re_test, re_has }
 
@@ -36,9 +36,14 @@ let js_parse_int_radix(s, radix) =
       let d = js_num_digit(str_ref(s, i)) in
       if d < base then rec(i + 1, acc * base + d)
       else acc in
-  if n > 0 then
-    if str_ref(s, 0) == 45 then 0 - rec(1, 0) else rec(0, 0)
-  else 0
+  let r =
+    if n > 0 then
+      if str_ref(s, 0) == 45 then 0 - rec(1, 0) else rec(0, 0)
+    else 0 in
+  /* JS numbers are floats. A parsed 0 must stay a real numeric zero, not the
+   * runtime's integer-0 undefined marker (`parseInt("00",16) === undefined`
+   * was true, which made Pixi's Color reject #000000). */
+  _js_fnum(r)
 let js_parse_int(s) = js_parse_int_radix(s, 10)
 
 /* Float parse falls back to the integer parser (integers are the supported
@@ -521,7 +526,7 @@ let js_native(obj, m, args) =
      else if m == "setPrototypeOf" then
        (let o = nth(args, 0) in (let _ = fmap_put(nth(o, 1), "__proto__", nth(args, 1)) in o))
      else js_missing("Object", m))
-  else if obj == "Math" then js_math(m, args)
+  else if obj == "Math" then _js_fnum(js_math(m, args))
   else if obj == "Number" then
     (if m == "isNaN" then js_num_is_nan(nth(args, 0))
      else if m == "isFinite" then js_num_is_finite(nth(args, 0))

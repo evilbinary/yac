@@ -152,11 +152,12 @@ let _js_fnum(v) = if kind(v) == 0 and v == 0 then 0.0 else v
 /* JS bit ops coerce through ToInt32; yac's bshl/bor return garbage for
  * floats (Color._refreshInt got a heap pointer from 1.0 * 255 << 16). */
 let _js_bi(v) = if kind(v) == 7 then ftoi(v) else v
-let _js_band(a, b) = band(_js_bi(a), _js_bi(b))
-let _js_bor(a, b) = bor(_js_bi(a), _js_bi(b))
-let _js_bxor(a, b) = bxor(_js_bi(a), _js_bi(b))
-let _js_bshl(a, b) = bshl(_js_bi(a), _js_bi(b))
-let _js_bshr(a, b) = bshr(_js_bi(a), _js_bi(b))
+/* Bit results are JS numbers too: a zero bitmask is 0.0, not undefined. */
+let _js_band(a, b) = _js_fnum(band(_js_bi(a), _js_bi(b)))
+let _js_bor(a, b) = _js_fnum(bor(_js_bi(a), _js_bi(b)))
+let _js_bxor(a, b) = _js_fnum(bxor(_js_bi(a), _js_bi(b)))
+let _js_bshl(a, b) = _js_fnum(bshl(_js_bi(a), _js_bi(b)))
+let _js_bshr(a, b) = _js_fnum(bshr(_js_bi(a), _js_bi(b)))
 /* JS relational comparison never compares object pointers. A keyword/list
  * passed to `get`'s array fast path must not look like a numeric index. */
 let _js_rel_obj(v) = kind(v) == 2 or kind(v) == 5 or kind(v) == 6
@@ -848,7 +849,8 @@ let _js_setp(o, self, k0, x) =
 let _js_set(o, k, x) = _js_setp(o, o, k, x)
 /* -1 when k is not a numeric index string. */
 let _js_idx_num(k) =
-  if kind(k) != 3 then k
+  if kind(k) == 7 then ftoi(k)
+  else if kind(k) != 3 then k
   else (let n = str_len(k) in (let rec(i, acc) = if i >= n then acc else (let c = str_ref(k, i) in (if c >= 48 and c <= 57 then rec(i + 1, acc * 10 + (c - 48)) else (0 - 1))) in (let v = rec(0, 0) in if v < 0 then 0 - 1 else v)))
 let _js_idx_get(o, k) =
   let kk = _js_idx_num(k) in

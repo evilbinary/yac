@@ -2321,6 +2321,21 @@ let js_hoist_box =
   let _ = box_set(b, 0) in
   b
 
+/* Pre-created boxes for direct `let`/`const` declarations of function-body
+ * blocks, keyed by declaration AST identity. Function declarations hoisted
+ * before the declaration must see the same box the declaration assigns. */
+let js_lex_box =
+  let b = box_new() in
+  let _ = box_set(b, []) in
+  b
+let js_lex_find(s) =
+  let xs = box_get(js_lex_box) in
+  let n = len(xs) in
+  let rec(i) =
+    if i >= n then ""
+    else (let p = nth(xs, i) in (if nth(p, 0) == s then nth(p, 1) else rec(i + 1))) in
+  rec(0)
+
 let js_call_stmts(stmts, ctx, k, st) = (box_get(js_stmts_box))(stmts, ctx, k, st)
 
 /* js_emit_expr is defined after js_func_body (needed there for param default
@@ -2634,6 +2649,23 @@ let js_collect_vars(stmts) =
       rec(i + 1, acc2) in
   list_rev(rec(0, []))
 
+/* Direct `let`/`const` declarations of one block. They are in scope for the
+ * whole block (TDZ aside), including function declarations that appear before
+ * them: `function p(){ return h; } const h = new Map;`. Collect the nodes so
+ * the function body can pre-create their boxes. Only the direct level is
+ * included; nested blocks own their declarations. */
+let js_collect_lex_nodes(stmts) =
+  let n = len(stmts) in
+  let go(i, acc) =
+    if i >= n then list_rev(acc)
+    else
+      let s = nth(stmts, i) in
+      let tag = if len(s) == 0 then "" else nth(s, 0) in
+      if tag == "let" and nth(s, 1) != "var" then go(i + 1, cons(s, acc))
+      else if tag == "dlet" then go(i + 1, cons(s, acc))
+      else go(i + 1, acc) in
+  go(0, [])
+
 /* True when this body can `return` (not nested function bodies). */
 let js_has_ret(stmts) =
   let n = len(stmts) in
@@ -2782,8 +2814,26 @@ let js_func_body(ps0, body, ctx, st, mode) =
     rec(0, []) in
   let vbinds = map(fun(nm) -> [nm, js_fresh(st, js_mangle(nm))], vnames) in
   let fbinds = map(fun(nm) -> [nm, js_fresh(st, js_mangle(nm))], fnames) in
+  /* `let`/`const` names in this function-body block are visible to function
+   * declarations hoisted above them. Pre-create their boxes and tag the
+   * declaration node so its statement assigns that same box instead of
+   * creating a second one the hoisted function cannot see. */
+  let lexnodes = js_collect_lex_nodes(body) in
+  let lexbinds =
+    let n = len(lexnodes) in
+    let rec(i, acc) =
+      if i >= n then list_rev(acc)
+      else
+        let s = nth(lexnodes, i) in
+        let nm = if nth(s, 0) == "dlet" then "" else nth(s, 2) in
+        if nm == "" or js_lookup(allb, nm) != "" or js_in(vnames, nm) or js_lookup(acc, nm) != "" then rec(i + 1, acc)
+        else
+          let bx = js_fresh(st, js_mangle(nm)) in
+          let _ = box_set(js_lex_box, cons([s, bx], box_get(js_lex_box))) in
+          rec(i + 1, cons([nm, bx], acc)) in
+    rec(0, []) in
   let funcs0 = append(fnames, nth(ctx, 1)) in
-  let ctx3 = [append(fbinds, append(vbinds, append(allb, nth(ctx, 0)))), funcs0, retf2, retv2, nth(ctx, 4), 0] in
+  let ctx3 = [append(fbinds, append(vbinds, append(lexbinds, append(allb, nth(ctx, 0))))), funcs0, retf2, retv2, nth(ctx, 4), 0] in
   /* Methods take one list. Formals are nth/slice of that list, so a call
    * can spread or pass a rest tail without knowing the method's arity. */
   /* Methods now take POSITIONAL arguments like every other closure: the
@@ -2859,7 +2909,7 @@ let js_func_body(ps0, body, ctx, st, mode) =
       let sg = js_sig_of(ps) in
       if nth(sg, 1) == 1 then nth(sg, 0) + 1 else 0 in
   let hoist_vars(inner) =
-    let allh = append(fbinds, vbinds) in
+    let allh = append(lexbinds, append(fbinds, vbinds)) in
     let n = len(allh) in
     let rec(i, acc) =
       if i < 0 then acc
@@ -3393,11 +3443,18 @@ let js_emit_expr(e, ctx, st) =
     let op = nth(e, 1) in
     let l = nth(e, 2) in
     let r = nth(e, 3) in
+    /* Yac evaluates native call operands right-to-left; JS evaluates binary
+     * operands left-to-right. Bind both before emitting the operation so
+     * `f() + g()` calls f first. */
+    let seq2(ls, rs, f) =
+      let a = js_fresh(st, "bl") in
+      let b = js_fresh(st, "br") in
+      js_cat(["(let ", a, " = ", ls, " in (let ", b, " = ", rs, " in ", f(a, b), "))"]) in
     if op == "+" and (js_str_lit(l) or js_str_lit(r) or js_is_str_expr(l, nth(ctx, 4)) or js_is_str_expr(r, nth(ctx, 4))) then
       let _ = box_set(st_str(st), 1) in
       let ls = if js_str_lit(l) then js_emit_expr(l, ctx, st) else js_str_of(l, ctx, st) in
       let rs = if js_str_lit(r) then js_emit_expr(r, ctx, st) else js_str_of(r, ctx, st) in
-      js_cat(["str_cat(", ls, ", ", rs, ")"])
+      seq2(ls, rs, fun(a, b) -> js_cat(["str_cat(", a, ", ", b, ")"]))
     else
       let ls = js_emit_expr(l, ctx, st) in
       let rs = js_emit_expr(r, ctx, st) in
@@ -3429,31 +3486,31 @@ let js_emit_expr(e, ctx, st) =
         else if is_nullish(l) then
           let _ = box_set(st_lib(st), 1) in
           js_cat(["(let _ = ", ls, " in ", (if neg then "(not " else ""), "_js_undef(", rs, ")", (if neg then ")" else ""), ")"])
-        else if op == "===" then js_cat(["(", ls, " == ", rs, ")"])
-        else if op == "!==" then js_cat(["(not (", ls, " == ", rs, "))"])
-        else if op == "!=" then js_cat(["(not (", ls, " == ", rs, "))"])
-        else js_cat(["(", ls, " == ", rs, ")"])
+        else if op == "===" then seq2(ls, rs, fun(a, b) -> js_cat(["(", a, " == ", b, ")"]))
+        else if op == "!==" then seq2(ls, rs, fun(a, b) -> js_cat(["(not (", a, " == ", b, "))"]))
+        else if op == "!=" then seq2(ls, rs, fun(a, b) -> js_cat(["(not (", a, " == ", b, "))"]))
+        else seq2(ls, rs, fun(a, b) -> js_cat(["(", a, " == ", b, ")"]))
       else if op == "**" then (let _ = box_set(st_math(st), 1) in js_cat(["powf(", ls, ", ", rs, ")"]))
-      else if op == "&" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_band(", ls, ", ", rs, ")"]))
-      else if op == "|" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bor(", ls, ", ", rs, ")"]))
-      else if op == "^" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bxor(", ls, ", ", rs, ")"]))
-      else if op == "<<" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bshl(", ls, ", ", rs, ")"]))
-      else if op == ">>" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bshr(", ls, ", ", rs, ")"]))
-      else if op == ">>>" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bshr(", ls, ", ", rs, ")"]))
+      else if op == "&" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_band(", a, ", ", b, ")"])))
+      else if op == "|" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_bor(", a, ", ", b, ")"])))
+      else if op == "^" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_bxor(", a, ", ", b, ")"])))
+      else if op == "<<" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_bshl(", a, ", ", b, ")"])))
+      else if op == ">>" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_bshr(", a, ", ", b, ")"])))
+      else if op == ">>>" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_bshr(", a, ", ", b, ")"])))
       else if op == "!=" then js_cat(["(not (", ls, " == ", rs, "))"])
-      else if op == "<" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_lt(", ls, ", ", rs, ")"]))
-      else if op == "<=" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_le(", ls, ", ", rs, ")"]))
-      else if op == ">" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_gt(", ls, ", ", rs, ")"]))
-      else if op == ">=" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_ge(", ls, ", ", rs, ")"]))
+      else if op == "<" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_lt(", a, ", ", b, ")"])))
+      else if op == "<=" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_le(", a, ", ", b, ")"])))
+      else if op == ">" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_gt(", a, ", ", b, ")"])))
+      else if op == ">=" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_ge(", a, ", ", b, ")"])))
       else if op == "in" then
         let _ = box_set(st_obj(st), 1) in
-        js_cat(["_js_get(", rs, ", ", ls, ") != 0"])
+        seq2(ls, rs, fun(k, o) -> js_cat(["_js_get(", o, ", ", k, ") != 0"]))
       else if op == "instanceof" then
         (let _ = box_set(st_lib(st), 1) in
          if nth(r, 0) == "id" and nth(r, 1) == "Array" then js_cat(["_js_is_array(", ls, ")"])
-         else js_cat(["_js_instanceof(", ls, ", ", rs, ")"]))
-      else if op == "/" then js_cat(["(1.0 * ", ls, " / ", rs, ")"])
-      else js_cat(["(", ls, " ", op, " ", rs, ")"])
+         else seq2(ls, rs, fun(a, b) -> js_cat(["_js_instanceof(", a, ", ", b, ")"])))
+      else if op == "/" then seq2(ls, rs, fun(a, b) -> js_cat(["(1.0 * ", a, " / ", b, ")"]))
+      else seq2(ls, rs, fun(a, b) -> js_cat(["(", a, " ", op, " ", b, ")"]))
   else
   /* Destructure / call helpers only for the remaining tags. */
   let dest(pat, ae) =
@@ -3984,11 +4041,21 @@ let js_emit_expr(e, ctx, st) =
       else if len(args) == 0 then "print(\"\")"
       else if len(args) == 1 then js_cat(["print(", js_str_of(nth(args, 0), ctx, st), ")"])
       else
-        /* Multi-arg: space-joined via the _js_str / _js_bool helpers. */
-        let go(i) =
-          if i == len(args) - 1 then js_str_of(nth(args, i), ctx, st)
-          else js_cat(["str_cat(", js_str_of(nth(args, i), ctx, st), ", str_cat(\" \", ", go(i + 1), "))"]) in
-        js_cat(["print(", go(0), ")"])
+        /* Multi-arg: evaluate and stringify each argument left-to-right.
+         * Yac native calls evaluate their operands right-to-left, so the old
+         * nested str_cat printed `console.log(a(), b())` as b() then a(). */
+        let n = len(args) in
+        let names(i, acc) =
+          if i >= n then list_rev(acc)
+          else names(i + 1, cons(js_fresh(st, "cs"), acc)) in
+        let ns = names(0, []) in
+        let body(i) =
+          if i == n - 1 then nth(ns, i)
+          else js_cat(["str_cat(", nth(ns, i), ", str_cat(\" \", ", body(i + 1), "))"]) in
+        let wrap(i) =
+          if i >= n then js_cat(["print(", body(0), ")"])
+          else js_cat(["(let ", nth(ns, i), " = ", js_str_of(nth(args, i), ctx, st), " in ", wrap(i + 1), ")"]) in
+        wrap(0)
     else if ctag == "mem" then mcall(callee, args)
     else if ctag == "id" and nth(callee, 1) == "String" then
       if len(args) == 0 then "\"\"" else js_str_of(nth(args, 0), ctx, st)
@@ -4561,17 +4628,29 @@ let js_emit_stmts(stmts, ctx, k, st) =
         let topg = top != 0 and prev == "" in
         let _ = if topg then js_note_global(nm) else 0 in
         let _ = if topg then js_note_def(nm) else 0 in
-        let hoisted = (kw == "var" and prev != "") or topg in
+        /* A direct function-body `let`/`const` already has its box emitted by
+         * hoist_vars, so this statement is an assignment, not a re-binding. */
+        let lm = js_lex_find(s) in
+        let hoisted = lm != "" or (kw == "var" and prev != "") or topg in
         let m =
-          if topg then js_mangle(nm)
+          if lm != "" then lm
+          else if topg then js_mangle(nm)
           else if hoisted then prev
           else if reuse == nm and prev != "" then prev
           else js_fresh(st, js_mangle(nm)) in
         let init = nth(s, 3) in
-        let ie = js_emit_expr(init, [vars2, funcs2, retf, retv, strs2, brk2], st) in
+        /* `const p = class { m(){ p } }` / `const f = function(){ f() }`:
+         * the initializer closes over the binding being defined. JS reads it
+         * at call time (after box_set), so let the initializer see the box;
+         * otherwise the class/function body's `p`/`f` resolves to a global 0. */
+        let ivars =
+          if nth(init, 0) == "classexpr" or nth(init, 0) == "funexpr" then
+            cons([nm, m], vars2)
+          else vars2 in
+        let ie = js_emit_expr(init, [ivars, funcs2, retf, retv, strs2, brk2], st) in
         let sg = if nth(init, 0) == "funexpr" then js_sig_of(nth(init, 2)) else 0 in
         let _ = if sg == 0 then 0 else js_arity_push(st, nm, nth(sg, 0), nth(sg, 1)) in
-        let vars3 = if hoisted then vars2 else cons([nm, m], vars2) in
+        let vars3 = if js_lookup(vars2, nm) == m then vars2 else cons([nm, m], vars2) in
         let strs3 = if js_is_str_expr(init, strs2) then cons(nm, strs2) else strs2 in
         let cont = go(rest, vars3, funcs2, strs3, brk2, k2, top) in
         let _ = if sg == 0 then 0 else js_arity_pop(st) in
