@@ -1027,3 +1027,27 @@ This is also a Test262-relevant scope rule; regressions `forin_var_hoist`,
   receiver: `f.on?.("change", this.onResourceChange, this)` read the handler
   from the resource instead of the BindGroup and EventEmitter.on threw
   "The listener must be a function". Regression `optcall_arg_this`.
+
+### Game start after the two fixes
+
+With `for (var k in ...)` hoisting and optional-method-call receiver/args
+fixed, `main_gen94` starts the game:
+
+- no `next-piece` multimethod error, so `:piece-generator` survives
+  `select-keys`;
+- no `renderGroup.localTransform` errors, so RenderGroup.root is initialized;
+- the canvas is now 800x600 and contains rendered pixels (previously pure
+  black/white), the YUI game screen shows its two `0` labels.
+
+Remaining render blocker: the Canvas renderer's batch pipe still logs
+
+```text
+obj.push<c[]> / obj.pop<c[]> receiver 0
+obj.setDataWithSize<l.indexBuffer> receiver 0
+obj.setDataWithSize<l.buffers[]> receiver kind=1
+```
+
+so a Batcher/Geometry has no buffers yet and the board is only partially
+drawn. Next: find which Batcher is constructed with an empty/undefined
+geometry (the `_availableBatchers`/CanvasPipes extension path) and fix it
+generically.
