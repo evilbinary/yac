@@ -12,7 +12,7 @@ package lang.jsrt
 export _js_unwrap, _js_undef, _js_fnum, _js_int, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat,
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
-  _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_str_split, _js_str_replace, _js_isnan, _js_iter,
+  _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter,
   _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
@@ -429,11 +429,7 @@ let _js_repl_call(b, m, off, s) =
 /* JS `+`: string concatenation when either operand is a string, numeric
  * addition otherwise. Dynamic function parameters have no static string
  * type, so they reach this helper (a raw yac `+` added a pointer). */
-let _js_add(a, b) =
-  let ka = kind(a) in
-  let kb = kind(b) in
-  if (ka == 0 or ka == 7) and (kb == 0 or kb == 7) then _js_fnum(a + b)
-  else str_cat(_js_str(a), _js_str(b))
+
 
 /* String.split: the separator may be a string (any length) or a RegExp.
  * ClojureScript's `parse-tag` splits class names with /-/; the old one-char
@@ -864,6 +860,43 @@ let _js_getp(o, self, k0) =
   else if kind(o) == 2 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" then (if k == "length" then len(o) else (if k == "toString" or k == "join" then fun(sep) -> _js_arr_tostr(o) else _js_arr_getp(o, k)))
   else _js_obj_getp(o, self, k)
 let _js_get(o, k) = _js_getp(o, o, k)
+
+/* ---- ToPrimitive / ToNumber (JS operators, not just numeric fast paths) --
+ * `{valueOf(){return 1}} + 1` is 2, `[] + 1` is "1", and `"2" * 3` is 6.
+ * Objects try valueOf, then toString; arrays stringify with commas. Built-in
+ * valueOf/toString live on the prototype chain, so _js_getp is enough. */
+let _js_is_objval(x) = kind(x) == 2 or kind(x) == 5 or kind(x) == 6
+let _js_prim_tostr(x) =
+  let tf = _js_getp(x, x, "toString") in
+  if tf == 0 then _js_str(x)
+  else (let t = _js_apply(tf, []) in if _js_is_objval(t) then _js_str(x) else t)
+let _js_prim_default(x) =
+  let vf = _js_getp(x, x, "valueOf") in
+  if vf == 0 then _js_prim_tostr(x)
+  else
+    let v = _js_apply(vf, []) in
+    if _js_is_objval(v) then _js_prim_tostr(x) else v
+let _js_prim(x) =
+  let k = kind(x) in
+  if k == 3 or k == 7 or k == 0 or k == 1 then x
+  else if k == 5 then _js_arr_tostr(x)
+  else if k == 2 and (len(x) == 0 or (nth(x, 0) != "$o" and nth(x, 0) != "$p" and nth(x, 0) != "$proxy" and nth(x, 0) != "$acc")) then _js_arr_tostr(x)
+  else _js_prim_default(x)
+let _js_prim_num(x) =
+  let p = _js_prim(x) in
+  if kind(p) == 3 then _js_fnum(_js_to_num(p))
+  else if kind(p) == 7 or kind(p) == 0 then p
+  else if kind(p) == 1 then 1
+  else 0.0 / 0.0
+let _js_add(a, b) =
+  let pa = _js_prim(a) in
+  let pb = _js_prim(b) in
+  if kind(pa) == 3 or kind(pb) == 3 then str_cat(_js_str(pa), _js_str(pb))
+  else _js_fnum(_js_prim_num(pa) + _js_prim_num(pb))
+let _js_sub(a, b) = let x = _js_prim_num(a) in let y = _js_prim_num(b) in _js_fnum(x - y)
+let _js_mul(a, b) = let x = _js_prim_num(a) in let y = _js_prim_num(b) in _js_fnum(x * y)
+let _js_mod(a, b) = let x = _js_prim_num(a) in let y = _js_prim_num(b) in _js_fnum(x % y)
+
 /* Truncating/growing assignment to `arr.length` (Pixi's ShapePath does
  * `shapePrimitives.length = 0` before rebuilding). */
 let _js_arr_setlen(a, n0) =
