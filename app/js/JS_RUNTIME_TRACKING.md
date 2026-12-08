@@ -1009,3 +1009,17 @@ Fix:
 
 This is also a Test262-relevant scope rule; regressions `forin_var_hoist`,
 `forof_var_hoist`, `vector_seq_loop` were added to `lang_js_switch`.
+
+### Two more standard-semantics fixes from the game
+
+- **`for (var k in/of ...)` hoisting** (`370ece6`): the loop binding was not
+  collected into the function scope, so a later `k = 0` wrote the script
+  global. In this bundle it overwrote the ClojureScript `ArraySeq`
+  constructor `E`, which broke `select-keys` and lost `:piece-generator`.
+  Minimal repro and regressions are in the commit/tests.
+- **`obj.m?.(args)` must bind `this = obj`** (`9aa381e`): optional method
+  calls were lowered as plain calls of the method value. Pixi's
+  `Pool.get` uses `f.init?.(p)`, so `RenderGroup.init` ran with the wrong
+  receiver and never set `renderGroup.root`; every frame failed at
+  `renderGroup.localTransform` / `collectRenderablesWithEffects` and the
+  canvas stayed black. Plain `f?.(args)` keeps the old path.
