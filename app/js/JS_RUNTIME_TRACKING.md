@@ -885,3 +885,34 @@ node methods on a stored `0`, and `(1-1) != null` is true.
 
 Regressions: `eval_order_args/bin/sub`, `lex_closure_*`,
 `lex_hoist_directive*`, `num_zero_defined/default/nullish/props`.
+
+---
+
+## 2026-12-08: ECMAScript Test262
+
+标准测试用官方 [Test262](https://github.com/tc39/test262)，不自己造“标准”。
+已提交 `tests/js262/run.mjs`（`make test-js262`），用官方 `assert.js`/`sta.js`
+harness 通过 `app/js/js.exe --run` 执行；暂不支持的 feature 会计入 skip，不计
+pass。Test262 稀疏检出在 `build/test262`（不入库）。
+
+抽样命令与结果（每目录 5 个）：
+
+```bash
+node tests/js262/run.mjs --root build/test262 --per-dir 5 --jobs 4
+# ran 129, passed 33, failed 96, skipped 42
+```
+
+主要标准缺口（按影响排序）：
+
+1. **ToPrimitive**：`{valueOf(){return 1}} + 1` 仍是字符串拼接；`-`/`*`
+   也没有先 `valueOf`/`toString`。这是运算符语义的通用缺口。
+2. **未声明变量读取**：`x + 1` 在 x 未声明时应抛 ReferenceError，当前当 0。
+   影响 10+ 个 language 测试。
+3. **Array/String 泛型方法**：`Array.prototype.map.call(arrayLike, ...)`、
+   `Object.prototype.toString` 的 brand 判断不完整，built-ins 大量失败。
+4. **typeof 静态折叠**：`typeof Math`、`typeof parseInt`、顶层 `typeof this`
+   返回 "number"。
+5. **switch fallthrough / try-catch** 仍有语义偏差。
+
+这些与 Pixi 启动问题同源：ToPrimitive/对象 brand/原型完整性决定库代码能否
+按标准跑通。后续每修一类，用 Test262 对应目录回归，而不是只加游戏特例。
