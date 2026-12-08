@@ -916,3 +916,20 @@ node tests/js262/run.mjs --root build/test262 --per-dir 5 --jobs 4
 
 这些与 Pixi 启动问题同源：ToPrimitive/对象 brand/原型完整性决定库代码能否
 按标准跑通。后续每修一类，用 Test262 对应目录回归，而不是只加游戏特例。
+
+### Test262 follow-up
+
+- `ToPrimitive` is implemented for `+ - * %`: objects try `valueOf` then
+  `toString`, arrays stringify with commas, and the string-concat fast path
+  only fires when the left side is definitely a string.
+- Top-level `var` inside `catch` now hoists to the script global (context
+  field 6 was dropped at every nested statement list).
+- The generated program prints `UNCAUGHT <value>` after the top level if an
+  exception is still pending. `THROW` is printed for every throw, including
+  caught ones, so the Test262 runner keys on `UNCAUGHT` instead.
+- `try` slice (12 tests): 6/12 -> 8/12. Remaining: ReferenceError for out-of-
+  scope catch parameters (`12.14-7`) and sloppy-mode global `this` when a
+  thrown function is called (`12.14-14/15/16`).
+- Addition slice: 6/29. Most remaining failures are the runtime's missing
+  undefined/wrapper-object model (`1 + undefined` is NaN, `new Number(1) + 1`
+  is 2) and ReferenceError for undeclared reads, not operator precedence.
