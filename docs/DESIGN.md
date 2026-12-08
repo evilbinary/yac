@@ -253,6 +253,46 @@ binop     ::= + | - | * | / | % | == | != | < | <= | > | >= | and | or
 - `callcc f`：`f` 是一元函数，收到一个**当前续延**（一个一等值）；调用 `throw k v` 即以 `v` 作为整个 `callcc` 表达式的结果跳回。
 - 顶层最后一条 `tail` 的结果就是程序退出值（CPS 侧对应 `halt`）。
 
+#### `let` 函数糖与递归
+
+`let f(ps) = e in e'` 是 `let f = fun(ps) -> e in e'` 的糖
+（`parser.yac` 的 `parse_let`）。函数绑定是递归的：body 内可以直接调用
+绑定名。
+
+**`rec` 不是关键字**，只是一个普通名字。这是最容易踩的坑：
+
+```yac
+/* 名为 rec、一个参数 i 的函数 */
+let rec(i) = if i >= n then i else rec(i + 1) in
+rec(0)
+
+/* 名为 rec、两个参数 g 和 i 的函数 */
+let rec(g, i) = ... in
+/* 这里 g 是参数，不是函数名；在 in 之后调用 g(0) 会报
+ * "unbound variable 'g'"。要调用递归函数请写 rec(...). */
+```
+
+命名递归本身完全支持，不要求名字叫 `rec`：
+
+```yac
+let g(i) = if i >= n then i else g(i + 1) in
+g(0)
+```
+
+规则：
+
+- `let name(p1, ..., pn) = body in rest` 定义函数 `name`；`p1..pn` 只在
+  `body` 中可见，`name` 在 `body` 和 `rest` 中都可见（因此 `let _ =
+  name(...) in ...` 是合法的）。
+- 没有独立的 `let rec` 特殊形式；`rec` 只是社区习惯用的绑定名。
+- 多个递归 helper 用不同名字顺序绑定：`let f... in let g... in ...`。
+  局部**互递归**没有直接语法；需要 box/thunk，或把绑定提到顶层（顶层
+  `let` 允许递归）。
+- 典型误写：`let rec(stylepass, i) = ... stylepass(i + 1) ...`——这里
+  `stylepass` 是 `rec` 的参数，调用它会得到 `unbound variable
+  'stylepass'`；应写成 `let stylepass(i) = ... stylepass(i + 1) ...`，或
+  保持 `rec(phase, i)` 并把 phase 作为参数。
+
 ### 3.3 包（语言层：`package` / `import` / `export`）
 
 > **权威见 `docs/ARCHITECTURE.md` §包与编译单元**（一包一文件、`import` 图、

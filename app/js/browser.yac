@@ -25,7 +25,7 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_urlC, _js_st_cib, js_browser_stub, js_browser_boot,
   js_browser_canvas
 import data.fmap { fmap_new, fmap_get, fmap_put }
-import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_screenshot, yui_window_size }
+import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_screenshot, yui_window_size, yui_update }
 import os.env { get as env_get }
 import text.str { trim, find }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
@@ -753,7 +753,18 @@ let _dom_attach_size(c) =
       [str_len(_dom_textval(fmap_get(f, "$text"))) * fs + 8, fs + 6]
     else if _dom_has_kid_tag(f, "#text") then
       [if nk * fs + 32 > 200 then nk * fs + 32 else 200, fs + 48]
-    else if nk > 0 then [200, nk * 72]
+    else if nk > 0 then
+      let rec2(j, cnt) =
+        if j >= nk then cnt
+        else
+          let kf = nth(nth(kids, j), 1) in
+          let kk = len(fmap_get(kf, "$kids")) in
+          let add = if fmap_get(kf, "$tag") == "#text" then 1
+                    else if _dom_has_kid_tag(kf, "#text") then 1
+                    else kk in
+          rec2(j + 1, cnt + add) in
+      let cnt = rec2(0, 0) in
+      [200, if cnt > 0 then cnt * 72 else 16]
     else [16, 16]
 
 let _dom_attach_yui(pid, cid, c) =
@@ -807,6 +818,32 @@ let _dom_ylayer_clear(n) =
   let rec(i) = if i >= nk then 0 else (let _ = _dom_ylayer_clear(nth(ks, i)) in rec(i + 1)) in
   rec(0)
 
+let _dom_update_size(x) =
+  let f = nth(x, 1) in
+  let iv = fmap_get(f, "id") in
+  let id = if kind(iv) == 3 then iv else "" in
+  if fmap_get(f, "$ylayer") != 1 or id == "" then 0
+  else
+    let sz = _dom_attach_size(x) in
+    let j = str_cat("{\"target\":\"", str_cat(id,
+      str_cat("\",\"change\":{\"size\":[", str_cat(int_to_str(nth(sz, 0)),
+        str_cat(",", str_cat(int_to_str(nth(sz, 1)), "]}}")))))) in
+    yui_update(j)
+
+/* A newly attached child can grow its containers (3 main items -> 4 submenu
+ * items). YUI keeps the size the layer was created with unless updated. */
+let _dom_up(x) =
+  if kind(x) == 0 then 0 else fmap_get(nth(x, 1), "$parent")
+
+let _dom_refresh_sizes(p) =
+  let _ = _dom_update_size(p) in
+  let p2 = _dom_up(p) in
+  let _ = _dom_update_size(p2) in
+  let p3 = _dom_up(p2) in
+  let _ = _dom_update_size(p3) in
+  let p4 = _dom_up(p3) in
+  _dom_update_size(p4)
+
 let _dom_attach_one(p, c) =
   let af = _dom_hook("attachcv") in
   let pid = fmap_get(nth(p, 1), "$id") in
@@ -822,7 +859,8 @@ let _dom_attach_one(p, c) =
      if r < 0 then (let _ = fmap_put(nth(c, 1), "$ypend", 1) in 0)
      else
        (let _ = fmap_put(nth(c, 1), "$ypend", 0) in
-        (let _ = fmap_put(nth(c, 1), "$ylayer", 1) in c)))
+        (let _ = fmap_put(nth(c, 1), "$ylayer", 1) in
+         (let _ = _dom_refresh_sizes(p) in c))))
 
 /* After a node's yui layer appears, replay the children that were appended
  * while the parent was still detached (React builds bottom-up). */

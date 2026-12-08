@@ -2439,6 +2439,16 @@ let js_emit_invoke(cf, callee, args, ctx, st) =
  * ycall'ed with arg0 == 0 and died on [r13+..] (2026-10-23). Handing the callee
  * to _js_apply as an ordinary VALUE keeps it off that path, and the packed list
  * is what _js_apply already expects (spread included). */
+/* Best-effort source text for a receiver, used only in the "not a
+ * function" diagnostic (e.g. obj.get<this._assets>). */
+let js_diag_expr(e) =
+  let t = nth(e, 0) in
+  if t == "id" then nth(e, 1)
+  else if t == "mem" then str_cat(js_diag_expr(nth(e, 1)), str_cat(".", nth(e, 2)))
+  else if t == "idx" then str_cat(js_diag_expr(nth(e, 1)), "[]")
+  else if t == "this" then "this"
+  else ""
+
 let js_method_invoke(cf, args, ctx, st) =
   let cfm = js_fresh(st, "cm") in
   js_cat(["(let ", cfm, " = ", cf, " in _js_apply(", cfm, ", ", js_pack_list(args, ctx, st), "))"])
@@ -3593,7 +3603,7 @@ let js_emit_expr(e, ctx, st) =
       let vr = js_fresh(st, "r") in
       let va = js_fresh(st, "va") in
       let cm = js_fresh(st, "cm") in
-      let clabel = js_cat(["\"obj.", js_esc(m), "\""]) in
+      let clabel = js_cat(["\"obj.", js_esc(m), "<", js_esc(js_diag_expr(obj)), ">\""]) in
       let diag = "" in
       js_cat(["(let ", vo, " = ", o, " in (let ", vf, " = _js_get(", vo, ", \"", js_esc(m), "\") in ", diag, "(let ", va, " = ", js_pack_list(args, ctx, st), " in (let ", vs, " = box_get(_js_this) in (let _ = box_set(_js_this, ", vo, ") in (let ", vr, " = (let ", cm, " = _js_chk2(", vf, ", ", clabel, ", ", vo, ") in _js_apply(", cm, ", ", va, ")) in (let _ = box_set(_js_this, ", vs, ") in ", vr, ")))))))"]) in
     if is_str then
@@ -4154,8 +4164,13 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let iv = js_fresh(st, "iv") in
       let is_let = nth(init, 0) == "let" in
       let is_var = is_let and nth(init, 1) == "var" in
-      let ib = if is_let then js_fresh(st, js_mangle(nth(init, 2))) else "" in
-      let bb = if is_var then ib else if is_let then js_fresh(st, js_mangle(nth(init, 2))) else "" in
+      /* `for (var x = ...)`: x is function-scoped. Use the outer box that the
+       * function/global hoisting created; a fresh per-iteration box left the
+       * outer x at 0 after the loop (React's `for (var existing = new Map;...)`
+       * then called existing.get on 0). */
+      let ob = if is_var then js_var(nth(ctx2, 0), nth(init, 2)) else "" in
+      let ib = if is_let and not is_var then js_fresh(st, js_mangle(nth(init, 2))) else "" in
+      let bb = if is_var then ob else if is_let then js_fresh(st, js_mangle(nth(init, 2))) else "" in
       let mkvar(bx) =
         let nm = nth(init, 2) in
         let strs3 = if js_is_str_expr(nth(init, 3), nth(ctx2, 4)) then cons(nm, nth(ctx2, 4)) else nth(ctx2, 4) in
@@ -4174,12 +4189,11 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let testc = js_emit_expr(test, c3, st) in
       let loopbody = js_cat(["(if ", js_truth(testc, st), " then (let _ = box_set(", sc, ", 0) in (let _ = ", body_e, " in ", after_loop(sc, mine, nxt), ")) else 0)"]) in
       if is_let then
-        let wbody =
-          if is_var then
-            js_cat(["(let ", ib, " = box_new() in (let _ = box_set(", ib, ", ", iv, ") in ", loopbody, "))"])
-          else
-            js_cat(["(let ", ib, " = box_new() in (let _ = box_set(", ib, ", ", iv, ") in (let ", bb, " = box_new() in (let _ = box_set(", bb, ", box_get(", ib, ")) in ", loopbody, "))))"]) in
-        wrap_sc(outer, sc, js_cat(["(let ", w, "(", iv, ") = ", wbody, " in ", w, "(", js_emit_expr(nth(init, 3), ctx2, st), "))"]))
+        if is_var then
+          wrap_sc(outer, sc, js_cat(["(let _ = box_set(", ob, ", ", js_emit_expr(nth(init, 3), ctx2, st), ") in (let ", w, "(_) = ", loopbody, " in ", w, "(0)))"]))
+        else
+          let wbody = js_cat(["(let ", ib, " = box_new() in (let _ = box_set(", ib, ", ", iv, ") in (let ", bb, " = box_new() in (let _ = box_set(", bb, ", box_get(", ib, ")) in ", loopbody, "))))"]) in
+          wrap_sc(outer, sc, js_cat(["(let ", w, "(", iv, ") = ", wbody, " in ", w, "(", js_emit_expr(nth(init, 3), ctx2, st), "))"]))
       else
       let loop = wrap_sc(outer, sc, js_cat(["(let ", w, "(_) = ", loopbody, " in ", w, "(0))"])) in
       if nth(init, 0) == "expr" then js_emit_stmts([init], ctx2, loop, st)
