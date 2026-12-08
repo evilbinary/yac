@@ -933,3 +933,34 @@ node tests/js262/run.mjs --root build/test262 --per-dir 5 --jobs 4
 - Addition slice: 6/29. Most remaining failures are the runtime's missing
   undefined/wrapper-object model (`1 + undefined` is NaN, `new Number(1) + 1`
   is 2) and ReferenceError for undeclared reads, not operator precedence.
+
+---
+
+## 2026-12-08: menu container resize and game state probe
+
+### Menu (fixed)
+
+The main menu's 4th item was clipped because `_dom_update_size` read `"id"`
+while DOM nodes store their generated id in `$id`. With the fix the container
+updates `200x216 -> 200x288` (`YUISZ` logs, `rc=0`) and all four items
+(马拉松/经典/40行/返回) render centered. Do not resize the `#document` shell:
+its `$id` is also `app`, but its YUI layer is the window root; doing so shrank
+the screen to `200x72` (black screen).
+
+### Game state (open)
+
+The menu selection is correct (`UTSEL :marathon`); the ruleset config passed
+to `ao` contains `:piece-generator`, but `select-keys` returns an empty map:
+
+```text
+AOCFG 1 ... {:type :7-bag, :seq 0}
+AO1 1 0 0
+OCD 1 16123663 0 <not-found> <not-found> 0 1
+```
+
+`OCD` shows the key sequence passed to `select-keys` yielding a single `0`
+instead of the eight keywords in the `new W(...)` vector. Map lookup itself
+is fine (`z(config, :piece-generator)` succeeds). Next: verify whether the
+vector tail is missing (`BV b.Ra b.tail`) or `E`/ArraySeq over the Yac listbuf
+returns one 0. Fixing this gives `:piece-generator`, so the `next-piece`
+multimethod can dispatch.
