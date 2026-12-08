@@ -3843,6 +3843,7 @@ let js_emit_expr(e, ctx, st) =
       let _ = box_set(st_lib(st), 1) in
       let ob = js_fresh(st, "ob") in
       let fn = js_fresh(st, "of") in
+      let va = js_fresh(st, "oa") in
       let sv = js_fresh(st, "os") in
       let rr = js_fresh(st, "or") in
       let robj = js_emit_expr(nth(recv, 1), ctx, st) in
@@ -3850,8 +3851,10 @@ let js_emit_expr(e, ctx, st) =
         if nth(recv, 0) == "mem" then
           js_cat(["_js_get(", ob, ", \"", js_esc(nth(recv, 2)), "\")"])
         else js_cat(["_js_idx_get(", ob, ", ", js_emit_expr(nth(recv, 2), ctx, st), ")"]) in
+      /* Arguments are evaluated in the CALLER's this context; bind them
+       * before switching _js_this to the receiver (f.on?.(e, this.handler)). */
       let packed = js_pack_list(nth(e2, 2), ctx, st) in
-      js_cat(["(let ", ob, " = ", robj, " in (let ", fn, " = ", getf, " in (if ", fn, " == 0 then 0 else (let ", sv, " = box_get(_js_this) in (let _ = box_set(_js_this, ", ob, ") in (let ", rr, " = _js_apply(", fn, ", ", packed, ") in (let _ = box_set(_js_this, ", sv, ") in ", rr, ")))))))"])
+      js_cat(["(let ", ob, " = ", robj, " in (let ", fn, " = ", getf, " in (if ", fn, " == 0 then 0 else (let ", va, " = ", packed, " in (let ", sv, " = box_get(_js_this) in (let _ = box_set(_js_this, ", ob, ") in (let ", rr, " = _js_apply(", fn, ", ", va, ") in (let _ = box_set(_js_this, ", sv, ") in ", rr, "))))))))"])
     else
     let b = js_fresh(st, "ob") in
     let base = js_emit_expr(e1, ctx, st) in
