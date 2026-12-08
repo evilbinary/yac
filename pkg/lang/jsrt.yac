@@ -9,7 +9,7 @@
  * `_js_str_replace` needs text.str.find, so this package pulls text.str. */
 
 package lang.jsrt
-export _js_unwrap, _js_undef, _js_fnum, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat,
+export _js_unwrap, _js_undef, _js_fnum, _js_int, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat,
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_str_split, _js_str_replace, _js_isnan, _js_iter,
@@ -152,6 +152,9 @@ let _js_fnum(v) = if kind(v) == 0 and v == 0 then 0.0 else v
 /* JS bit ops coerce through ToInt32; yac's bshl/bor return garbage for
  * floats (Color._refreshInt got a heap pointer from 1.0 * 255 << 16). */
 let _js_bi(v) = if kind(v) == 7 then ftoi(v) else v
+/* JS numeric indices/lengths may be integral floats (e.g. 0.0 from a
+ * subtraction). Yac list/string primitives need a machine int. */
+let _js_int(v) = if kind(v) == 7 then ftoi(v) else v
 /* Bit results are JS numbers too: a zero bitmask is 0.0, not undefined. */
 let _js_band(a, b) = _js_fnum(band(_js_bi(a), _js_bi(b)))
 let _js_bor(a, b) = _js_fnum(bor(_js_bi(a), _js_bi(b)))
@@ -201,7 +204,7 @@ let _js_le(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else _js_cmp(a
 let _js_gt(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else _js_cmp(a, b) > 0
 let _js_ge(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else _js_cmp(a, b) >= 0
 
-let _js_char_at(s, i) = str_chr(str_ref(s, i))
+let _js_char_at(s, i) = str_chr(str_ref(s, _js_int(i)))
 
 let _js_upper(s) =
   let n = str_len(s) in
@@ -231,6 +234,8 @@ let _js_repeat(s, n) =
  * JS: missing `end` (0 here) means len; negative indexes count from the end. */
 let _js_arr_slice(a, s0, e0) =
   let a = _js_unwrap(a) in
+  let s0 = _js_int(s0) in
+  let e0 = _js_int(e0) in
   let n = len(a) in
   let st = if s0 < 0 then (let x = n + s0 in if x < 0 then 0 else x) else s0 in
   let en = if e0 == 0 then n else if e0 < 0 then (let x = n + e0 in if x < 0 then 0 else x) else e0 in
@@ -244,7 +249,7 @@ let _js_arr_slice(a, s0, e0) =
  * holes; treating them as nil made `(map deref ...)` call `deref(nil)`. */
 let _js_hole = ["$hole"]
 let _js_is_hole(v) = kind(v) == 2 and len(v) > 0 and nth(v, 0) == "$hole"
-let _js_arr_read(a, i) = (let v = nth(a, i) in if _js_is_hole(v) then 0 else v)
+let _js_arr_read(a, i) = (let v = nth(a, _js_int(i)) in if _js_is_hole(v) then 0 else v)
 
 /* Own-property test for every JS value kind. Arrays and strings expose their
  * numeric indices; functions expose their property table and the standard
@@ -530,6 +535,8 @@ let _js_arr_findindex(a, f) = let a = _js_unwrap(a) in
   rec(0)
 
 let _js_arr_fill(a, v, s, e) = let a = _js_unwrap(a) in
+  let s = _js_int(s) in
+  let e = _js_int(e) in
   let rec(i) = if i >= e then a else (let _ = list_set(a, i, v) in rec(i + 1)) in
   rec(s)
 
@@ -567,6 +574,9 @@ let _js_arr_lastindex(a, v) = let a = _js_unwrap(a) in
   rec(len(a) - 1)
 
 let _js_arr_copywithin(a, target, s, e) = let a = _js_unwrap(a) in
+  let target = _js_int(target) in
+  let s = _js_int(s) in
+  let e = _js_int(e) in
   let n = e - s in
   let rec(i) =
     if i >= n then a
@@ -601,6 +611,7 @@ let _js_arr_push(o, v) =
 let _js_arr_setfrom(o, src, off) =
   let o = _js_unwrap(o) in
   let src = _js_unwrap(src) in
+  let off = _js_int(off) in
   let n = len(src) in
   let rec(i) = if i >= n then 0 else (let _ = list_set(o, off + i, nth(src, i)) in rec(i + 1)) in
   rec(0)
@@ -644,6 +655,7 @@ let _js_str_lastfind(s, p) =
     else rec(i - 1) in
   rec(n - m)
 let _js_str_pad(s, n, p, left) =
+  let n = _js_int(n) in
   let m = str_len(s) in
   if n <= m or str_len(p) == 0 then s
   else
@@ -651,6 +663,29 @@ let _js_str_pad(s, n, p, left) =
     let f = rec("") in
     let f2 = if str_len(f) + m > n then str_slice(f, 0, n - m) else f in
     if left then str_cat(f2, s) else str_cat(s, f2)
+/* String.match with a global regexp returns every full match; re_exec alone
+ * returns one [full, groups...] array. Pixi's shader struct parser relies on
+ * `s.match(/key: value/g)` having one element per member. */
+let _js_str_match_glob(s, pat, fl) =
+  let n = str_len(s) in
+  let out = list_new() in
+  let rec(i) =
+    if i > n then (if len(out) == 0 then 0 else out)
+    else
+      let rest = str_slice(s, i, n - i) in
+      let m = re_exec(pat, fl, rest) in
+      if m == 0 then (if len(out) == 0 then 0 else out)
+      else
+        let matched = nth(m, 0) in
+        let ml = str_len(matched) in
+        let mi = find(rest, matched) in
+        let mi2 = if mi < 0 then 0 else mi in
+        let _ = list_push(out, matched) in
+        if ml > 0 then rec(i + mi2 + ml)
+        else if i + mi2 >= n then (if len(out) == 0 then 0 else out)
+        else rec(i + mi2 + 1) in
+  rec(0)
+
 let _js_str_getp(s, k) =
   if k == "toLowerCase" or k == "toLocaleLowerCase" then fun() -> _js_str_lower(s)
   else if k == "toUpperCase" or k == "toLocaleUpperCase" then fun() -> _js_str_upper(s)
@@ -664,28 +699,28 @@ let _js_str_getp(s, k) =
     let fl = if kind(a) == 2 and len(a) > 1 then
       (let f = fmap_get(nth(a, 1), "flags") in if kind(f) == 3 then f else "")
       else "" in
-    let r = re_exec(pat, fl, s) in
-    if r == 0 then 0 else r
-  else if k == "charAt" then fun(i) -> str_chr(str_ref(s, i))
-  else if k == "charCodeAt" or k == "codePointAt" then fun(i) -> str_ref(s, i)
+    if str_len(fl) > 0 and find(fl, "g") >= 0 then _js_str_match_glob(s, pat, fl)
+    else (let r = re_exec(pat, fl, s) in if r == 0 then 0 else r)
+  else if k == "charAt" then fun(i) -> str_chr(str_ref(s, _js_int(i)))
+  else if k == "charCodeAt" or k == "codePointAt" then fun(i) -> str_ref(s, _js_int(i))
   else if k == "length" then str_len(s)
   else if k == "split" then fun(a) -> _js_str_split(s, a)
   else if k == "trim" then fun() -> trim(s)
   else if k == "trimStart" or k == "trimLeft" then fun() -> (let n = str_len(s) in (let rec(i) = if i >= n then "" else (let c = str_ref(s, i) in if c == 32 or c == 9 or c == 10 or c == 13 then rec(i + 1) else str_slice(s, i, n - i)) in rec(0)))
   else if k == "trimEnd" or k == "trimRight" then fun() -> (let rec(j) = if j < 0 then "" else (let c = str_ref(s, j) in if c == 32 or c == 9 or c == 10 or c == 13 then rec(j - 1) else str_slice(s, 0, j + 1)) in rec(str_len(s) - 1))
-  else if k == "slice" then fun(a, b) -> (let n = str_len(s) in (let st = _js_sidx(a, n) in (let en = if b == 0 then n else _js_sidx(b, n) in (if en <= st then "" else str_slice(s, st, en - st)))))
-  else if k == "substring" then fun(a, b) -> (let n = str_len(s) in (let st = if a < 0 then 0 else if a > n then n else a in (let en = if b == 0 then n else if b < 0 then 0 else if b > n then n else b in (if en <= st then "" else str_slice(s, st, en - st)))))
-  else if k == "substr" then fun(a, l) -> (let n = str_len(s) in (let st = _js_sidx(a, n) in (let ln = if l == 0 then n - st else if l < 0 then 0 else if st + l > n then n - st else l in str_slice(s, st, ln))))
+  else if k == "slice" then fun(a, b) -> (let n = str_len(s) in (let st = _js_sidx(_js_int(a), n) in (let en = if _js_int(b) == 0 then n else _js_sidx(_js_int(b), n) in (if en <= st then "" else str_slice(s, st, en - st)))))
+  else if k == "substring" then fun(a, b) -> (let a = _js_int(a) in (let b = _js_int(b) in (let n = str_len(s) in (let st = if a < 0 then 0 else if a > n then n else a in (let en = if b == 0 then n else if b < 0 then 0 else if b > n then n else b in (if en <= st then "" else str_slice(s, st, en - st)))))))
+  else if k == "substr" then fun(a, l) -> (let a = _js_int(a) in (let l = _js_int(l) in (let n = str_len(s) in (let st = _js_sidx(a, n) in (let ln = if l == 0 then n - st else if l < 0 then 0 else if st + l > n then n - st else l in str_slice(s, st, ln))))))
   else if k == "indexOf" then fun(a) -> find(s, a)
   else if k == "lastIndexOf" then fun(a) -> _js_str_lastfind(s, a)
   else if k == "includes" then fun(a) -> find(s, a) >= 0
   else if k == "startsWith" then fun(a) -> starts_with(s, a)
   else if k == "endsWith" then fun(a) -> ends_with(s, a)
   else if k == "search" then fun(a) -> find(s, a)
-  else if k == "repeat" then fun(n) -> _js_repeat(s, n)
+  else if k == "repeat" then fun(n) -> _js_repeat(s, _js_int(n))
   else if k == "concat" then fun(a) -> str_cat(s, a)
-  else if k == "padStart" then fun(n, p) -> _js_str_pad(s, n, p, true)
-  else if k == "padEnd" then fun(n, p) -> _js_str_pad(s, n, p, false)
+  else if k == "padStart" then fun(n, p) -> _js_str_pad(s, _js_int(n), p, true)
+  else if k == "padEnd" then fun(n, p) -> _js_str_pad(s, _js_int(n), p, false)
   else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(s, kk)
   /* JS strings have no arbitrary properties: `"div".Ta` is undefined, not a
    * callable no-op. Returning a function here made CLJS keyword/protocol
@@ -755,7 +790,11 @@ let _js_nzeros(n) =
   let rec(i) = if i >= n then r else (let _ = list_push(r, _js_hole) in rec(i + 1)) in rec(0)
 let _js_arrmake(a) =
   if len(a) == 0 then list_new()
-  else if len(a) == 1 then (let x = nth(a, 0) in (if is_int(x) then _js_nzeros(x) else x))
+  else if len(a) == 1 then
+    (let x = nth(a, 0) in
+     (if is_int(x) then _js_nzeros(x)
+      else if kind(x) == 7 and ftoi(x) == x and x >= 0.0 then _js_nzeros(ftoi(x))
+      else x))
   else a
 let _js_errobj(m) =
   let o = _js_obj(0) in

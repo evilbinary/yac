@@ -3293,11 +3293,7 @@ let js_emit_expr(e, ctx, st) =
   let funcs = nth(ctx, 1) in
   let tag = nth(e, 0) in
   /* Leaves / common nodes: no nested helper closures. */
-  if tag == "num" then
-    /* Real numeric zero is 0.0; integer 0 is the runtime's null/undefined
-     * marker (`(1-1) != null` must be true). */
-    let tx = nth(e, 1) in
-    if tx == "0" or tx == "0.0" or tx == ".0" or tx == "0e0" then "0.0" else tx
+  if tag == "num" then nth(e, 1)
   else if tag == "bool" then
     /* Always a string leaf (never a host bool — js_flat skips those). */
     if nth(e, 1) == "false" then "false" else "true"
@@ -3675,16 +3671,18 @@ let js_emit_expr(e, ctx, st) =
       js_cat(["(let ", vo, " = ", o, " in (let ", vf, " = _js_get(", vo, ", \"", js_esc(m), "\") in ", diag, "(let ", va, " = ", js_pack_list(args, ctx, st), " in (let ", vs, " = box_get(_js_this) in (let _ = box_set(_js_this, ", vo, ") in (let ", vr, " = (let ", cm, " = _js_chk2(", vf, ", ", clabel, ", ", vo, ") in _js_apply(", cm, ", ", va, ")) in (let _ = box_set(_js_this, ", vs, ") in ", vr, ")))))))"]) in
     if is_str then
       if m == "charAt" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_char_at(", o, ", ", a0, ")"]))
-      else if m == "charCodeAt" then js_cat(["str_ref(", o, ", ", a0, ")"])
-      else if m == "codePointAt" then js_cat(["str_ref(", o, ", ", a0, ")"])
+      else if m == "charCodeAt" then (let _ = box_set(st_lib(st), 1) in js_cat(["str_ref(", o, ", _js_int(", a0, "))"]))
+      else if m == "codePointAt" then (let _ = box_set(st_lib(st), 1) in js_cat(["str_ref(", o, ", _js_int(", a0, "))"]))
       else if m == "slice" or m == "substring" then
-        (if len(args) == 0 then o
-         else if len(args) == 1 then js_cat(["str_slice(", o, ", ", a0, ", str_len(", o, ") - ", a0, ")"])
-         else js_cat(["str_slice(", o, ", ", a0, ", ", a1, " - ", a0, ")"]))
+        (let _ = box_set(st_lib(st), 1) in
+         if len(args) == 0 then o
+         else if len(args) == 1 then js_cat(["str_slice(", o, ", _js_int(", a0, "), str_len(", o, ") - _js_int(", a0, "))"])
+         else js_cat(["str_slice(", o, ", _js_int(", a0, "), _js_int(", a1, ") - _js_int(", a0, "))"]))
       else if m == "substr" then
-        (if len(args) == 0 then o
-         else if len(args) == 1 then js_cat(["str_slice(", o, ", ", a0, ", str_len(", o, ") - ", a0, ")"])
-         else js_cat(["str_slice(", o, ", ", a0, ", ", a1, ")"]))
+        (let _ = box_set(st_lib(st), 1) in
+         if len(args) == 0 then o
+         else if len(args) == 1 then js_cat(["str_slice(", o, ", _js_int(", a0, "), str_len(", o, ") - _js_int(", a0, "))"])
+         else js_cat(["str_slice(", o, ", _js_int(", a0, "), _js_int(", a1, "))"]))
       else if m == "toUpperCase" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_upper(", o, ")"]))
       else if m == "toLowerCase" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_lower(", o, ")"]))
       else if m == "trim" then (let _ = box_set(st_strpkg(st), 1) in js_cat(["trim(", o, ")"]))
@@ -5065,7 +5063,7 @@ let _js_len(v) =
               else js_cat(["import ", p, " { ", names, " }\n"]) in
             rec(i + 1, js_cat([acc, line])) in
       rec(0, "") in
-    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_fnum, _js_add, _js_str_split, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_construct, _js_is_array, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set }\n" in
+    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_fnum, _js_int, _js_add, _js_str_split, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_construct, _js_is_array, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set }\n" in
     let habi = "import lang.jsabi { _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4 }\n" in
     let hinst = if box_get(uobj) == 1 and box_get(ujslib) == 1 then "let _ = js_install(_js_this, _js_proto) in " else "" in
     let hp =
