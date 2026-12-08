@@ -843,3 +843,45 @@ THROW {message: "Unable to convert color {_value:16777215,
   `Color.setValue(colorObject)` / `multiply` are the likely call sites.
 
 The canvas is still `6x1`; the game screen has not rendered yet.
+
+---
+
+## 2026-12-08: evaluation order, lexical closure boxes, numeric zero
+
+Three generic translator/runtime bugs found by stepping through Pixi startup:
+
+### A. Evaluation order (ANF)
+
+Yac native calls evaluate their operands right-to-left. JS evaluates call
+arguments and binary operands left-to-right. `console.log(b(), b())` printed
+the calls reversed, and `f() - g()` computed the wrong result. The translator
+now binds both operands of binary/bitwise/relational operations, and every
+console argument, into fresh `let`s in source order before the operation.
+Method receivers and packed argument lists were already sequential.
+
+### A. Late `let`/`const` and hoisted functions
+
+```js
+function p() { return h.size; }
+const h = new Map;
+```
+
+`p` was emitted before the translator added `h` to scope, so `h` resolved to a
+global. Function-body `let`/`const` declarations are now pre-collected (under
+directives/blocks too), their boxes are created at function entry and the
+declaration statement assigns that box. Hoisted closures and later
+declarations share one binding.
+
+### A. Numeric zero vs null/undefined
+
+The runtime uses integer `0` as JS null/undefined. A real numeric zero has to
+be a float `0.0` (`_js_fnum`). Literal `0`, arithmetic/unary/increment zeros,
+`parseInt`, `Math.*` and bitwise results now keep that invariant.
+`??` and default parameters use `_js_undef` instead of `== 0`, so an explicit
+`0` is not missing. Float array indexes are converted with `ftoi`.
+
+Effect: Pixi `Color` accepts `#000000`, CLJS HAMT internals no longer call
+node methods on a stored `0`, and `(1-1) != null` is true.
+
+Regressions: `eval_order_args/bin/sub`, `lex_closure_*`,
+`lex_hoist_directive*`, `num_zero_defined/default/nullish/props`.
