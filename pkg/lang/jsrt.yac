@@ -97,6 +97,7 @@ let _js_str(x) =
 let _js_key(k) =
   if kind(k) == 3 then k
   else if is_int(k) then int_to_str(k)
+  else if kind(k) == 7 then int_to_str(ftoi(k))
   else
     let ts = _js_obj_getp0(k, k, "toString", 0) in
     if kind(ts) == 6 then
@@ -924,13 +925,17 @@ let _js_idx_num(k) =
   if kind(k) == 7 then ftoi(k)
   else if kind(k) != 3 then k
   else (let n = str_len(k) in (let rec(i, acc) = if i >= n then acc else (let c = str_ref(k, i) in (if c >= 48 and c <= 57 then rec(i + 1, acc * 10 + (c - 48)) else (0 - 1))) in (let v = rec(0, 0) in if v < 0 then 0 - 1 else v)))
-let _js_idx_get(o, k) =
+let _js_idx_get(o, k0) =
+  /* `s[0]` with source-level 0 (0.0) must not reach str_ref: yac string/list
+   * primitives index with machine ints only. Object keys are normalized too. */
+  let k = _js_int(k0) in
   let kk = _js_idx_num(k) in
   if kk < 0 then _js_getp(o, o, k)
-  else if kind(o) == 3 then str_chr(str_ref(o, k))
+  else if kind(o) == 3 then str_chr(str_ref(o, kk))
   else if kind(o) == 2 and len(o) > 0 and (nth(o, 0) == "$o" or nth(o, 0) == "$proxy") then _js_getp(o, o, k)
   else _js_arr_read(o, kk)
-let _js_idx_set(o, k, x) =
+let _js_idx_set(o, k0, x) =
+  let k = _js_int(k0) in
   let kk = _js_idx_num(k) in
   if kk < 0 then _js_setp(o, o, k, x)
   else if kind(o) == 2 and len(o) > 0 and (nth(o, 0) == "$o" or nth(o, 0) == "$proxy") then _js_setp(o, o, k, x)
