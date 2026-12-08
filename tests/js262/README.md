@@ -27,6 +27,7 @@ a first slice of String/Array prototype methods.
 
 ```bash
 make js                       # build app/js/js.exe first
+node tests/js262/run.mjs --root build/test262 --per-dir 5   # sample every directory
 node tests/js262/run.mjs --root build/test262 --limit 100
 node tests/js262/run.mjs --root build/test262 --dirs test/language/statements/if
 node tests/js262/run.mjs --root build/test262 --filter String/prototype/slice --verbose

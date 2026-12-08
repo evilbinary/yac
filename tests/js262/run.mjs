@@ -27,6 +27,7 @@ const opt = (name, def) => {
 const root = path.resolve(opt("--root", "build/test262"));
 const jsExe = path.resolve(opt("--js", "app/js/js.exe"));
 const limit = Number(opt("--limit", "0")) || 0;
+const perDir = Number(opt("--per-dir", "0")) || 0;
 const filter = opt("--filter", "");
 const timeout = Number(opt("--timeout", "30")) * 1000;
 const jobs = Number(opt("--jobs", "4")) || 4;
@@ -165,6 +166,15 @@ async function main() {
   for (const d of dirs) await walk(path.join(root, d), files);
   if (filter) files = files.filter((f) => nodeish(f).includes(filter));
   files.sort();
+  if (perDir) {
+    const groups = new Map();
+    for (const f of files) {
+      const d = path.dirname(nodeish(f));
+      if (!groups.has(d)) groups.set(d, []);
+      groups.get(d).push(f);
+    }
+    files = [...groups.values()].flatMap((xs) => xs.slice(0, perDir));
+  }
   if (limit) files = files.slice(0, limit);
 
   await rm(tmpRoot, { recursive: true, force: true });
