@@ -1242,9 +1242,7 @@ let _js_getp(o, self, k0) =
       (if f == 0 then _js_arr_getp(o, k) else f)))
   else if kind(o) == 5 then (if k == "length" then len(o) else (if k == "toString" or k == "join" then fun(sep) -> _js_arr_tostr(o) else (let v = _js_arr_getp(o, k) in if v != 0 then v else _js_proto_get("Array", k))))
   else if kind(o) == 2 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" then (if k == "length" then len(o) else (if k == "toString" or k == "join" then fun(sep) -> _js_arr_tostr(o) else (let v = _js_arr_getp(o, k) in if v != 0 then v else _js_proto_get("Array", k))))
-  else
-    (let v = _js_obj_getp(o, self, k) in
-     if v == _js_undefv and _js_proto_arr(o) then _js_proto_get("Array", k) else v)
+  else _js_obj_getp(o, self, k)
 let _js_get(o, k) = _js_getp(o, o, k)
 
 /* ---- ToPrimitive / ToNumber (JS operators, not just numeric fast paths) --
