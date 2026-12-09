@@ -514,7 +514,12 @@ let _js_arr_index_from(a, x, from0) = let a = _js_box_receiver(_js_unwrap(a)) in
   rec(st)
 let _js_arr_index(a, x) = _js_arr_index_from(a, x, 0)
 
-let _js_arr_map(a, f) = let a = _js_box_receiver(_js_unwrap(a)) in
+let _js_cb(th, f, x, y, z) =
+  let saved = box_get(_js_this) in
+  let _ = box_set(_js_this, th) in
+  let r = f(x, y, z) in
+  let _ = box_set(_js_this, saved) in r
+let _js_arr_map(a, f, th) = let a = _js_box_receiver(_js_unwrap(a)) in
   let r = list_new() in
   let n = _js_alen(a) in
   let f = _js_ck(f, "Array.prototype.map") in
@@ -522,11 +527,11 @@ let _js_arr_map(a, f) = let a = _js_box_receiver(_js_unwrap(a)) in
     if i >= n then r
     else
       let _ = if not (_js_ahas(a, i)) then list_push(r, _js_hole)
-              else list_push(r, f(_js_aread(a, i), i, a)) in
+              else list_push(r, _js_cb(th, f, _js_aread(a, i), i, a)) in
       rec(i + 1) in
   if box_get(_js_exc) != 0 then r else rec(0)
 
-let _js_arr_filter(a, f) = let a = _js_box_receiver(_js_unwrap(a)) in
+let _js_arr_filter(a, f, th) = let a = _js_box_receiver(_js_unwrap(a)) in
   let r = list_new() in
   let n = _js_alen(a) in
   let f = _js_ck(f, "Array.prototype.filter") in
@@ -535,35 +540,35 @@ let _js_arr_filter(a, f) = let a = _js_box_receiver(_js_unwrap(a)) in
     else
       let _ = if not (_js_ahas(a, i)) then 0
               else (let v = _js_aread(a, i) in
-                    if _js_truth(f(v, i, a)) then list_push(r, v) else 0) in
+                    if _js_truth(_js_cb(th, f, v, i, a)) then list_push(r, v) else 0) in
       rec(i + 1) in
   if box_get(_js_exc) != 0 then r else rec(0)
 
-let _js_arr_every(a, f) =
+let _js_arr_every(a, f, th) =
   let a = _js_box_receiver(_js_unwrap(a)) in
   let n = _js_alen(a) in
   let f = _js_ck(f, "Array.prototype.every") in
   let rec(i) =
     if i >= n then _js_boolv(true)
     else if not (_js_ahas(a, i)) then rec(i + 1)
-    else (if _js_truth(f(_js_aread(a, i), i, a)) then rec(i + 1) else _js_boolv(false)) in
+    else (if _js_truth(_js_cb(th, f, _js_aread(a, i), i, a)) then rec(i + 1) else _js_boolv(false)) in
   if box_get(_js_exc) != 0 then _js_boolv(false) else rec(0)
-let _js_arr_some(a, f) =
+let _js_arr_some(a, f, th) =
   let a = _js_box_receiver(_js_unwrap(a)) in
   let n = _js_alen(a) in
   let f = _js_ck(f, "Array.prototype.some") in
   let rec(i) =
     if i >= n then _js_boolv(false)
     else if not (_js_ahas(a, i)) then rec(i + 1)
-    else (if _js_truth(f(_js_aread(a, i), i, a)) then _js_boolv(true) else rec(i + 1)) in
+    else (if _js_truth(_js_cb(th, f, _js_aread(a, i), i, a)) then _js_boolv(true) else rec(i + 1)) in
   if box_get(_js_exc) != 0 then _js_boolv(false) else rec(0)
-let _js_arr_each(a, f) = let a = _js_box_receiver(_js_unwrap(a)) in
+let _js_arr_each(a, f, th) = let a = _js_box_receiver(_js_unwrap(a)) in
   let n = _js_alen(a) in
   let f = _js_ck(f, "Array.prototype.forEach") in
   let rec(i) =
     if i >= n then 0
     else (let _ = if not (_js_ahas(a, i)) then 0
-                  else f(_js_aread(a, i), i, a) in rec(i + 1)) in
+                  else _js_cb(th, f, _js_aread(a, i), i, a) in rec(i + 1)) in
   if box_get(_js_exc) != 0 then 0 else rec(0)
 
 let _js_arr_reduce_from(a, f, start, acc0, n) =
@@ -859,11 +864,11 @@ let _js_arr_getp(o, k) =
   else if k == "lastIndexOf" then fun(v) -> _js_arr_lastindex(o, v)
   else if k == "includes" then fun(v) -> _js_arr_includes(o, v)
   else if k == "slice" then _js_rest_fn(fun(args) -> _js_arr_slice(o, (if len(args) > 0 then nth(args, 0) else 0), (if len(args) > 1 then nth(args, 1) else _js_undefv)), 1)
-  else if k == "map" then fun(f) -> _js_arr_map(o, f)
-  else if k == "filter" then fun(f) -> _js_arr_filter(o, f)
-  else if k == "forEach" then fun(f) -> _js_arr_each(o, f)
-  else if k == "every" then fun(f) -> _js_arr_every(o, f)
-  else if k == "some" then fun(f) -> _js_arr_some(o, f)
+  else if k == "map" then fun(f, th) -> _js_arr_map(o, f, th)
+  else if k == "filter" then fun(f, th) -> _js_arr_filter(o, f, th)
+  else if k == "forEach" then fun(f, th) -> _js_arr_each(o, f, th)
+  else if k == "every" then fun(f, th) -> _js_arr_every(o, f, th)
+  else if k == "some" then fun(f, th) -> _js_arr_some(o, f, th)
   else if k == "reduce" then _js_rest_fn(fun(args) ->
     let f = nth(args, 0) in
     if len(args) >= 2 then _js_arr_reduce(o, f, nth(args, 1)) else _js_arr_reduce0(o, f), 1)
@@ -1345,11 +1350,11 @@ let _ = _js_proto_put("String", _js_bproto_string)
 let _ = _js_proto_put("Boolean", _js_bproto_boolean)
 let _ = _js_proto_put("Number", _js_bproto_number)
 let _ = _js_proto_put("Object", _js_objproto)
-let _ = _js_set(_js_bproto_array, "map", _js_fn_len(fun(a) -> _js_arr_map(box_get(_js_this), a), 1))
-let _ = _js_set(_js_bproto_array, "filter", _js_fn_len(fun(a) -> _js_arr_filter(box_get(_js_this), a), 1))
-let _ = _js_set(_js_bproto_array, "forEach", _js_fn_len(fun(a) -> _js_arr_each(box_get(_js_this), a), 1))
-let _ = _js_set(_js_bproto_array, "every", _js_fn_len(fun(a) -> _js_arr_every(box_get(_js_this), a), 1))
-let _ = _js_set(_js_bproto_array, "some", _js_fn_len(fun(a) -> _js_arr_some(box_get(_js_this), a), 1))
+let _ = _js_set(_js_bproto_array, "map", _js_fn_len(fun(a, b) -> _js_arr_map(box_get(_js_this), a, b), 1))
+let _ = _js_set(_js_bproto_array, "filter", _js_fn_len(fun(a, b) -> _js_arr_filter(box_get(_js_this), a, b), 1))
+let _ = _js_set(_js_bproto_array, "forEach", _js_fn_len(fun(a, b) -> _js_arr_each(box_get(_js_this), a, b), 1))
+let _ = _js_set(_js_bproto_array, "every", _js_fn_len(fun(a, b) -> _js_arr_every(box_get(_js_this), a, b), 1))
+let _ = _js_set(_js_bproto_array, "some", _js_fn_len(fun(a, b) -> _js_arr_some(box_get(_js_this), a, b), 1))
 let _ = _js_set(_js_bproto_array, "indexOf", _js_fn_len(fun(a) -> _js_arr_index(box_get(_js_this), a), 1))
 let _ = _js_set(_js_bproto_array, "slice", _js_fn_len(_js_rest_fn(fun(args) -> _js_arr_slice(box_get(_js_this), (if len(args) > 0 then nth(args, 0) else 0), (if len(args) > 1 then nth(args, 1) else _js_undefv)), 1), 2))
 let _ = _js_set(_js_bproto_array, "join", _js_fn_len(fun(a) -> _js_arr_join(box_get(_js_this), a), 1))
