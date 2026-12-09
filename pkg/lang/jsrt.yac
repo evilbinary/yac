@@ -13,7 +13,7 @@ export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_int, _js_band, _js_bor, _j
   _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter, _js_hasown,
-  _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, _js_date_new, _js_instanceof_date, _js_ref_error, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_delv, _js_obj_tostr, _js_isproto,
+  _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_delv, _js_obj_tostr, _js_isproto,
   _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
@@ -55,14 +55,6 @@ let _js_box_receiver(a) =
   else a
 let _js_typeerror_ctor = box_new()
 let _ = box_set(_js_typeerror_ctor, 0)
-let _js_referror_ctor = box_new()
-let _ = box_set(_js_referror_ctor, 0)
-let _js_ref_error(m) =
-  let o = _js_obj(0) in
-  let _ = fmap_put(nth(o, 1), "message", m) in
-  let _ = fmap_put(nth(o, 1), "name", "ReferenceError") in
-  let _ = fmap_put(nth(o, 1), "constructor", box_get(_js_referror_ctor)) in
-  let _ = box_set(_js_exc, o) in 0
 let _js_type_error(m) =
   let o = _js_obj(0) in
   let _ = fmap_put(nth(o, 1), "message", m) in
@@ -1329,7 +1321,6 @@ let _js_SyntaxError = _js_error_ctor_make("SyntaxError")
 let _js_EvalError = _js_error_ctor_make("EvalError")
 let _js_URIError = _js_error_ctor_make("URIError")
 let _ = box_set(_js_typeerror_ctor, _js_TypeError)
-let _ = box_set(_js_referror_ctor, _js_ReferenceError)
 /* -1 when k is not a numeric index string. */
 let _js_idx_num(k) =
   if kind(k) == 7 then ftoi(k)
