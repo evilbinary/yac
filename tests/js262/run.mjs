@@ -18,6 +18,7 @@ import { readFile, readdir, writeFile, mkdir, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import path from "node:path";
+import { DEFAULTS } from "./dirs.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, def) => {
@@ -35,44 +36,9 @@ const verbose = args.includes("--verbose");
 const dirsArg = opt("--dirs", "");
 const tmpRoot = path.resolve(opt("--tmp", "build/test_tmp/t262"));
 
-const DEFAULTS = [
-  "test/language/expressions/addition",
-  "test/language/expressions/subtraction",
-  "test/language/expressions/multiplication",
-  "test/language/expressions/division",
-  "test/language/expressions/relational",
-  "test/language/expressions/equality",
-  "test/language/expressions/logical-and",
-  "test/language/expressions/logical-or",
-  "test/language/expressions/conditional",
-  "test/language/expressions/comma",
-  "test/language/expressions/typeof",
-  "test/language/expressions/void",
-  "test/language/statements/if",
-  "test/language/statements/for",
-  "test/language/statements/while",
-  "test/language/statements/do-while",
-  "test/language/statements/switch",
-  "test/language/statements/try",
-  "test/built-ins/String/prototype/slice",
-  "test/built-ins/String/prototype/substring",
-  "test/built-ins/String/prototype/substr",
-  "test/built-ins/String/prototype/trim",
-  "test/built-ins/String/prototype/startsWith",
-  "test/built-ins/String/prototype/endsWith",
-  "test/built-ins/String/prototype/indexOf",
-  "test/built-ins/String/prototype/split",
-  "test/built-ins/String/prototype/charAt",
-  "test/built-ins/String/prototype/charCodeAt",
-  "test/built-ins/Array/prototype/slice",
-  "test/built-ins/Array/prototype/indexOf",
-  "test/built-ins/Array/prototype/map",
-  "test/built-ins/Array/prototype/filter",
-  "test/built-ins/Array/prototype/forEach",
-  "test/built-ins/Array/prototype/reduce",
-];
-
-const dirs = dirsArg ? dirsArg.split(",") : DEFAULTS;
+const dirs = dirsArg
+  ? dirsArg.split(",").map((s) => s.trim()).filter(Boolean)
+  : DEFAULTS;
 
 function parseList(fm, key) {
   const m = fm.match(new RegExp(`^${key}:\\s*\\[([^\\]]*)\\]`, "m"));
@@ -159,6 +125,12 @@ async function main() {
   }
   if (!existsSync(jsExe)) {
     console.error(`js compiler not found: ${jsExe} (run make js)`);
+    process.exit(2);
+  }
+  const notCheckedOut = dirs.filter((d) => !existsSync(path.join(root, d)));
+  if (notCheckedOut.length) {
+    console.error(`test262 directories not checked out: ${notCheckedOut.join(", ")}`);
+    console.error(`Run: node tests/js262/fetch.mjs --root ${root} --dirs ${notCheckedOut.join(",")}`);
     process.exit(2);
   }
   const assertSrc = await readFile(path.join(root, "harness", "assert.js"), "utf8");

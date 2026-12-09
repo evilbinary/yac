@@ -6,22 +6,25 @@ translator/runtime and reports pass/fail by directory.
 
 ## Fetch
 
-The checkout is large; use a sparse, blob-filtered clone under `build/`
-(untracked):
+`make test-js262` fetches the checkout on first use. It is a sparse,
+blob-filtered clone under `build/test262` containing `harness` plus the
+directories in `tests/js262/dirs.mjs`. `DIRS=...` directories are fetched
+automatically too:
 
 ```bash
-git clone --depth 1 --filter=blob:none --sparse \
-  https://github.com/tc39/test262.git build/test262
-cd build/test262
-git sparse-checkout set harness \
-  test/language/expressions/addition \
-  test/language/statements/if \
-  test/built-ins/String/prototype/slice
+make test-js262 LIMIT=100
+make test-js262 DIRS=test/language/statements/if
 ```
 
-Add/remove `test/...` directories as needed. The default directory list in
-`run.mjs` covers arithmetic/relational/logical operators, core statements and
-a first slice of String/Array prototype methods.
+To prefetch explicitly, or add a directory later:
+
+```bash
+node tests/js262/fetch.mjs --root build/test262
+node tests/js262/fetch.mjs --dirs test/language/expressions/bitwise-and
+```
+
+The fetch script is idempotent; it only widens an existing checkout and skips
+directories renamed or removed upstream.
 
 ## Run
 

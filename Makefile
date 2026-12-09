@@ -152,8 +152,11 @@ endif
 endif
 
 # ECMAScript Test262 subset (external checkout under build/test262).
+# The checkout is sparse and fetched on demand; only harness plus the
+# requested directories are downloaded.
 #   make test-js262 [LIMIT=100] [DIRS=test/language/statements/if]
 test-js262:
+	node tests/js262/fetch.mjs --root build/test262 $(if $(DIRS),--dirs $(DIRS),)
 	node tests/js262/run.mjs --root build/test262 $(if $(LIMIT),--limit $(LIMIT),) $(if $(PERDIR),--per-dir $(PERDIR),) $(if $(DIRS),--dirs $(DIRS),)
 
 test-pkg: $(TEST_HARNESS)
@@ -215,5 +218,5 @@ clean:
 	rm -f src/*.o
 
 .PHONY: all clean test test-interp test-compiler test-pkg test-link test-boot \
-	test-qemu test-qemu-arm64 test-qemu-riscv64 test-qemu-arm32 test-iso test-cps test-repl prop \
+	test-js262 test-qemu test-qemu-arm64 test-qemu-riscv64 test-qemu-arm32 test-iso test-cps test-repl prop \
 	js yc_a yc_b bootstrap yc-iso
