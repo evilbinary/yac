@@ -25,6 +25,7 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_urlC, _js_st_cib, js_browser_stub, js_browser_boot,
   js_browser_canvas
 import data.fmap { fmap_new, fmap_get, fmap_put }
+import fs.io { write_file }
 import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_screenshot, yui_window_size, yui_update }
 import os.env { get as env_get }
 import text.str { trim, find }
@@ -1843,8 +1844,12 @@ let _browser_yui_shot(_) =
   let _ = if env_get("YAC_DEBUG_DOM") != 0 then (let _ = print("DUMP app") in (let _ = _dom_dump_tree(app, 0) in (let _ = print("DUMP root") in _dom_dump_tree(r, 0)))) else 0 in
   if p == 0 then 0 else yui_screenshot(p)
 
+let _btrace(tag) =
+  if env_get("YAC_TRACE") == 0 then 0
+  else (let _ = write_file(str_cat("build/test_tmp/btrace_", tag), "1") in 0)
 let _browser_frame(_) =
   let fn0 = box_get(_browser_fn) + 1 in
+  let _ = _btrace(str_cat("frame", int_to_str(fn0))) in
   let _ = box_set(_browser_fn, fn0) in
   let _ = _browser_run_load(0) in
   let _ = _js_st_run_msgs(0) in
@@ -1868,7 +1873,9 @@ let _browser_frame(_) =
 let js_browser_canvas(w, h) = _browser_canvas(w, h)
 
 let js_browser_boot(_) =
+  let _ = _btrace("boot_enter") in
   let _ = _dom_ensure(0) in
+  let _ = _btrace("boot_dom") in
   if not _dom_ok(0) then 0 else _browser_frame(0)
 
 /* Hooks: installed after every implementation exists. The doc entries are

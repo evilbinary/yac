@@ -4326,7 +4326,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
    * an outer label is left in the box so that label can see it. */
   let after_loop(sc, mine, nxt) =
     let step = js_sc_step(sc, mine, nxt) in
-    let stop = if box_get(st_uexc(st)) == 1 then js_cat(["(if box_get(_js_exc) != 0 then 0 else ", step, ")"]) else step in
+    let stop = if box_get(st_uexc(st)) == 1 then js_cat(["(if box_get(_js_exc) then 0 else ", step, ")"]) else step in
     if retf == 0 then stop
     else js_cat(["(if box_get(", retf, ") then box_get(", retv, ") else ", stop, ")"]) in
   /* Emit a statement list so a `throw` (which only sets _js_exc) stops it.
@@ -4342,7 +4342,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
       else
         let s1 = (box_get(js_stmts_box))([nth(xs, i)], ctx2, "0", st) in
         let core = js_cat(["(if ", jumped, " then 0 else (let _ = ", s1, " in ", rec(i + 1), "))"]) in
-        if box_get(st_uexc(st)) == 1 then js_cat(["(if box_get(_js_exc) != 0 then 0 else ", core, ")"]) else core in
+        if box_get(st_uexc(st)) == 1 then js_cat(["(if box_get(_js_exc) then 0 else ", core, ")"]) else core in
     rec(0) in
   /* Reuse an outer status box so a labelled break reaches that label.
    * `js_lab_here` is consumed by the loop the label sits on. */
@@ -4561,7 +4561,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
           let cctx0 = [cons([nm, m], nth(ctx2, 0)), nth(ctx2, 1), nth(ctx2, 2), nth(ctx2, 3), nth(ctx2, 4), nth(ctx2, 5)] in
           let cctx = if len(ctx2) > 6 then append(cctx0, [nth(ctx2, 6)]) else cctx0 in
           let cE = js_emit_stmts(cxs, cctx, "0", st) in
-          js_cat(["(if box_get(_js_exc) != 0 then (let ", m, " = box_new() in (let _ = box_set(", m, ", box_get(_js_exc)) in (let _ = box_set(_js_exc, 0) in ", cE, "))) else 0)"])
+          js_cat(["(if box_get(_js_exc) then (let ", m, " = box_new() in (let _ = box_set(", m, ", box_get(_js_exc)) in (let _ = box_set(_js_exc, 0) in ", cE, "))) else 0)"])
         else "0" in
       js_cat(["(let _ = box_set(_js_exc, 0) in (let _ = ", tryE, " in (let _ = ", cpart, " in (let _ = ", finE, " in 0))))"])
     else if tag == "forin" then
@@ -4583,7 +4583,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let c3 = if len(ctx2) > 6 then append(c30, [nth(ctx2, 6)]) else c30 in
       let bodyE = js_emit_stmts(body, c3, "0", st) in
       let step = js_sc_step(sc, mine, js_cat([w, "(", p, " + 1)"])) in
-      let thenP = js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", nth(", ks, ", ", p, ")) in (let _ = box_set(", sc, ", 0) in (let _ = ", bodyE, " in (if box_get(_js_exc) != 0 then 0 else ", step, ")))))"]) in
+      let thenP = js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", nth(", ks, ", ", p, ")) in (let _ = box_set(", sc, ", 0) in (let _ = ", bodyE, " in (if box_get(_js_exc) then 0 else ", step, ")))))"]) in
       let lb = js_cat(["(if ", p, " < len(", ks, ") then ", thenP, " else 0)"]) in
       wrap_sc(outer, sc, js_cat(["(let ", ks, " = _js_keys(", js_emit_expr(obj, ctx2, st), ") in (let ", w, "(", p, ") = ", lb, " in ", w, "(0)))"]))
     else if tag == "forof" then
@@ -4606,7 +4606,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let c3 = if len(ctx2) > 6 then append(c30, [nth(ctx2, 6)]) else c30 in
       let bodyE = js_emit_stmts(body, c3, "0", st) in
       let step = js_sc_step(sc, mine, js_cat([w, "(", p, " + 1)"])) in
-      let thenP = js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", nth(", av, ", ", p, ")) in (let _ = box_set(", sc, ", 0) in (let _ = ", bodyE, " in (if box_get(_js_exc) != 0 then 0 else ", step, ")))))"]) in
+      let thenP = js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", nth(", av, ", ", p, ")) in (let _ = box_set(", sc, ", 0) in (let _ = ", bodyE, " in (if box_get(_js_exc) then 0 else ", step, ")))))"]) in
       let lb = js_cat(["(if ", p, " < len(", av, ") then ", thenP, " else 0)"]) in
       wrap_sc(outer, sc, js_cat(["(let ", av, " = ", arr, " in (let ", w, "(", p, ") = ", lb, " in ", w, "(0)))"]))
     else if tag == "ret" then
@@ -4885,7 +4885,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
             if brk2 == 0 then cont
             else js_cat(["(if box_get(", brk2, ") != 0 then 0 else ", cont, ")"]) in
           let inner =
-            if box_get(st_uexc(st)) == 1 then js_cat(["(if box_get(_js_exc) != 0 then 0 else ", core, ")"]) else core in
+            if box_get(st_uexc(st)) == 1 then js_cat(["(if box_get(_js_exc) then 0 else ", core, ")"]) else core in
           if retf == 0 then inner
           else js_cat(["(if box_get(", retf, ") then box_get(", retv, ") else ", inner, ")"]) in
         /* ANY statement can throw (a call is an expression statement), so the
@@ -5314,7 +5314,7 @@ let _js_len(v) =
      * Caught throws only print `THROW`; this marker lets test runners tell
      * an unhandled exception from a handled one. */
     let body2 =
-      js_cat(["(let _ = ", body, " in (if box_get(_js_exc) != 0 then (let _ = print(str_cat(\"UNCAUGHT \", _js_str(box_get(_js_exc)))) in 0) else 0))"]) in
+      js_cat(["(let _ = ", body, " in (if box_get(_js_exc) then (let _ = print(str_cat(\"UNCAUGHT \", _js_str(box_get(_js_exc)))) in 0) else 0))"]) in
     /* main.js ~12× source; +1MB slack for headers / small files. */
     js_flat(js_cat([h0, h1, h2, hobj, h6, himp, h10, hjsrt, habi, hb, h8, hregexp, hglob, hinst, hp, hprom, body2, "\n"]), str_len(src) * 12 + 1048576)
 
