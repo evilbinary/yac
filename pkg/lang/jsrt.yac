@@ -524,7 +524,7 @@ let _js_seq(a, b) =
   else false
 let _js_arr_index_from(a, x, from0) = let a = _js_box_receiver(_js_unwrap(a)) in
   let n = _js_alen(a) in
-  let f = _js_int(from0) in
+  let f = _js_to_int(from0) in
   let st = if f < 0 then (let y = n + f in if y < 0 then 0 else y) else if f > n then n else f in
   let rec(i) = if i >= n then 0 - 1
     else if not (_js_ahas(a, i)) then rec(i + 1)
@@ -1210,6 +1210,14 @@ let _js_promise_proto = box_new()
 let _ = box_set(_js_promise_proto, 0)
 let js_promise_proto_set(m) = box_set(_js_promise_proto, m)
 
+/* `foo.prototype = new Array(...)` subclasses inherit the array methods. */
+let _js_proto_arr(o) =
+  let rec(w, n) =
+    if w == 0 or n > 64 then false
+    else if _js_is_arrlist(w) then true
+    else if kind(w) == 2 and len(w) > 1 then rec(fmap_get(nth(w, 1), "__proto__"), n + 1)
+    else false in
+  rec(o, 0)
 let _js_getp(o, self, k0) =
   let k = _js_key(k0) in
   if o == _js_nullv or o == _js_undefv then
@@ -1234,7 +1242,9 @@ let _js_getp(o, self, k0) =
       (if f == 0 then _js_arr_getp(o, k) else f)))
   else if kind(o) == 5 then (if k == "length" then len(o) else (if k == "toString" or k == "join" then fun(sep) -> _js_arr_tostr(o) else (let v = _js_arr_getp(o, k) in if v != 0 then v else _js_proto_get("Array", k))))
   else if kind(o) == 2 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" then (if k == "length" then len(o) else (if k == "toString" or k == "join" then fun(sep) -> _js_arr_tostr(o) else (let v = _js_arr_getp(o, k) in if v != 0 then v else _js_proto_get("Array", k))))
-  else _js_obj_getp(o, self, k)
+  else
+    (let v = _js_obj_getp(o, self, k) in
+     if v == _js_undefv and _js_proto_arr(o) then _js_proto_get("Array", k) else v)
 let _js_get(o, k) = _js_getp(o, o, k)
 
 /* ---- ToPrimitive / ToNumber (JS operators, not just numeric fast paths) --
