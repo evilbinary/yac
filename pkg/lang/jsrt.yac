@@ -504,13 +504,25 @@ let _js_delv(o, k0) =
   else if kind(o) == 6 then _js_del0(o, k)
   else true
 
+/* Strict equality: strings by value, numbers by value (NaN != NaN), all
+ * heap objects by pointer identity. YAC `==` is structural for lists, so
+ * object identity goes through the pointer as a decimal string. */
+let _js_ident(a, b) =
+  if kind(a) == 3 or kind(b) == 3 then kind(a) == 3 and kind(b) == 3 and a == b
+  else if kind(a) == 7 or kind(b) == 7 then a == b
+  else if is_int(a) or is_int(b) then is_int(a) and is_int(b) and a == b
+  else int_to_str(a) == int_to_str(b)
+let _js_seq(a, b) =
+  if _js_ident(a, b) then
+    (if kind(a) == 7 then a == a else if kind(b) == 7 then b == b else true)
+  else false
 let _js_arr_index_from(a, x, from0) = let a = _js_box_receiver(_js_unwrap(a)) in
   let n = _js_alen(a) in
   let f = _js_int(from0) in
   let st = if f < 0 then (let y = n + f in if y < 0 then 0 else y) else if f > n then n else f in
   let rec(i) = if i >= n then 0 - 1
     else if not (_js_ahas(a, i)) then rec(i + 1)
-    else if _js_aread(a, i) == x then i else rec(i + 1) in
+    else if _js_seq(_js_aread(a, i), x) then i else rec(i + 1) in
   rec(st)
 let _js_arr_index(a, x) = _js_arr_index_from(a, x, 0)
 
@@ -812,7 +824,7 @@ let _js_arr_lastindex_from(a, v, from0) = let a = _js_box_receiver(_js_unwrap(a)
   let st = if f < 0 then 0 - 1 else if f >= n then n - 1 else f in
   let rec(i) = if i < 0 then 0 - 1
     else if not (_js_ahas(a, i)) then rec(i - 1)
-    else if _js_aread(a, i) == v then i else rec(i - 1) in
+    else if _js_seq(_js_aread(a, i), v) then i else rec(i - 1) in
   rec(st)
 let _js_arr_lastindex(a, v) = _js_arr_lastindex_from(a, v, _js_undefv)
 
@@ -1280,18 +1292,6 @@ let _js_wrap_any(x) =
 /* Loose equality (`==` / `!=`): identity first, then ToPrimitive on objects,
  * then numeric comparison when either side is not a string. This is what
  * makes `false == "0"`, `1 == "1"` and `[1,2] == "1,2"` true. */
-/* Strict equality: strings by value, numbers by value (NaN != NaN), all
- * heap objects by pointer identity. YAC `==` is structural for lists, so
- * object identity goes through the pointer as a decimal string. */
-let _js_ident(a, b) =
-  if kind(a) == 3 or kind(b) == 3 then kind(a) == 3 and kind(b) == 3 and a == b
-  else if kind(a) == 7 or kind(b) == 7 then a == b
-  else if is_int(a) or is_int(b) then is_int(a) and is_int(b) and a == b
-  else int_to_str(a) == int_to_str(b)
-let _js_seq(a, b) =
-  if _js_ident(a, b) then
-    (if kind(a) == 7 then a == a else if kind(b) == 7 then b == b else true)
-  else false
 let _js_eq(a, b) =
   if _js_seq(a, b) then true
   else if a == _js_nullv or b == _js_nullv then
