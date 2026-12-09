@@ -1180,6 +1180,73 @@ and reached `.replace` as an empty object
 `_js_chk`'s sentinel-aware check. Regressions: `pat_default_missing`,
 `optcall_missing_prop`.
 
+### `Number(x)` must convert, not pass through
+
+Minimal repro:
+
+```js
+console.log(Number("3") === 3); // false before, true after
+```
+
+`Number(x)` was lowered to the argument expression unchanged, so
+`Number("3")` stayed the string `"3"`. Pixi's
+`updateRenderGroupTransforms` iterates object keys as strings and does
+`const depth = Number(key)`, then compares
+`child.relativeRenderGroupDepth === depth`; the string never matched, so
+`updateTransformAndChildren` never ran for the scene and every Canvas
+draw used an identity `groupTransform` (board drawn at 0,0 instead of the
+game-view position).
+
+Fix: `Number(x)` now calls `_js_number` (ToNumber + float normalisation);
+`Number()` is numeric zero. `_js_to_num` also handles sign, decimals and
+exponents instead of stopping at the first non-digit.
+
+Regression: `number_ctor`.
+
+### Test262 core-language sample
+
+Broad sparse sample over `test/language` core statements/expressions/types:
+
+```text
+ran 779, passed 355, failed 424, skipped 1576 (270s)
+skips: negative-test=643, async=156, feature flags=338, eval=91
+```
+
+Important failure clusters (priority order):
+
+- **Boolean identity**: yac boxes coerce `true`/`false` to integers 1/0, so
+  `true === 1` and `switch (true) { case 1: ... }` match. This breaks
+  `switch(true)` dispatch and strict identity. Needs a box-safe boolean
+  representation (pending).
+- **NaN/Infinity**: yac's float comparison treats `NaN == NaN` as true and
+  `NaN < 0` as true, and our `_js_f64_str` prints NaN/Infinity as `-0` or a
+  huge integer. `isNaN`, `NaN === NaN`, relational/equality checks with NaN
+  and `Math.sqrt(-1)` are therefore wrong. yac's native float compare needs
+  an IEEE-aware wrapper (pending).
+- **Loose equality**: `false == "0"` was false. Fixed by `_js_eq`
+  (identity, ToPrimitive, then numeric coercion); regression
+  `loose_eq_coerce`. Remaining equality failures are mostly the
+  boolean/null representation, `new Boolean` wrappers, NaN, and
+  non-numeric strings (`_js_to_num("a")` still returns 0 instead of NaN).
+- **Call argument evaluation order / non-callable**: `o.missing(f())`
+  checks callability before evaluating `f()`, and missing calls print a
+  no-op diagnostic instead of throwing `TypeError`.
+- **`Function.length`** is 0 for parameters with defaults/rest/trailing
+  commas (spec wants the count before the first default/rest).
+- **Mapped `arguments`**: writes to `arguments[0]` do not alias the first
+  parameter (11 `arguments-object/mapped` failures).
+- **Computed property names** in classes/objects are not parsed;
+  18 computed-class tests time out in the class-member parser.
+- **Array/object literal grammar**: elisions (`[,]`), trailing commas,
+  duplicate getters/setters, escaped identifiers.
+- **Sloppy-mode `this`**: functions passed to builtins should receive the
+  global object in non-strict mode; currently undefined.
+- **Class subclass builtins**: `class X extends Array/Error/...` does not
+  initialise the builtin instance (52 `subclass` failures).
+- **Strict-mode early errors** are mostly not enforced (assignment to
+  const, restricted properties, duplicate params, `with`).
+- **`in`/`instanceof` on primitives** do not throw `TypeError`.
+
 ### Game start after the two fixes
 
 With `for (var k in ...)` hoisting and optional-method-call receiver/args

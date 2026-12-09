@@ -9,7 +9,7 @@
  * `_js_str_replace` needs text.str.find, so this package pulls text.str. */
 
 package lang.jsrt
-export _js_unwrap, _js_undef, _js_fnum, _js_int, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat,
+export _js_unwrap, _js_undef, _js_fnum, _js_int, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_number, _js_eq,
   _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter,
@@ -171,18 +171,51 @@ let _js_bshr(a, b) = _js_fnum(bshr(_js_bi(a), _js_bi(b)))
 /* JS relational comparison never compares object pointers. A keyword/list
  * passed to `get`'s array fast path must not look like a numeric index. */
 let _js_rel_obj(v) = kind(v) == 2 or kind(v) == 5 or kind(v) == 6
-/* Numeric value of a numeric string (stops at the first non-digit). */
+/* Numeric value of a numeric string: optional sign, digits, fraction and
+ * exponent. Used by ToNumber, Number(x), Number("3") and Pixi's
+ * `Number(depthKey)` transform bookkeeping. */
 let _js_to_num(s) =
   let n = str_len(s) in
-  let rec(i, sign, acc) =
-    if i >= n then sign * acc
+  let sp(c) = c == 32 or c == 9 or c == 10 or c == 13 in
+  let skip(i) = if i >= n then i else if sp(str_ref(s, i)) then skip(i + 1) else i in
+  let i0 = skip(0) in
+  let sgn = if i0 < n and str_ref(s, i0) == 45 then 0.0 - 1.0 else 1.0 in
+  let i1 = if i0 < n and (str_ref(s, i0) == 45 or str_ref(s, i0) == 43) then i0 + 1 else i0 in
+  let idig(i, acc) =
+    if i >= n then [i, acc]
     else
       let c = str_ref(s, i) in
-      if i == 0 and c == 45 then rec(i + 1, 0 - 1, 0)
-      else if c >= 48 and c <= 57 then rec(i + 1, sign, acc * 10 + (c - 48))
-      else if c == 32 then rec(i + 1, sign, acc)
-      else sign * acc in
-  rec(0, 1, 0)
+      if c >= 48 and c <= 57 then idig(i + 1, acc * 10.0 + 1.0 * (c - 48))
+      else [i, acc] in
+  let pi = idig(i1, 0.0) in
+  let i2 = nth(pi, 0) in
+  let ip = nth(pi, 1) in
+  let fdig(i, sc, acc) =
+    if i >= n then [i, acc]
+    else
+      let c = str_ref(s, i) in
+      if c >= 48 and c <= 57 then fdig(i + 1, sc * 10.0, acc + (1.0 * (c - 48)) / sc)
+      else [i, acc] in
+  let pf = if i2 < n and str_ref(s, i2) == 46 then fdig(i2 + 1, 10.0, 0.0) else [i2, 0.0] in
+  let i3 = nth(pf, 0) in
+  let fp = nth(pf, 1) in
+  let xdig(i, acc) =
+    if i >= n then [i, acc]
+    else
+      let c = str_ref(s, i) in
+      if c >= 48 and c <= 57 then xdig(i + 1, acc * 10.0 + 1.0 * (c - 48))
+      else [i, acc] in
+  let pe =
+    if i3 < n and (str_ref(s, i3) == 101 or str_ref(s, i3) == 69) then
+      let e0 = i3 + 1 in
+      let es = if e0 < n and str_ref(s, e0) == 45 then 0.0 - 1.0 else 1.0 in
+      let e1 = if e0 < n and (str_ref(s, e0) == 45 or str_ref(s, e0) == 43) then e0 + 1 else e0 in
+      let xr = xdig(e1, 0.0) in
+      let pw(k, acc) = if k <= 0 then acc else pw(k - 1, acc * 10.0) in
+      let ex = pw(ftoi(nth(xr, 1)), 1.0) in
+      if es < 0.0 then 1.0 / ex else ex
+    else 1.0 in
+  sgn * ((ip + fp) * pe)
 /* Lexicographic comparison of two JS strings. */
 let _js_str_cmp(a, b) =
   let na = str_len(a) in
@@ -896,6 +929,21 @@ let _js_prim_num(x) =
   else if kind(p) == 7 or kind(p) == 0 then p
   else if kind(p) == 1 then 1
   else 0.0 / 0.0
+/* `Number(x)`: ToNumber with a real numeric zero for empty/missing input. */
+let _js_number(x) = _js_fnum(_js_prim_num(x))
+/* Loose equality (`==` / `!=`): identity first, then ToPrimitive on objects,
+ * then numeric comparison when either side is not a string. This is what
+ * makes `false == "0"`, `1 == "1"` and `[1,2] == "1,2"` true. */
+let _js_eq(a, b) =
+  if a == b then true
+  else if a == _js_undefv or b == _js_undefv then false
+  else
+    let pa = if _js_is_objval(a) then _js_prim(a) else a in
+    let pb = if _js_is_objval(b) then _js_prim(b) else b in
+    let ka = kind(pa) in
+    let kb = kind(pb) in
+    if ka == 3 and kb == 3 then pa == pb
+    else _js_fnum(_js_prim_num(pa)) == _js_fnum(_js_prim_num(pb))
 let _js_add(a, b) =
   let pa = _js_prim(a) in
   let pb = _js_prim(b) in
