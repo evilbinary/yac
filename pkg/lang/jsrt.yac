@@ -19,7 +19,7 @@ import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
 import lang.object { obj_exc as _js_exc, obj_gone as _js_gone, obj_del as _js_del0, obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc as _js_acc, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
-import lang.jsabi { _js_chk, _js_apply, _js_rest_fn, _js_pre4, _js_pre32, _js_list_cat4, _js_undefv, _js_true, _js_false, _js_boolv }
+import lang.jsabi { _js_chk, _js_apply, _js_rest_fn, _js_pre4, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_boolv }
 import num.math { ftoi }
 
 /* `_js_undefv` (the absent-property sentinel) lives in lang.jsabi so the call
@@ -93,6 +93,7 @@ let _js_str(x) =
     if _js_is_boxed(v) then _js_str(_js_boxed_get(v))
     else if v == _js_true then "true"
     else if v == _js_false then "false"
+    else if v == _js_nullv then "null"
     else if v == _js_undefv then "undefined"
     else if is_int(v) then int_to_str(v)
     else if kind(v) == 7 then _js_f64_str(v)
@@ -141,7 +142,9 @@ let _js_str(x) =
  * must go through toString (or a stable structural string) before the fmap
  * lookup. Keeping the object itself made `o[kw] = v; o[kw]` return 0. */
 let _js_key(k) =
-  if kind(k) == 3 then k
+  if k == _js_nullv then "null"
+  else if k == _js_undefv then "undefined"
+  else if kind(k) == 3 then k
   else if is_int(k) then int_to_str(k)
   else if kind(k) == 7 then int_to_str(ftoi(k))
   else
@@ -157,7 +160,7 @@ let _js_key(k) =
     else _js_str(k)
 
 /* Boolean -> "true"/"false" (yac's own bool prints as 1/0). */
-let _js_bool(x) = if x == _js_true then "true" else if x == _js_false or x == _js_undefv then "false" else if x then "true" else "false"
+let _js_bool(x) = if x == _js_true then "true" else if x == _js_false or x == _js_undefv or x == _js_nullv then "false" else if x then "true" else "false"
 
 /* typeof for the dynamic case, using the total `kind` prim:
  *   0 int, 1 nil, 2 cons, 3 str, 4 bytes, 5 listbuf, 6 other, 7 float.
@@ -167,6 +170,7 @@ let _js_bool(x) = if x == _js_true then "true" else if x == _js_false or x == _j
 let _js_typeof(x) =
   let k = kind(x) in
   if x == _js_true or x == _js_false then "boolean"
+  else if x == _js_nullv then "object"
   else if x == _js_undefv then "undefined"
   else if k == 3 then "string"
   else if k == 7 then "number"
@@ -181,7 +185,7 @@ let _js_truth(x) =
   let k = kind(x) in
   if x == _js_true then true
   else if x == _js_false then false
-  else if x == _js_undefv then false
+  else if x == _js_undefv or x == _js_nullv then false
   else if k == 3 then str_len(x) > 0
   else if k == 7 then x == x and x != 0.0
   else x != 0
@@ -196,17 +200,17 @@ let _js_unwrap(o) =
 
 /* `x === void 0`: undefined is integer 0 here, but a computed numeric zero is
  * a float (JS / always emits `1.0 * a / b`), so 0.0 is a real value. */
-let _js_undef(x) = x == _js_undefv or (kind(x) != 7 and x == 0)
+let _js_undef(x) = x == _js_undefv or x == _js_nullv or (kind(x) != 7 and x == 0)
 /* Object-literal values: keep a real numeric zero distinct from the runtime's
  * undefined marker (integer 0). Arithmetic already produces floats for /;
  * this covers literal `{ priority: 0 }` style properties. */
 let _js_fnum(v) = if kind(v) == 0 and v == 0 then 0.0 else v
 /* JS bit ops coerce through ToInt32; yac's bshl/bor return garbage for
  * floats (Color._refreshInt got a heap pointer from 1.0 * 255 << 16). */
-let _js_bi(v) = if v == _js_undefv then 0 else if v == _js_true then 1 else if v == _js_false then 0 else if kind(v) == 7 then (if v != v then 0 else ftoi(v)) else v
+let _js_bi(v) = if v == _js_undefv or v == _js_nullv then 0 else if v == _js_true then 1 else if v == _js_false then 0 else if kind(v) == 7 then (if v != v then 0 else ftoi(v)) else v
 /* JS numeric indices/lengths may be integral floats (e.g. 0.0 from a
  * subtraction). Yac list/string primitives need a machine int. */
-let _js_int(v) = if v == _js_undefv then 0 else if v == _js_true then 1 else if v == _js_false then 0 else if kind(v) == 7 then (if v != v then 0 else ftoi(v)) else v
+let _js_int(v) = if v == _js_undefv or v == _js_nullv then 0 else if v == _js_true then 1 else if v == _js_false then 0 else if kind(v) == 7 then (if v != v then 0 else ftoi(v)) else v
 /* Bit results are JS numbers too: a zero bitmask is 0.0, not undefined. */
 let _js_band(a, b) = _js_fnum(band(_js_bi(a), _js_bi(b)))
 let _js_bor(a, b) = _js_fnum(bor(_js_bi(a), _js_bi(b)))
@@ -298,7 +302,8 @@ let _js_to_num(s) =
         yac_f64_from_str(str_slice(s, i0, i5 - i0))
       else isnan
 let _js_to_int(v) =
-  if v == _js_true then 1
+  if v == _js_nullv or v == _js_undefv then 0
+  else if v == _js_true then 1
   else if v == _js_false then 0
   else if kind(v) == 3 then ftoi(_js_to_num(v))
   else if kind(v) == 2 or kind(v) == 5 then
@@ -328,8 +333,8 @@ let _js_str_cmp(a, b) =
 let _js_cmp(a, b) =
   if kind(a) == 3 and kind(b) == 3 then _js_str_cmp(a, b)
   else
-    let x = if a == _js_true then 1.0 else if a == _js_false then 0.0 else if kind(a) == 3 then _js_to_num(a) else a in
-    let y = if b == _js_true then 1.0 else if b == _js_false then 0.0 else if kind(b) == 3 then _js_to_num(b) else b in
+    let x = if a == _js_true then 1.0 else if a == _js_false then 0.0 else if a == _js_nullv then 0.0 else if kind(a) == 3 then _js_to_num(a) else a in
+    let y = if b == _js_true then 1.0 else if b == _js_false then 0.0 else if b == _js_nullv then 0.0 else if kind(b) == 3 then _js_to_num(b) else b in
     if kind(x) == 7 and x != x then 2
     else if kind(y) == 7 and y != y then 2
     else if x < y then 0 - 1 else if x > y then 1 else 0
@@ -1075,6 +1080,8 @@ let _js_objproto = _js_obj(0)
 let _js_obj_tostr(o) =
   let t = _js_obj_getp0(o, o, "@@toStringTag", 0) in
   if kind(t) == 3 then str_cat("[object ", str_cat(t, "]"))
+  else if o == _js_nullv then "[object Null]"
+  else if o == _js_undefv then "[object Undefined]"
   else if _js_is_boxed(o) then str_cat("[object ", str_cat(_js_boxed_tag(o), "]"))
   else if _js_is_arrlist(o) then "[object Array]"
   else if kind(o) == 3 then "[object String]"
@@ -1177,7 +1184,9 @@ let js_promise_proto_set(m) = box_set(_js_promise_proto, m)
 
 let _js_getp(o, self, k0) =
   let k = _js_key(k0) in
-  if o == 0 then
+  if o == _js_nullv or o == _js_undefv then
+    _js_type_error("Cannot read properties of null or undefined")
+  else if o == 0 then
     (if k == "toString" or k == "toLocaleString" then fun(b) -> (if b == 0 or b == 10 then "0" else _js_int_base(0, b))
      else if k == "valueOf" then fun() -> 0
      else if k == "toFixed" then fun(d) -> _js_fixed(0, d)
@@ -1220,14 +1229,14 @@ let _js_prim_default(x) =
 let _js_str_this(_) =
   let t = box_get(_js_this) in
   if t == _js_true or t == _js_false then _js_str(t)
-  else if t == 0 or t == _js_undefv then _js_type_error("String method called on null or undefined")
+  else if t == _js_nullv or t == _js_undefv then _js_type_error("String method called on null or undefined")
   else if kind(t) == 2 or kind(t) == 5 then _js_prim_tostr(t)
   else _js_str(t)
 let _js_prim(x) =
   if _js_is_boxed(x) then _js_prim(_js_boxed_get(x))
   else let k = kind(x) in
   if x == _js_true or x == _js_false then x
-  else if x == _js_undefv then x
+  else if x == _js_undefv or x == _js_nullv then x
   else if k == 3 or k == 7 or k == 0 or k == 1 then x
   else if k == 5 then _js_arr_tostr(x)
   else if k == 2 and (len(x) == 0 or (nth(x, 0) != "$o" and nth(x, 0) != "$p" and nth(x, 0) != "$proxy" and nth(x, 0) != "$acc")) then _js_arr_tostr(x)
@@ -1235,6 +1244,7 @@ let _js_prim(x) =
 let _js_prim_num(x) =
   if x == _js_true then 1.0
   else if x == _js_false then 0.0
+  else if x == _js_nullv then 0.0
   else
   let p = _js_prim(x) in
   if kind(p) == 3 then _js_fnum(_js_to_num(p))
@@ -1262,6 +1272,8 @@ let _js_wrap_any(x) =
  * makes `false == "0"`, `1 == "1"` and `[1,2] == "1,2"` true. */
 let _js_eq(a, b) =
   if a == b then true
+  else if a == _js_nullv or b == _js_nullv then
+    (a == _js_undefv or b == _js_undefv)
   else if a == _js_true or a == _js_false or b == _js_true or b == _js_false then
     _js_fnum(_js_prim_num(a)) == _js_fnum(_js_prim_num(b))
   else if a == _js_undefv or b == _js_undefv then false
@@ -1295,7 +1307,9 @@ let _js_arr_setlen(a, n0) =
      rec(old))
 let _js_setp(o, self, k0, x) =
   let k = _js_key(k0) in
-  if o == 0 then x
+  if o == _js_nullv or o == _js_undefv then
+    (let _ = _js_type_error("Cannot set properties of null or undefined") in x)
+  else if o == 0 then x
   else if kind(o) == 6 then
     (let m = _js_fnprops_m(o) in
      let cur = fmap_get(m, k) in
@@ -1431,11 +1445,11 @@ let _js_is_array(o) = _js_boolv(kind(o) == 5)
 /* `instanceof Object` / `Function` are true for every non-primitive value;
  * object literals/arrays/functions do not carry an explicit __proto__ link to
  * the core prototypes in this runtime. */
-let _js_instanceof_object(o) = _js_boolv(kind(o) == 2 or kind(o) == 5 or kind(o) == 6)
+let _js_instanceof_object(o) = _js_boolv(o != _js_nullv and o != _js_undefv and (kind(o) == 2 or kind(o) == 5 or kind(o) == 6))
 let _js_instanceof_function(o) = _js_boolv(kind(o) == 6)
 
 let _js_instanceof(o, c) =
-  if c == 0 or o == 0 or is_int(o) or kind(o) == 3 or kind(o) == 6 then false
+  if c == 0 or o == 0 or o == _js_nullv or o == _js_undefv or is_int(o) or kind(o) == 3 or kind(o) == 6 then false
   else if kind(o) != 2 then false
   else
     let p = _js_ctor_proto(c) in
