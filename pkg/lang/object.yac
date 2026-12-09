@@ -201,14 +201,13 @@ let obj_static_binds = box_new()
 let _ = box_set(obj_static_binds, 0)
 let obj_fnprops_put(fn, k, v) =
   let xs = box_get(obj_fnprops) in
-  let n = if xs == 0 then 0 else len(xs) in
-  let recg(i) =
-    if i >= n then 0
+  let recg(ys) =
+    if ys == 0 or ys == [] then 0
     else
-      let p = nth(xs, i) in
+      let p = nth(ys, 0) in
       if nth(p, 0) == fn then (let _ = fmap_put(nth(p, 1), k, v) in 1)
-      else recg(i + 1) in
-  if recg(0) == 1 then 0
+      else recg(tail(ys)) in
+  if recg(xs) == 1 then 0
   else
     let x = fmap_new(0) in
     let _ = fmap_put(x, k, v) in
@@ -276,8 +275,8 @@ let obj_reg(fn, proto) =
   let _ = box_set(obj_ctors, m2) in
   let _ = list_push(m2, [fn, proto]) in 0
 let obj_find_proto(xs, c, i) =
-  if i >= len(xs) then 0
-  else (let e = nth(xs, i) in if nth(e, 0) == c then nth(e, 1) else obj_find_proto(xs, c, i + 1))
+  if xs == 0 or xs == [] then 0
+  else (let e = nth(xs, 0) in if nth(e, 0) == c then nth(e, 1) else obj_find_proto(tail(xs), c, 0))
 let obj_ctor_fn(c) =
   if is_int(c) then c
   else if kind(c) != 2 then c
@@ -291,8 +290,13 @@ let obj_fn_proto(v) =
 let obj_fn_proto_set(v, p) =
   let m = box_get(obj_ctors) in
   let m2 = if m == 0 then (let x = list_new() in (let _ = box_set(obj_ctors, x) in x)) else m in
-  let rec(i) = if i >= len(m2) then 0 else if nth(nth(m2, i), 0) == v then (let _ = list_set(m2, i, [v, p]) in 1) else rec(i + 1) in
-  let _ = if rec(0) == 1 then 0 else list_push(m2, [v, p]) in p
+  let recg(ys) =
+    if ys == 0 or ys == [] then 0
+    else
+      let e = nth(ys, 0) in
+      if nth(e, 0) == v then (let _ = list_set(e, 1, p) in 1)
+      else recg(tail(ys)) in
+  let _ = if recg(m2) == 1 then 0 else list_push(m2, [v, p]) in p
 let obj_omit(o, keys) =
   if is_int(o) then obj_new(0)
   else

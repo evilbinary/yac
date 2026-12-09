@@ -1235,6 +1235,14 @@ Important failure clusters (priority order):
   (count parameters before the first default/rest; arrows now carry the length
   on the `_js_arrow` wrapper too). Regression `fn_length_defaults`.
   Test262 function/arrow/method sample improved to 35/43.
+- **Function property side table (B)**: `_js_fnprops` is a linked list, but
+  `_js_fnprops_find`/`_js_hprops`/`obj_fnprops_put`/`obj_find_proto` walked it
+  with `len(xs)` + `nth(xs, i)`. `nth` is O(n) on a linked list, so every
+  lookup was O(n²); main.js creates 6514 functions (`_js_fn_len` per closure),
+  which made top-level initialization effectively O(n³) and hung before
+  `js_browser_boot` (hundreds of MB, no output). The side tables now walk
+  `nth(xs, 0)` + `tail(xs)` once. Minimal repro: create 3000 closures and read
+  `.length` from each. Regression `fn_length_many` (1000 closures).
 - **Mapped `arguments`**: writes to `arguments[0]` do not alias the first
   parameter (11 `arguments-object/mapped` failures).
 - **Computed property names** in classes/objects are not parsed;

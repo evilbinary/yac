@@ -379,10 +379,12 @@ let _js_arr_read(a, i) = (let v = nth(a, _js_int(i)) in if _js_is_hole(v) then 0
 /* Generic array-like protocol: listbufs/cons arrays, strings, and plain
  * objects with an own/inherited numeric index and `length`. */
 let _js_hprops(f) =
-  let xs = box_get(_js_fnprops) in
-  let n = if xs == 0 then 0 else len(xs) in
-  let rec(i) = if i >= n then 0 else (let p = nth(xs, i) in (if nth(p, 0) == f then nth(p, 1) else rec(i + 1))) in
-  rec(0)
+  let rec(xs) =
+    if xs == 0 or xs == [] then 0
+    else
+      let p = nth(xs, 0) in
+      if nth(p, 0) == f then nth(p, 1) else rec(tail(xs)) in
+  rec(box_get(_js_fnprops))
 let _js_is_arrlist(o) =
   kind(o) == 5
   or (kind(o) == 2 and (len(o) == 0
@@ -1036,10 +1038,12 @@ let _js_str_getp(s, k) =
    * corrupted tags such as Reagent's :div. */
   else 0
 let _js_fnprops_find(o) =
-  let xs = box_get(_js_fnprops) in
-  let n = if xs == 0 then 0 else len(xs) in
-  let rec(i) = if i >= n then 0 else (let p = nth(xs, i) in (if nth(p, 0) == o then nth(p, 1) else rec(i + 1))) in
-  rec(0)
+  let rec(xs) =
+    if xs == 0 or xs == [] then 0
+    else
+      let p = nth(xs, 0) in
+      if nth(p, 0) == o then nth(p, 1) else rec(tail(xs)) in
+  rec(box_get(_js_fnprops))
 let _js_fnprops_m(o) =
   let m = _js_fnprops_find(o) in
   if m != 0 then m
