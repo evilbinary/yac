@@ -9,7 +9,7 @@
  * `_js_str_replace` needs text.str.find, so this package pulls text.str. */
 
 package lang.jsrt
-export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_int, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_number, _js_eq, _js_fn_len,
+export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_seq, _js_int, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_number, _js_eq, _js_fn_len,
   _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter, _js_hasown,
@@ -1270,8 +1270,20 @@ let _js_wrap_any(x) =
 /* Loose equality (`==` / `!=`): identity first, then ToPrimitive on objects,
  * then numeric comparison when either side is not a string. This is what
  * makes `false == "0"`, `1 == "1"` and `[1,2] == "1,2"` true. */
+/* Strict equality: strings by value, numbers by value (NaN != NaN), all
+ * heap objects by pointer identity. YAC `==` is structural for lists, so
+ * object identity goes through the pointer as a decimal string. */
+let _js_ident(a, b) =
+  if kind(a) == 3 or kind(b) == 3 then kind(a) == 3 and kind(b) == 3 and a == b
+  else if kind(a) == 7 or kind(b) == 7 then a == b
+  else if is_int(a) or is_int(b) then a == b
+  else int_to_str(a) == int_to_str(b)
+let _js_seq(a, b) =
+  if _js_ident(a, b) then
+    (if kind(a) == 7 then a < a else if kind(b) == 7 then b < b else true)
+  else false
 let _js_eq(a, b) =
-  if a == b then true
+  if _js_seq(a, b) then true
   else if a == _js_nullv or b == _js_nullv then
     (a == _js_undefv or b == _js_undefv)
   else if a == _js_true or a == _js_false or b == _js_true or b == _js_false then
