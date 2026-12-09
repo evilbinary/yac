@@ -140,6 +140,12 @@ let _js_str(x) =
 /* ToPropertyKey: JS object keys are strings; a keyword/object used as a key
  * must go through toString (or a stable structural string) before the fmap
  * lookup. Keeping the object itself made `o[kw] = v; o[kw]` return 0. */
+/* String.prototype methods coerce their receiver, but null/undefined must
+ * throw TypeError instead of becoming "0"/"undefined". */
+let _js_str_this(_) =
+  let t = box_get(_js_this) in
+  if t == 0 or t == _js_undefv then _js_type_error("String method called on null or undefined")
+  else _js_str(t)
 let _js_key(k) =
   if kind(k) == 3 then k
   else if is_int(k) then int_to_str(k)
@@ -361,6 +367,11 @@ let _js_arr_read(a, i) = (let v = nth(a, _js_int(i)) in if _js_is_hole(v) then 0
 
 /* Generic array-like protocol: listbufs/cons arrays, strings, and plain
  * objects with an own/inherited numeric index and `length`. */
+let _js_hprops(f) =
+  let xs = box_get(_js_fnprops) in
+  let n = if xs == 0 then 0 else len(xs) in
+  let rec(i) = if i >= n then 0 else (let p = nth(xs, i) in (if nth(p, 0) == f then nth(p, 1) else rec(i + 1))) in
+  rec(0)
 let _js_is_arrlist(o) =
   kind(o) == 5
   or (kind(o) == 2 and (len(o) == 0
@@ -380,6 +391,10 @@ let _js_alen(o) =
     let n = _js_obj_getp0(o, o, "length", _js_this) in
     let n = if _js_undef(n) then 0 else if kind(n) == 3 then _js_int(_js_to_num(n)) else _js_int(n) in
     if n < 0 then 0 else n
+  else if kind(o) == 6 then
+    (let m = _js_hprops(o) in
+     let n = if m == 0 then 0 else fmap_get(m, "length") in
+     if _js_undef(n) then 0 else _js_int(n))
   else 0
 let _js_ahas(o, i) =
   if _js_is_boxed(o) then
@@ -389,6 +404,7 @@ let _js_ahas(o, i) =
   else if _js_is_arrlist(o) then i < len(o) and not _js_is_hole(nth(o, i))
   else if kind(o) == 3 then i < str_len(o)
   else if kind(o) == 2 then fmap_has(nth(o, 1), _js_key(i))
+  else if kind(o) == 6 then (let m = _js_hprops(o) in m != 0 and fmap_has(m, _js_key(i)))
   else false
 let _js_aread(o, i) =
   if _js_is_boxed(o) then
@@ -398,6 +414,7 @@ let _js_aread(o, i) =
   else if _js_is_arrlist(o) then _js_arr_read(o, i)
   else if kind(o) == 3 then str_chr(str_ref(o, i))
   else if kind(o) == 2 then _js_obj_getp0(o, o, _js_key(i), _js_this)
+  else if kind(o) == 6 then (let m = _js_hprops(o) in if m == 0 then 0 else fmap_get(m, _js_key(i)))
   else 0
 
 /* Array.slice(a, s, e) -> a new listbuf of a[s..e).
@@ -428,11 +445,7 @@ let _js_hidx(k) =
           else (let c = str_ref(k, i) in
                 if c >= 48 and c <= 57 then rec(i + 1, acc * 10 + (c - 48)) else (0 - 1)) in
         let v = rec(0, 0) in if v < 0 then 0 - 1 else v)
-let _js_hprops(f) =
-  let xs = box_get(_js_fnprops) in
-  let n = if xs == 0 then 0 else len(xs) in
-  let rec(i) = if i >= n then 0 else (let p = nth(xs, i) in (if nth(p, 0) == f then nth(p, 1) else rec(i + 1))) in
-  rec(0)
+
 /* Arrays are listbufs, so they have no property map of their own. Keep a
  * side table (linear, array count is small) for arbitrary properties such as
  * `arr.getClass = Object.prototype.toString`; indexed access still uses the
@@ -1273,18 +1286,18 @@ let _ = _js_set(_js_bproto_array, "indexOf", _js_fn_len(fun(a) -> _js_arr_index(
 let _ = _js_set(_js_bproto_array, "slice", _js_fn_len(_js_rest_fn(fun(args) -> _js_arr_slice(box_get(_js_this), (if len(args) > 0 then nth(args, 0) else 0), (if len(args) > 1 then nth(args, 1) else _js_undefv)), 1), 2))
 let _ = _js_set(_js_bproto_array, "join", _js_fn_len(fun(a) -> _js_arr_join(box_get(_js_this), a), 1))
 let _ = _js_set(_js_bproto_array, "reduce", _js_fn_len(_js_rest_fn(fun(args) -> (let f = nth(args, 0) in if len(args) > 1 then _js_arr_reduce(box_get(_js_this), f, nth(args, 1)) else _js_arr_reduce0(box_get(_js_this), f)), 1), 2))
-let _ = _js_set(_js_bproto_string, "slice", _js_fn_len(_js_rest_fn(fun(args) -> _js_apply(_js_str_getp(_js_str(box_get(_js_this)), "slice"), args), 1), 2))
-let _ = _js_set(_js_bproto_string, "substring", _js_fn_len(_js_rest_fn(fun(args) -> _js_apply(_js_str_getp(_js_str(box_get(_js_this)), "substring"), args), 1), 2))
-let _ = _js_set(_js_bproto_string, "substr", _js_fn_len(_js_rest_fn(fun(args) -> _js_apply(_js_str_getp(_js_str(box_get(_js_this)), "substr"), args), 1), 2))
-let _ = _js_set(_js_bproto_string, "trim", _js_fn_len(fun() -> _js_str_getp(_js_str(box_get(_js_this)), "trim")(), 0))
-let _ = _js_set(_js_bproto_string, "startsWith", _js_fn_len(fun(a) -> _js_str_getp(_js_str(box_get(_js_this)), "startsWith")(a), 1))
-let _ = _js_set(_js_bproto_string, "endsWith", _js_fn_len(fun(a) -> _js_str_getp(_js_str(box_get(_js_this)), "endsWith")(a), 1))
-let _ = _js_set(_js_bproto_string, "indexOf", _js_fn_len(fun(a) -> _js_str_getp(_js_str(box_get(_js_this)), "indexOf")(a), 1))
-let _ = _js_set(_js_bproto_string, "split", _js_fn_len(fun(a) -> _js_str_getp(_js_str(box_get(_js_this)), "split")(a), 1))
-let _ = _js_set(_js_bproto_string, "charAt", _js_fn_len(fun(a) -> _js_str_getp(_js_str(box_get(_js_this)), "charAt")(a), 1))
-let _ = _js_set(_js_bproto_string, "charCodeAt", _js_fn_len(fun(a) -> _js_str_getp(_js_str(box_get(_js_this)), "charCodeAt")(a), 1))
-let _ = _js_set(_js_bproto_string, "toUpperCase", _js_fn_len(fun() -> _js_str_getp(_js_str(box_get(_js_this)), "toUpperCase")(), 0))
-let _ = _js_set(_js_bproto_string, "toLowerCase", _js_fn_len(fun() -> _js_str_getp(_js_str(box_get(_js_this)), "toLowerCase")(), 0))
+let _ = _js_set(_js_bproto_string, "slice", _js_fn_len(_js_rest_fn(fun(args) -> _js_apply(_js_str_getp(_js_str_this(0), "slice"), args), 1), 2))
+let _ = _js_set(_js_bproto_string, "substring", _js_fn_len(_js_rest_fn(fun(args) -> _js_apply(_js_str_getp(_js_str_this(0), "substring"), args), 1), 2))
+let _ = _js_set(_js_bproto_string, "substr", _js_fn_len(_js_rest_fn(fun(args) -> _js_apply(_js_str_getp(_js_str_this(0), "substr"), args), 1), 2))
+let _ = _js_set(_js_bproto_string, "trim", _js_fn_len(fun() -> _js_str_getp(_js_str_this(0), "trim")(), 0))
+let _ = _js_set(_js_bproto_string, "startsWith", _js_fn_len(fun(a) -> _js_str_getp(_js_str_this(0), "startsWith")(a), 1))
+let _ = _js_set(_js_bproto_string, "endsWith", _js_fn_len(fun(a) -> _js_str_getp(_js_str_this(0), "endsWith")(a), 1))
+let _ = _js_set(_js_bproto_string, "indexOf", _js_fn_len(fun(a) -> _js_str_getp(_js_str_this(0), "indexOf")(a), 1))
+let _ = _js_set(_js_bproto_string, "split", _js_fn_len(fun(a) -> _js_str_getp(_js_str_this(0), "split")(a), 1))
+let _ = _js_set(_js_bproto_string, "charAt", _js_fn_len(fun(a) -> _js_str_getp(_js_str_this(0), "charAt")(a), 1))
+let _ = _js_set(_js_bproto_string, "charCodeAt", _js_fn_len(fun(a) -> _js_str_getp(_js_str_this(0), "charCodeAt")(a), 1))
+let _ = _js_set(_js_bproto_string, "toUpperCase", _js_fn_len(fun() -> _js_str_getp(_js_str_this(0), "toUpperCase")(), 0))
+let _ = _js_set(_js_bproto_string, "toLowerCase", _js_fn_len(fun() -> _js_str_getp(_js_str_this(0), "toLowerCase")(), 0))
 let _ = _js_set(_js_bproto_boolean, "valueOf", _js_fn_len(fun() -> (if _js_is_boxed(box_get(_js_this)) then _js_boxed_get(box_get(_js_this)) else box_get(_js_this)), 0))
 let _ = _js_set(_js_bproto_boolean, "toString", _js_fn_len(fun() -> _js_str(if _js_is_boxed(box_get(_js_this)) then _js_boxed_get(box_get(_js_this)) else box_get(_js_this)), 0))
 let _ = _js_set(_js_bproto_number, "valueOf", _js_fn_len(fun() -> (if _js_is_boxed(box_get(_js_this)) then _js_boxed_get(box_get(_js_this)) else box_get(_js_this)), 0))

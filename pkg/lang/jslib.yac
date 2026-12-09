@@ -460,8 +460,14 @@ let js_missing(obj, m) =
 let js_math(m, args) =
   if m == "round" then
     (if len(args) == 0 then 0 else 1.0 * ftoi(nth(args, 0) + 0.5))
-  else if m == "floor" or m == "ceil" or m == "trunc" then
-    (if len(args) == 0 then 0 else nth(args, 0))
+  else if m == "trunc" then
+    (if len(args) == 0 then 0 else _js_fnum(ftoi(nth(args, 0))))
+  else if m == "floor" then
+    (if len(args) == 0 then 0
+     else (let x = nth(args, 0) in (let i = ftoi(x) in _js_fnum(if 1.0 * i > x then i - 1 else i))))
+  else if m == "ceil" then
+    (if len(args) == 0 then 0
+     else (let x = nth(args, 0) in (let i = ftoi(x) in _js_fnum(if 1.0 * i < x then i + 1 else i))))
   else if m == "random" then 0
   else if m == "abs" then abs(nth(args, 0))
   else if m == "sqrt" then sqrt(nth(args, 0))
