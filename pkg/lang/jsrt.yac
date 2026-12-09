@@ -13,11 +13,12 @@ export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_int, _js_band, _js_bor, _j
   _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter,
+  _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, _js_delv,
   _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
-import lang.object { obj_exc as _js_exc, obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc as _js_acc, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
+import lang.object { obj_exc as _js_exc, obj_gone as _js_gone, obj_del as _js_del0, obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc as _js_acc, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
 import lang.jsabi { _js_chk, _js_apply, _js_rest_fn, _js_pre4, _js_pre32, _js_list_cat4, _js_undefv, _js_true, _js_false, _js_boolv }
 import num.math { ftoi }
 
@@ -27,10 +28,13 @@ import num.math { ftoi }
 /* Callback guards. JS builtins must throw TypeError before iterating when
  * the callback is not callable; set the shared exception box and return 0,
  * callers check _js_exc before invoking it. */
+let _js_typeerror_ctor = box_new()
+let _ = box_set(_js_typeerror_ctor, 0)
 let _js_type_error(m) =
   let o = _js_obj(0) in
   let _ = fmap_put(nth(o, 1), "message", m) in
   let _ = fmap_put(nth(o, 1), "name", "TypeError") in
+  let _ = fmap_put(nth(o, 1), "constructor", box_get(_js_typeerror_ctor)) in
   let _ = box_set(_js_exc, o) in 0
 let _js_ck(f, t) = if kind(f) == 6 then f else _js_type_error(t)
 
@@ -339,7 +343,7 @@ let _js_alen(o) =
   else if kind(o) == 3 then str_len(o)
   else if kind(o) == 2 then
     let n = _js_obj_getp0(o, o, "length", 0) in
-    let n = if _js_undef(n) then 0 else _js_int(n) in
+    let n = if _js_undef(n) then 0 else if kind(n) == 3 then _js_int(_js_to_num(n)) else _js_int(n) in
     if n < 0 then 0 else n
   else 0
 let _js_ahas(o, i) =
@@ -399,8 +403,17 @@ let _js_hasown_raw(o, k0) =
     (if k == "length" or k == "name" or k == "prototype" then true
      else (let m = _js_hprops(o) in m != 0 and fmap_has(m, k)))
   else if is_int(o) or kind(o) == 0 or kind(o) == 7 then false
-  else (k != "__proto__" and fmap_has(nth(o, 1), k))
+  else (k != "__proto__" and fmap_has(nth(o, 1), k) and fmap_get(nth(o, 1), k) != _js_gone)
 let _js_hasown(o, k0) = _js_boolv(_js_hasown_raw(o, k0))
+/* `delete o[k]`: arrays get a hole, objects get obj_gone. */
+let _js_delv(o, k0) =
+  let k = _js_key(k0) in
+  if _js_is_arrlist(o) and kind(o) == 5 then
+    let i = _js_hidx(k) in
+    if i >= 0 and i < len(o) then (let _ = list_set(o, i, _js_hole) in true) else true
+  else if kind(o) == 2 and len(o) > 0 and nth(o, 0) == "$o" then _js_del0(o, k)
+  else if kind(o) == 6 then _js_del0(o, k)
+  else true
 
 let _js_arr_index_from(a, x, from0) = let a = _js_unwrap(a) in
   let n = _js_alen(a) in
@@ -913,6 +926,12 @@ let _js_unkobj(proto2) =
   let o = _js_obj(proto2) in
   let _ = fmap_put(nth(o, 1), "$unk", 1) in o
 let _js_objproto = _js_obj(0)
+let _js_obj_tostr(o) =
+  let t = _js_obj_getp0(o, o, "@@toStringTag", 0) in
+  if kind(t) == 3 then str_cat("[object ", str_cat(t, "]")) else "[object Object]"
+let _js_tagobj(t) =
+  let o = _js_obj(0) in
+  let _ = fmap_put(nth(o, 1), "@@toStringTag", t) in o
 let _js_isproto(p, v) =
   if p == _js_objproto and (kind(v) == 2 or kind(v) == 5 or kind(v) == 6) then true
   else
@@ -925,7 +944,7 @@ let _js_isproto(p, v) =
 let _ = fmap_put(nth(_js_objproto, 1), "hasOwnProperty", fun(k) -> _js_hasown(box_get(_js_this), k))
 let _ = fmap_put(nth(_js_objproto, 1), "isPrototypeOf", fun(v) -> _js_boolv(_js_isproto(box_get(_js_this), v)))
 let _ = fmap_put(nth(_js_objproto, 1), "propertyIsEnumerable", fun(k) -> _js_hasown(box_get(_js_this), k))
-let _ = fmap_put(nth(_js_objproto, 1), "toString", fun() -> "[object Object]")
+let _ = fmap_put(nth(_js_objproto, 1), "toString", fun() -> _js_obj_tostr(box_get(_js_this)))
 let _ = fmap_put(nth(_js_objproto, 1), "toLocaleString", fun() -> "[object Object]")
 let _js_Object0 = _js_obj(0)
 let _ = fmap_put(nth(_js_Object0, 1), "prototype", _js_objproto)
@@ -1091,6 +1110,25 @@ let _js_setp(o, self, k0, x) =
   else if (kind(o) == 5 or (kind(o) == 2 and len(o) > 0 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" and nth(o, 0) != "$proxy")) and k == "length" then _js_arr_setlen(o, x)
   else _js_obj_setp(o, self, k, x)
 let _js_set(o, k, x) = _js_setp(o, o, k, x)
+let _js_error_ctor_make(nm) =
+  let proto = _js_obj(_js_objproto) in
+  let cb = box_new() in
+  let ctor = fun(m) ->
+    let o = _js_errobj(m) in
+    let _ = fmap_put(nth(o, 1), "name", nm) in
+    let _ = fmap_put(nth(o, 1), "constructor", box_get(cb)) in o in
+  let _ = box_set(cb, ctor) in
+  let _ = _js_set(ctor, "name", nm) in
+  let _ = _js_set(ctor, "prototype", proto) in
+  ctor
+let _js_TypeError = _js_error_ctor_make("TypeError")
+let _js_Error = _js_error_ctor_make("Error")
+let _js_ReferenceError = _js_error_ctor_make("ReferenceError")
+let _js_RangeError = _js_error_ctor_make("RangeError")
+let _js_SyntaxError = _js_error_ctor_make("SyntaxError")
+let _js_EvalError = _js_error_ctor_make("EvalError")
+let _js_URIError = _js_error_ctor_make("URIError")
+let _ = box_set(_js_typeerror_ctor, _js_TypeError)
 /* -1 when k is not a numeric index string. */
 let _js_idx_num(k) =
   if kind(k) == 7 then ftoi(k)
