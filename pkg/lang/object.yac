@@ -102,6 +102,7 @@ let obj_getp(o, self, k0, th) =
    * cycles. Stop at a generous depth instead of exhausting the stack. */
   let rec(w, n) =
     if w == 0 or n > 100 then 0
+    else if kind(w) != 2 or len(w) == 0 or nth(w, 0) != obj_tag then 0
     else
       let m = nth(w, 1) in
       let v = fmap_get(m, k) in
@@ -290,13 +291,13 @@ let obj_fn_proto(v) =
 let obj_fn_proto_set(v, p) =
   let m = box_get(obj_ctors) in
   let m2 = if m == 0 then (let x = list_new() in (let _ = box_set(obj_ctors, x) in x)) else m in
-  let recg(ys) =
+  let recg(ys, i) =
     if ys == 0 or ys == [] then 0
     else
       let e = nth(ys, 0) in
-      if nth(e, 0) == v then (let _ = list_set(e, 1, p) in 1)
-      else recg(tail(ys)) in
-  let _ = if recg(m2) == 1 then 0 else list_push(m2, [v, p]) in p
+      if nth(e, 0) == v then (let _ = list_set(m2, i, [v, p]) in 1)
+      else recg(tail(ys), i + 1) in
+  let _ = if recg(m2, 0) == 1 then 0 else list_push(m2, [v, p]) in p
 let obj_omit(o, keys) =
   if is_int(o) then obj_new(0)
   else

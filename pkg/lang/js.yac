@@ -4163,8 +4163,11 @@ let js_emit_expr(e, ctx, st) =
       let isfnproto = tp == "prototype" and nth(tobj, 0) == "id" in
       let nmP = if isfnproto then nth(tobj, 1) else "" in
       if isfnproto and js_in(nth(ctx, 1), nmP) then
-        /* `Name.prototype = {...}` replaces the named prototype entry. */
-        js_cat(["(let _v = ", rhs, " in (let _ = _js_proto_put(\"", js_esc(nmP), "\", _v) in _v))"])
+        /* `Name.prototype = ...` for a hoisted function declaration. Use the
+         * identity-keyed registry: reads go through _js_fn_proto(fn), and a
+         * name-keyed _js_proto_put here never matched those reads. */
+        (let _ = box_set(st_lib(st), 1) in
+         js_cat(["(let _v = ", rhs, " in (let _ = _js_fn_proto_set(", js_emit_expr(tobj, ctx, st), ", _v) in _v))"]))
       else if isfnproto and js_arity_find(st, nmP) != 0 then
         /* `X.prototype = {...}` for `var X = function(){}`. */
         (let _ = box_set(st_lib(st), 1) in

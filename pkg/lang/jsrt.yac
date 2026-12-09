@@ -969,8 +969,14 @@ let _js_str_getp(s, k) =
       else "" in
     if str_len(fl) > 0 and find(fl, "g") >= 0 then _js_str_match_glob(s, pat, fl)
     else (let r = re_exec(pat, fl, s) in if r == 0 then 0 else r)
-  else if k == "charAt" then fun(i) -> str_chr(str_ref(s, _js_to_int(i)))
-  else if k == "charCodeAt" or k == "codePointAt" then fun(i) -> str_ref(s, _js_to_int(i))
+  else if k == "charAt" then fun(i) ->
+    (let ii = _js_to_int(i) in
+     let n = str_len(s) in
+     if ii < 0 or ii >= n then "" else str_chr(str_ref(s, ii)))
+  else if k == "charCodeAt" or k == "codePointAt" then fun(i) ->
+    (let ii = _js_to_int(i) in
+     let n = str_len(s) in
+     if ii < 0 or ii >= n then 0.0 / 0.0 else str_ref(s, ii))
   else if k == "length" then str_len(s)
   else if k == "split" then _js_rest_fn(fun(args) ->
     let r = _js_str_split(s, if len(args) > 0 then nth(args, 0) else _js_undefv) in
@@ -1253,6 +1259,9 @@ let _js_getp(o, self, k0) =
      else (let v = _js_fn_getp(o, k) in if v != 0 then v else _js_proto_get("Function", k)))
   else if kind(o) == 0 or kind(o) == 7 then
     (let v = _js_num_getp(o, k) in if v != 0 then v else _js_proto_get("Number", k))
+  else if _js_is_boxed(o) then
+    (if k == "length" and _js_boxed_tag(o) == "String" then str_len(_js_boxed_get(o))
+     else _js_obj_getp(o, self, k))
   else if nth(o, 0) == "$proxy" then (let h = nth(o, 2) in (let g = fmap_get(nth(h, 1), "get") in (if g == 0 then _js_getp(nth(o, 1), self, k) else _js_apply(_js_chk(g, "proxy.get"), [nth(o, 1), k]))))
   else if kind(o) == 2 and len(o) > 0 and nth(o, 0) == "$p" then
     (let m = box_get(_js_promise_proto) in
