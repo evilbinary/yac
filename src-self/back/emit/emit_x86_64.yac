@@ -1686,11 +1686,13 @@ let x86_cop_f64rel(st, insn) =
   let _ = pop_r64(b, 0) in
   let _ = movq_xmm0_rax(b) in
   let _ = ucomisd_xmm0_xmm1(b) in
+  /* Save the compare flags before the unordered check: every path
+   * (including the NaN handler) pops exactly once. */
+  let _ = pushfq(b) in
   /* NaN is unordered (PF=1). All comparisons are false except `!=`, so
    * take a dedicated handler before the ordered dispatch. */
   let _ = jcc_rel32(b, 10, 0) in
   let j_unord = bytes_len(b) - 4 in
-  let _ = pushfq(b) in
   let _ = emit_load_rax_slot(b, nth(insn, 4)) in
   let _ = sar_rax_1(b) in
   let _ = cmp_rax_imm8(b, 0) in
