@@ -301,9 +301,9 @@ let _js_to_int(v) =
   if kind(v) == 3 then ftoi(_js_to_num(v))
   else if kind(v) == 2 or kind(v) == 5 then
     let vf = _js_obj_getp0(v, v, "valueOf", _js_this) in
-    let r = if kind(vf) == 6 then _js_apply(vf, []) else vf in
-    let r = if kind(r) == 2 then
-      (let tf = _js_obj_getp0(r, r, "toString", _js_this) in
+    let r = if kind(vf) == 6 then _js_apply(vf, []) else _js_undefv in
+    let r = if kind(r) == 2 or r == _js_undefv then
+      (let tf = _js_obj_getp0(v, v, "toString", _js_this) in
        if kind(tf) == 6 then _js_apply(tf, []) else r)
     else r in
     if kind(r) == 3 then ftoi(_js_to_num(r)) else _js_int(r)
@@ -1047,11 +1047,11 @@ let _js_obj_getp(o, self, k) =
     (if k == "valueOf" then fun() -> _js_boxed_get(o)
      else if k == "toString" or k == "toLocaleString" then fun() -> _js_str(_js_boxed_get(o))
      else
-       let pv = _js_proto_get(_js_boxed_tag(o), k) in
-       if pv != 0 then pv
+       let v = _js_obj_getp0(o, self, k, _js_this) in
+       if _js_obj_has(o, k) then v
        else
-         let v = _js_obj_getp0(o, self, k, _js_this) in
-         if _js_obj_has(o, k) then v
+         let pv = _js_proto_get(_js_boxed_tag(o), k) in
+         if pv != 0 then pv
          else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
          else _js_undefv)
   else let v = _js_obj_getp0(o, self, k, _js_this) in
@@ -1217,7 +1217,8 @@ let _js_prim_default(x) =
  * throw TypeError instead of becoming "0"/"undefined". */
 let _js_str_this(_) =
   let t = box_get(_js_this) in
-  if t == 0 or t == _js_undefv then _js_type_error("String method called on null or undefined")
+  if t == _js_true or t == _js_false then _js_str(t)
+  else if t == 0 or t == _js_undefv then _js_type_error("String method called on null or undefined")
   else if kind(t) == 2 or kind(t) == 5 then _js_prim_tostr(t)
   else _js_str(t)
 let _js_prim(x) =
