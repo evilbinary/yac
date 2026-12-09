@@ -14,7 +14,7 @@ export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_seq, _js_int, _js_band, _j
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter, _js_hasown,
   _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_delv, _js_obj_tostr, _js_isproto,
-  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set
+  _js_arr_lastindex, _js_arr_custom_set, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
@@ -407,12 +407,39 @@ let _js_alen(o) =
      let n = if m == 0 then 0 else fmap_get(m, "length") in
      if _js_undef(n) then 0 else _js_int(n))
   else 0
+/* Arrays are listbufs, so they have no property map of their own. Keep a
+ * side table for arbitrary properties/accessors; indexed reads consult it. */
+let _js_arr_props =
+  let b = box_new() in
+  let _ = box_set(b, fmap_new(0)) in
+  b
+let _js_arr_bag(o, create) =
+  let m = box_get(_js_arr_props) in
+  let key = int_to_str(o) in
+  let b = fmap_get(m, key) in
+  if b != 0 then b
+  else if create then (let bag = _js_obj(0) in (let _ = fmap_put(m, key, bag) in bag))
+  else 0
+let _js_arr_custom_get(o, k) =
+  let b = _js_arr_bag(o, false) in
+  if b != 0 and fmap_has(nth(b, 1), k) then fmap_get(nth(b, 1), k) else 0
+let _js_arr_custom_set(o, k, x) =
+  let b = _js_arr_bag(o, true) in fmap_put(nth(b, 1), k, x)
+let _js_arr_custom_has(o, k) =
+  let b = _js_arr_bag(o, false) in b != 0 and fmap_has(nth(b, 1), k) and fmap_get(nth(b, 1), k) != _js_gone
+let _js_arr_read_prop(o, i) =
+  let k = _js_key(i) in
+  let b = _js_arr_bag(o, false) in
+  if b != 0 and fmap_has(nth(b, 1), k) then
+    (let v = fmap_get(nth(b, 1), k) in
+     if _js_acc(v) then _js_acc_get0(v, o, _js_this) else v)
+  else _js_arr_read(o, i)
 let _js_ahas(o, i) =
   if _js_is_boxed(o) then
     (if fmap_has(nth(o, 1), _js_key(i)) then true
      else if _js_boxed_tag(o) == "String" then i < str_len(_js_boxed_get(o))
      else (let p = _js_proto(_js_boxed_tag(o)) in p != 0 and _js_obj_has(p, _js_key(i))))
-  else if _js_is_arrlist(o) then i < len(o) and not _js_is_hole(nth(o, i))
+  else if _js_is_arrlist(o) then _js_arr_custom_has(o, _js_key(i)) or (i < len(o) and not _js_is_hole(nth(o, i)))
   else if kind(o) == 3 then i < str_len(o)
   else if kind(o) == 2 then fmap_has(nth(o, 1), _js_key(i))
   else if kind(o) == 6 then (let m = _js_hprops(o) in m != 0 and fmap_has(m, _js_key(i)))
@@ -422,7 +449,7 @@ let _js_aread(o, i) =
     (if fmap_has(nth(o, 1), _js_key(i)) then fmap_get(nth(o, 1), _js_key(i))
      else if _js_boxed_tag(o) == "String" then str_chr(str_ref(_js_boxed_get(o), i))
      else (let p = _js_proto(_js_boxed_tag(o)) in if p == 0 then 0 else _js_obj_getp0(p, p, _js_key(i), _js_this)))
-  else if _js_is_arrlist(o) then _js_arr_read(o, i)
+  else if _js_is_arrlist(o) then _js_arr_read_prop(o, i)
   else if kind(o) == 3 then str_chr(str_ref(o, i))
   else if kind(o) == 2 then _js_obj_getp0(o, o, _js_key(i), _js_this)
   else if kind(o) == 6 then (let m = _js_hprops(o) in if m == 0 then 0 else fmap_get(m, _js_key(i)))
@@ -457,28 +484,7 @@ let _js_hidx(k) =
                 if c >= 48 and c <= 57 then rec(i + 1, acc * 10 + (c - 48)) else (0 - 1)) in
         let v = rec(0, 0) in if v < 0 then 0 - 1 else v)
 
-/* Arrays are listbufs, so they have no property map of their own. Keep a
- * side table (linear, array count is small) for arbitrary properties such as
- * `arr.getClass = Object.prototype.toString`; indexed access still uses the
- * listbuf directly. */
-let _js_arr_props =
-  let b = box_new() in
-  let _ = box_set(b, fmap_new(0)) in
-  b
-let _js_arr_bag(o, create) =
-  let m = box_get(_js_arr_props) in
-  let key = int_to_str(o) in
-  let b = fmap_get(m, key) in
-  if b != 0 then b
-  else if create then (let bag = _js_obj(0) in (let _ = fmap_put(m, key, bag) in bag))
-  else 0
-let _js_arr_custom_get(o, k) =
-  let b = _js_arr_bag(o, false) in
-  if b != 0 and fmap_has(nth(b, 1), k) then fmap_get(nth(b, 1), k) else 0
-let _js_arr_custom_set(o, k, x) =
-  let b = _js_arr_bag(o, true) in fmap_put(nth(b, 1), k, x)
-let _js_arr_custom_has(o, k) =
-  let b = _js_arr_bag(o, false) in b != 0 and fmap_has(nth(b, 1), k) and fmap_get(nth(b, 1), k) != _js_gone
+
 let _js_hasown_raw(o, k0) =
   let k = _js_key(k0) in
   if o == 0 then false
@@ -1341,7 +1347,12 @@ let _js_setp(o, self, k0, x) =
   else if (kind(o) == 5 or (kind(o) == 2 and len(o) > 0 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" and nth(o, 0) != "$proxy")) and k == "length" then _js_arr_setlen(o, x)
   else if kind(o) == 5 or (kind(o) == 2 and len(o) > 0 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" and nth(o, 0) != "$proxy") then
     let i = _js_hidx(k) in
-    if i >= 0 then (let _ = list_set(o, i, x) in x) else _js_arr_custom_set(o, k, x)
+    if i >= 0 then
+      (let b = _js_arr_bag(o, false) in
+       let cur = if b != 0 then fmap_get(nth(b, 1), k) else 0 in
+       if _js_acc(cur) then _js_acc_set0(cur, o, x, _js_this)
+       else (let _ = list_set(o, i, x) in x))
+    else _js_arr_custom_set(o, k, x)
   else _js_obj_setp(o, self, k, x)
 let _js_set(o, k, x) = _js_setp(o, o, k, x)
 /* Builtin prototype registry: the same obj_proto/obj_setp model user classes

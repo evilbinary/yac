@@ -12,7 +12,7 @@ export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite
   js_obj_values, js_obj_assign2, js_keys_of
 import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
-import lang.jsrt { _js_iter, _js_str, _js_fnum, _js_number, js_promise_proto_set }
+import lang.jsrt { _js_iter, _js_str, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set }
 import lang.object { obj_this as _js_this }
 import lang.jsabi { _js_boolv }
 import text.re { re_exec, re_exec_from, re_test, re_has }
@@ -253,7 +253,10 @@ let js_obj_defprop(o, k, d) =
   let g = fmap_get(nth(d, 1), "get") in
   let s = fmap_get(nth(d, 1), "set") in
   let v = fmap_get(nth(d, 1), "value") in
-  if g != 0 or s != 0 then (let _ = fmap_put(nth(o, 1), k, ["$acc", g, s]) in o)
+  let kk = if is_int(k) then int_to_str(k) else k in
+  if kind(o) == 5 or (kind(o) == 2 and len(o) > 0 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" and nth(o, 0) != "$proxy") then
+    (let _ = _js_arr_custom_set(o, kk, (if g != 0 or s != 0 then ["$acc", g, s] else v)) in o)
+  else if g != 0 or s != 0 then (let _ = fmap_put(nth(o, 1), k, ["$acc", g, s]) in o)
   else (let _ = fmap_put(nth(o, 1), k, v) in o)
 
 /* Own enumerable keys of a tagged object (skips prototype link). */
