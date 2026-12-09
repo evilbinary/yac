@@ -10,28 +10,38 @@
 
 package lang.jsrt
 export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_int, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_number, _js_eq, _js_fn_len,
-  _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
+  _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter,
-  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set
+  _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
-import lang.object { obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc as _js_acc, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
-import lang.jsabi { _js_chk, _js_apply, _js_rest_fn, _js_pre4, _js_pre32, _js_list_cat4, _js_undefv }
+import lang.object { obj_exc as _js_exc, obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc as _js_acc, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
+import lang.jsabi { _js_chk, _js_apply, _js_rest_fn, _js_pre4, _js_pre32, _js_list_cat4, _js_undefv, _js_true, _js_false, _js_boolv }
 import num.math { ftoi }
 
 /* `_js_undefv` (the absent-property sentinel) lives in lang.jsabi so the call
  * ABI can reject it; see jsabi.yac. */
 
-/* Callback guards are passthroughs; a non-function is reported by the
- * runtime when it is actually called. */
-let _js_ck(f, _t) = f
+/* Callback guards. JS builtins must throw TypeError before iterating when
+ * the callback is not callable; set the shared exception box and return 0,
+ * callers check _js_exc before invoking it. */
+let _js_type_error(m) =
+  let o = _js_obj(0) in
+  let _ = fmap_put(nth(o, 1), "message", m) in
+  let _ = fmap_put(nth(o, 1), "name", "TypeError") in
+  let _ = box_set(_js_exc, o) in 0
+let _js_ck(f, t) = if kind(f) == 6 then f else _js_type_error(t)
 
 /* Float -> decimal string (up to 6 fractional digits, trailing zeros trimmed).
  * Fractional digits are produced one at a time to keep integers small
  * (`ftoi` is unreliable for large values). */
 let _js_f64_str(x) =
+  if x != x then "NaN"
+  else if x == 1.0 / 0.0 then "Infinity"
+  else if x == 0.0 - (1.0 / 0.0) then "-Infinity"
+  else
   let neg = x < 0.0 in
   let a = if neg then 0.0 - x else x in
   let ip = ftoi(a) in
@@ -51,7 +61,9 @@ let _js_f64_str(x) =
  * like JS Array#toString, objects as `{k: v, ...}`, else as-is. */
 let _js_str(x) =
   let go(v) =
-    if v == _js_undefv then "undefined"
+    if v == _js_true then "true"
+    else if v == _js_false then "false"
+    else if v == _js_undefv then "undefined"
     else if is_int(v) then int_to_str(v)
     else if kind(v) == 7 then _js_f64_str(v)
     else if kind(v) == 3 then v
@@ -115,7 +127,7 @@ let _js_key(k) =
     else _js_str(k)
 
 /* Boolean -> "true"/"false" (yac's own bool prints as 1/0). */
-let _js_bool(x) = if x == _js_undefv then "false" else if x then "true" else "false"
+let _js_bool(x) = if x == _js_true then "true" else if x == _js_false or x == _js_undefv then "false" else if x then "true" else "false"
 
 /* typeof for the dynamic case, using the total `kind` prim:
  *   0 int, 1 nil, 2 cons, 3 str, 4 bytes, 5 listbuf, 6 other, 7 float.
@@ -124,7 +136,8 @@ let _js_bool(x) = if x == _js_undefv then "false" else if x then "true" else "fa
  * common `typeof f` for a declared function. */
 let _js_typeof(x) =
   let k = kind(x) in
-  if x == _js_undefv then "undefined"
+  if x == _js_true or x == _js_false then "boolean"
+  else if x == _js_undefv then "undefined"
   else if k == 3 then "string"
   else if k == 7 then "number"
   else if k == 0 then "number"
@@ -136,7 +149,9 @@ let _js_typeof(x) =
  * string and float cases be told apart; nil/undef are 0. */
 let _js_truth(x) =
   let k = kind(x) in
-  if x == _js_undefv then false
+  if x == _js_true then true
+  else if x == _js_false then false
+  else if x == _js_undefv then false
   else if k == 3 then str_len(x) > 0
   else if k == 7 then x == x and x != 0.0
   else x != 0
@@ -158,10 +173,10 @@ let _js_undef(x) = x == _js_undefv or (kind(x) != 7 and x == 0)
 let _js_fnum(v) = if kind(v) == 0 and v == 0 then 0.0 else v
 /* JS bit ops coerce through ToInt32; yac's bshl/bor return garbage for
  * floats (Color._refreshInt got a heap pointer from 1.0 * 255 << 16). */
-let _js_bi(v) = if kind(v) == 7 then ftoi(v) else v
+let _js_bi(v) = if v == _js_true then 1 else if v == _js_false then 0 else if kind(v) == 7 then ftoi(v) else v
 /* JS numeric indices/lengths may be integral floats (e.g. 0.0 from a
  * subtraction). Yac list/string primitives need a machine int. */
-let _js_int(v) = if kind(v) == 7 then ftoi(v) else v
+let _js_int(v) = if v == _js_true then 1 else if v == _js_false then 0 else if kind(v) == 7 then ftoi(v) else v
 /* Bit results are JS numbers too: a zero bitmask is 0.0, not undefined. */
 let _js_band(a, b) = _js_fnum(band(_js_bi(a), _js_bi(b)))
 let _js_bor(a, b) = _js_fnum(bor(_js_bi(a), _js_bi(b)))
@@ -178,44 +193,80 @@ let _js_to_num(s) =
   let n = str_len(s) in
   let sp(c) = c == 32 or c == 9 or c == 10 or c == 13 in
   let skip(i) = if i >= n then i else if sp(str_ref(s, i)) then skip(i + 1) else i in
+  let isnan = 0.0 / 0.0 in
   let i0 = skip(0) in
-  let sgn = if i0 < n and str_ref(s, i0) == 45 then 0.0 - 1.0 else 1.0 in
-  let i1 = if i0 < n and (str_ref(s, i0) == 45 or str_ref(s, i0) == 43) then i0 + 1 else i0 in
-  let idig(i, acc) =
-    if i >= n then [i, acc]
+  if i0 >= n then 0.0
+  else
+    let neg = str_ref(s, i0) == 45 in
+    let sgn = if neg then 0.0 - 1.0 else 1.0 in
+    let i1 = if neg or str_ref(s, i0) == 43 then i0 + 1 else i0 in
+    let digs(i, base, acc, cnt) =
+      if i >= n then [i, acc, cnt]
+      else
+        let c = str_ref(s, i) in
+        let d =
+          if c >= 48 and c <= 57 then c - 48
+          else if base == 16 and c >= 97 and c <= 102 then c - 87
+          else if base == 16 and c >= 65 and c <= 70 then c - 55
+          else 0 - 1 in
+        if d >= 0 and d < base then digs(i + 1, base, acc * (1.0 * base) + 1.0 * d, cnt + 1)
+        else [i, acc, cnt] in
+    let inf_at(i) = i + 8 <= n and str_slice(s, i, 8) == "Infinity" in
+    if inf_at(i1) then
+      if skip(i1 + 8) == n then (if neg then 0.0 - (1.0 / 0.0) else 1.0 / 0.0)
+      else isnan
+    else if i1 + 1 < n and str_ref(s, i1) == 48 and
+            (str_ref(s, i1 + 1) == 120 or str_ref(s, i1 + 1) == 88) then
+      let r = digs(i1 + 2, 16, 0.0, 0) in
+      if nth(r, 2) > 0 and skip(nth(r, 0)) == n then sgn * nth(r, 1) else isnan
+    else if i1 + 1 < n and str_ref(s, i1) == 48 and
+            (str_ref(s, i1 + 1) == 98 or str_ref(s, i1 + 1) == 66) then
+      let r = digs(i1 + 2, 2, 0.0, 0) in
+      if nth(r, 2) > 0 and skip(nth(r, 0)) == n then sgn * nth(r, 1) else isnan
+    else if i1 + 1 < n and str_ref(s, i1) == 48 and
+            (str_ref(s, i1 + 1) == 111 or str_ref(s, i1 + 1) == 79) then
+      let r = digs(i1 + 2, 8, 0.0, 0) in
+      if nth(r, 2) > 0 and skip(nth(r, 0)) == n then sgn * nth(r, 1) else isnan
     else
-      let c = str_ref(s, i) in
-      if c >= 48 and c <= 57 then idig(i + 1, acc * 10.0 + 1.0 * (c - 48))
-      else [i, acc] in
-  let pi = idig(i1, 0.0) in
-  let i2 = nth(pi, 0) in
-  let ip = nth(pi, 1) in
-  let fdig(i, sc, acc) =
-    if i >= n then [i, acc]
-    else
-      let c = str_ref(s, i) in
-      if c >= 48 and c <= 57 then fdig(i + 1, sc * 10.0, acc + (1.0 * (c - 48)) / sc)
-      else [i, acc] in
-  let pf = if i2 < n and str_ref(s, i2) == 46 then fdig(i2 + 1, 10.0, 0.0) else [i2, 0.0] in
-  let i3 = nth(pf, 0) in
-  let fp = nth(pf, 1) in
-  let xdig(i, acc) =
-    if i >= n then [i, acc]
-    else
-      let c = str_ref(s, i) in
-      if c >= 48 and c <= 57 then xdig(i + 1, acc * 10.0 + 1.0 * (c - 48))
-      else [i, acc] in
-  let pe =
-    if i3 < n and (str_ref(s, i3) == 101 or str_ref(s, i3) == 69) then
-      let e0 = i3 + 1 in
-      let es = if e0 < n and str_ref(s, e0) == 45 then 0.0 - 1.0 else 1.0 in
-      let e1 = if e0 < n and (str_ref(s, e0) == 45 or str_ref(s, e0) == 43) then e0 + 1 else e0 in
-      let xr = xdig(e1, 0.0) in
-      let pw(k, acc) = if k <= 0 then acc else pw(k - 1, acc * 10.0) in
-      let ex = pw(ftoi(nth(xr, 1)), 1.0) in
-      if es < 0.0 then 1.0 / ex else ex
-    else 1.0 in
-  sgn * ((ip + fp) * pe)
+      let pi = digs(i1, 10, 0.0, 0) in
+      let i2 = nth(pi, 0) in
+      let ip = nth(pi, 1) in
+      let ni = nth(pi, 2) in
+      let fdig(i, sc, acc, cnt) =
+        if i >= n then [i, acc, cnt]
+        else
+          let c = str_ref(s, i) in
+          if c >= 48 and c <= 57 then fdig(i + 1, sc * 10.0, acc + (1.0 * (c - 48)) / sc, cnt + 1)
+          else [i, acc, cnt] in
+      let dot = i2 < n and str_ref(s, i2) == 46 in
+      let pf = if dot then fdig(i2 + 1, 10.0, 0.0, 0) else [i2, 0.0, 0] in
+      let i3 = nth(pf, 0) in
+      let fp = nth(pf, 1) in
+      let nf = nth(pf, 2) in
+      let has_digit = ni > 0 or nf > 0 in
+      let xdig(i, acc, cnt) =
+        if i >= n then [i, acc, cnt]
+        else
+          let c = str_ref(s, i) in
+          if c >= 48 and c <= 57 then xdig(i + 1, acc * 10.0 + 1.0 * (c - 48), cnt + 1)
+          else [i, acc, cnt] in
+      let has_e = i3 < n and (str_ref(s, i3) == 101 or str_ref(s, i3) == 69) in
+      let pe =
+        if has_e then
+          let e0 = i3 + 1 in
+          let es = if e0 < n and str_ref(s, e0) == 45 then 0.0 - 1.0 else 1.0 in
+          let e1 = if e0 < n and (str_ref(s, e0) == 45 or str_ref(s, e0) == 43) then e0 + 1 else e0 in
+          let xr = xdig(e1, 0.0, 0) in
+          let pw(k, acc) = if k <= 0 then acc else pw(k - 1, acc * 10.0) in
+          let ex = pw(ftoi(nth(xr, 1)), 1.0) in
+          [nth(xr, 0), (if es < 0.0 then 1.0 / ex else ex), nth(xr, 2)]
+        else [i3, 1.0, 1] in
+      let i5 = nth(pe, 0) in
+      let factor = nth(pe, 1) in
+      let ne = nth(pe, 2) in
+      if has_digit and ne > 0 and skip(i5) == n then
+        yac_f64_from_str(str_slice(s, i0, i5 - i0))
+      else isnan
 /* Lexicographic comparison of two JS strings. */
 let _js_str_cmp(a, b) =
   let na = str_len(a) in
@@ -234,15 +285,15 @@ let _js_str_cmp(a, b) =
 let _js_cmp(a, b) =
   if kind(a) == 3 and kind(b) == 3 then _js_str_cmp(a, b)
   else
-    let x = if kind(a) == 3 then _js_to_num(a) else a in
-    let y = if kind(b) == 3 then _js_to_num(b) else b in
+    let x = if a == _js_true then 1.0 else if a == _js_false then 0.0 else if kind(a) == 3 then _js_to_num(a) else a in
+    let y = if b == _js_true then 1.0 else if b == _js_false then 0.0 else if kind(b) == 3 then _js_to_num(b) else b in
     if kind(x) == 7 and x != x then 2
     else if kind(y) == 7 and y != y then 2
     else if x < y then 0 - 1 else if x > y then 1 else 0
-let _js_lt(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else _js_cmp(a, b) < 0
-let _js_le(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else _js_cmp(a, b) <= 0
-let _js_gt(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else _js_cmp(a, b) > 0
-let _js_ge(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else _js_cmp(a, b) >= 0
+let _js_lt(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else (let c = _js_cmp(a, b) in c != 2 and c < 0)
+let _js_le(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else (let c = _js_cmp(a, b) in c != 2 and c <= 0)
+let _js_gt(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else (let c = _js_cmp(a, b) in c != 2 and c > 0)
+let _js_ge(a, b) = if _js_rel_obj(a) or _js_rel_obj(b) then false else (let c = _js_cmp(a, b) in c != 2 and c >= 0)
 
 let _js_char_at(s, i) = str_chr(str_ref(s, _js_int(i)))
 
@@ -270,26 +321,54 @@ let _js_repeat(s, n) =
   let rec(i, acc) = if i >= n then acc else rec(i + 1, str_cat(acc, s)) in
   rec(0, "")
 
-/* Array.slice(a, s, e) -> a new listbuf of a[s..e).
- * JS: missing `end` (0 here) means len; negative indexes count from the end. */
-let _js_arr_slice(a, s0, e0) =
-  let a = _js_unwrap(a) in
-  let s0 = _js_int(s0) in
-  let e0 = _js_int(e0) in
-  let n = len(a) in
-  let st = if s0 < 0 then (let x = n + s0 in if x < 0 then 0 else x) else s0 in
-  let en = if e0 == 0 then n else if e0 < 0 then (let x = n + e0 in if x < 0 then 0 else x) else e0 in
-  let en = if en > n then n else en in
-  let b = list_new() in
-  let rec(i) = if i >= en then b else (let _ = list_push(b, nth(a, i)) in rec(i + 1)) in
-  if st >= en then b else rec(st)
-
 /* Holes in `new Array(n)` / sparse arrays. JS array iteration methods skip
  * holes (a hole is not `undefined`). ClojureScript's `object-array` creates
  * holes; treating them as nil made `(map deref ...)` call `deref(nil)`. */
 let _js_hole = ["$hole"]
 let _js_is_hole(v) = kind(v) == 2 and len(v) > 0 and nth(v, 0) == "$hole"
 let _js_arr_read(a, i) = (let v = nth(a, _js_int(i)) in if _js_is_hole(v) then 0 else v)
+
+/* Generic array-like protocol: listbufs/cons arrays, strings, and plain
+ * objects with an own/inherited numeric index and `length`. */
+let _js_is_arrlist(o) =
+  kind(o) == 5
+  or (kind(o) == 2 and (len(o) == 0
+      or (nth(o, 0) != "$o" and nth(o, 0) != "$p" and nth(o, 0) != "$proxy" and nth(o, 0) != "$acc")))
+let _js_alen(o) =
+  if _js_is_arrlist(o) then len(o)
+  else if kind(o) == 3 then str_len(o)
+  else if kind(o) == 2 then
+    let n = _js_obj_getp0(o, o, "length", 0) in
+    let n = if _js_undef(n) then 0 else _js_int(n) in
+    if n < 0 then 0 else n
+  else 0
+let _js_ahas(o, i) =
+  if _js_is_arrlist(o) then i < len(o) and not _js_is_hole(nth(o, i))
+  else if kind(o) == 3 then i < str_len(o)
+  else if kind(o) == 2 then fmap_has(nth(o, 1), _js_key(i))
+  else false
+let _js_aread(o, i) =
+  if _js_is_arrlist(o) then _js_arr_read(o, i)
+  else if kind(o) == 3 then str_chr(str_ref(o, i))
+  else if kind(o) == 2 then _js_obj_getp0(o, o, _js_key(i), 0)
+  else 0
+
+/* Array.slice(a, s, e) -> a new listbuf of a[s..e).
+ * JS: missing `end` (0 here) means len; negative indexes count from the end. */
+let _js_arr_slice(a, s0, e0) =
+  let a = _js_unwrap(a) in
+  let s0 = _js_int(s0) in
+  let e0 = _js_int(e0) in
+  let n = _js_alen(a) in
+  let st = if s0 < 0 then (let x = n + s0 in if x < 0 then 0 else x) else s0 in
+  let en = if e0 == 0 then n else if e0 < 0 then (let x = n + e0 in if x < 0 then 0 else x) else e0 in
+  let en = if en > n then n else en in
+  let b = list_new() in
+  let rec(i) =
+    if i >= en then b
+    else (let v = if _js_ahas(a, i) then _js_aread(a, i) else _js_hole in
+          (let _ = list_push(b, v) in rec(i + 1))) in
+  if st >= en then b else rec(st)
 
 /* Own-property test for every JS value kind. Arrays and strings expose their
  * numeric indices; functions expose their property table and the standard
@@ -307,7 +386,7 @@ let _js_hprops(f) =
   let n = if xs == 0 then 0 else len(xs) in
   let rec(i) = if i >= n then 0 else (let p = nth(xs, i) in (if nth(p, 0) == f then nth(p, 1) else rec(i + 1))) in
   rec(0)
-let _js_hasown(o, k0) =
+let _js_hasown_raw(o, k0) =
   let k = _js_key(k0) in
   if o == 0 then false
   else if kind(o) == 3 then
@@ -321,86 +400,95 @@ let _js_hasown(o, k0) =
      else (let m = _js_hprops(o) in m != 0 and fmap_has(m, k)))
   else if is_int(o) or kind(o) == 0 or kind(o) == 7 then false
   else (k != "__proto__" and fmap_has(nth(o, 1), k))
+let _js_hasown(o, k0) = _js_boolv(_js_hasown_raw(o, k0))
 
-let _js_arr_index(a, x) = let a = _js_unwrap(a) in
-  let n = len(a) in
+let _js_arr_index_from(a, x, from0) = let a = _js_unwrap(a) in
+  let n = _js_alen(a) in
+  let f = _js_int(from0) in
+  let st = if f < 0 then (let y = n + f in if y < 0 then 0 else y) else if f > n then n else f in
   let rec(i) = if i >= n then 0 - 1
-    else if _js_is_hole(nth(a, i)) then rec(i + 1)
-    else if nth(a, i) == x then i else rec(i + 1) in
-  rec(0)
+    else if not (_js_ahas(a, i)) then rec(i + 1)
+    else if _js_aread(a, i) == x then i else rec(i + 1) in
+  rec(st)
+let _js_arr_index(a, x) = _js_arr_index_from(a, x, 0)
 
 let _js_arr_map(a, f) = let a = _js_unwrap(a) in
   let r = list_new() in
-  let n = len(a) in
+  let n = _js_alen(a) in
+  let f = _js_ck(f, "Array.prototype.map") in
   let rec(i) =
     if i >= n then r
     else
-      let v = nth(a, i) in
-      let _ = if _js_is_hole(v) then list_push(r, _js_hole)
-              else list_push(r, (_js_ck(f, "arr.map"))(v, i, a)) in
+      let _ = if not (_js_ahas(a, i)) then list_push(r, _js_hole)
+              else list_push(r, f(_js_aread(a, i), i, a)) in
       rec(i + 1) in
-  rec(0)
+  if box_get(_js_exc) != 0 then r else rec(0)
 
 let _js_arr_filter(a, f) = let a = _js_unwrap(a) in
   let r = list_new() in
-  let n = len(a) in
+  let n = _js_alen(a) in
+  let f = _js_ck(f, "Array.prototype.filter") in
   let rec(i) =
     if i >= n then r
     else
-      let v = nth(a, i) in
-      let _ = if _js_is_hole(v) then 0
-              else if (_js_ck(f, "arr.filter"))(v, i, a) then list_push(r, v) else 0 in
+      let _ = if not (_js_ahas(a, i)) then 0
+              else (let v = _js_aread(a, i) in
+                    if _js_truth(f(v, i, a)) then list_push(r, v) else 0) in
       rec(i + 1) in
-  rec(0)
+  if box_get(_js_exc) != 0 then r else rec(0)
 
 let _js_arr_every(a, f) =
   let a = _js_unwrap(a) in
-  let n = len(a) in
+  let n = _js_alen(a) in
+  let f = _js_ck(f, "Array.prototype.every") in
   let rec(i) =
-    if i >= n then true
-    else if _js_is_hole(nth(a, i)) then rec(i + 1)
-    else (if _js_truth((_js_ck(f, "arr.every"))(nth(a, i), i, a)) then rec(i + 1) else false) in
-  rec(0)
+    if i >= n then _js_boolv(true)
+    else if not (_js_ahas(a, i)) then rec(i + 1)
+    else (if _js_truth(f(_js_aread(a, i), i, a)) then rec(i + 1) else _js_boolv(false)) in
+  if box_get(_js_exc) != 0 then _js_boolv(false) else rec(0)
 let _js_arr_some(a, f) =
   let a = _js_unwrap(a) in
-  let n = len(a) in
+  let n = _js_alen(a) in
+  let f = _js_ck(f, "Array.prototype.some") in
   let rec(i) =
-    if i >= n then false
-    else if _js_is_hole(nth(a, i)) then rec(i + 1)
-    else (if _js_truth((_js_ck(f, "arr.some"))(nth(a, i), i, a)) then true else rec(i + 1)) in
-  rec(0)
+    if i >= n then _js_boolv(false)
+    else if not (_js_ahas(a, i)) then rec(i + 1)
+    else (if _js_truth(f(_js_aread(a, i), i, a)) then _js_boolv(true) else rec(i + 1)) in
+  if box_get(_js_exc) != 0 then _js_boolv(false) else rec(0)
 let _js_arr_each(a, f) = let a = _js_unwrap(a) in
-  let n = len(a) in
+  let n = _js_alen(a) in
+  let f = _js_ck(f, "Array.prototype.forEach") in
   let rec(i) =
     if i >= n then 0
-    else (let _ = if _js_is_hole(nth(a, i)) then 0
-                  else (_js_ck(f, "arr.each"))(nth(a, i), i, a) in rec(i + 1)) in
-  rec(0)
+    else (let _ = if not (_js_ahas(a, i)) then 0
+                  else f(_js_aread(a, i), i, a) in rec(i + 1)) in
+  if box_get(_js_exc) != 0 then 0 else rec(0)
 
 let _js_arr_reduce_from(a, f, start, acc0, n) =
   let rec(i, acc) =
     if i >= n then acc
-    else if _js_is_hole(nth(a, i)) then rec(i + 1, acc)
-    else rec(i + 1, (_js_ck(f, "arr.reduce"))(acc, nth(a, i), i, a)) in
+    else if not (_js_ahas(a, i)) then rec(i + 1, acc)
+    else rec(i + 1, f(acc, _js_aread(a, i), i, a)) in
   rec(start, acc0)
 let _js_arr_reduce(a, f, init) = let a = _js_unwrap(a) in
-  _js_arr_reduce_from(a, f, 0, init, len(a))
+  let f = _js_ck(f, "Array.prototype.reduce") in
+  if box_get(_js_exc) != 0 then 0 else _js_arr_reduce_from(a, f, 0, init, _js_alen(a))
 /* `reduce(f)` without an initial value starts from the first present
  * element; using 0 as the accumulator made deref-style reducers see nil. */
 let _js_arr_reduce0(a, f) = let a = _js_unwrap(a) in
-  let n = len(a) in
-  let recfirst(i) = if i >= n then n else if _js_is_hole(nth(a, i)) then recfirst(i + 1) else i in
+  let n = _js_alen(a) in
+  let f = _js_ck(f, "Array.prototype.reduce") in
+  let recfirst(i) = if i >= n then n else if not (_js_ahas(a, i)) then recfirst(i + 1) else i in
   let st = recfirst(0) in
-  if st >= n then 0
-  else _js_arr_reduce_from(a, f, st + 1, nth(a, st), n)
+  if box_get(_js_exc) != 0 or st >= n then 0
+  else _js_arr_reduce_from(a, f, st + 1, _js_aread(a, st), n)
 
 let _js_arr_join(a, sep) = let a = _js_unwrap(a) in
-  let n = len(a) in
+  let n = _js_alen(a) in
   let rec(i, acc) =
     if i >= n then acc
     else
-      let v = nth(a, i) in
-      let s = if _js_is_hole(v) then "" else _js_str(v) in
+      let s = if not (_js_ahas(a, i)) then "" else _js_str(_js_aread(a, i)) in
       let acc2 = if i == 0 then s else str_cat(acc, str_cat(sep, s)) in
       rec(i + 1, acc2) in
   rec(0, "")
@@ -578,8 +666,14 @@ let _js_arr_fill(a, v, s, e) = let a = _js_unwrap(a) in
 
 let _js_arr_includes(a, v) = let a = _js_unwrap(a) in
   let n = len(a) in
-  let rec(i) = if i >= n then false else if _js_arr_read(a, i) == v then true else rec(i + 1) in
-  rec(0)
+  let rec(i) =
+    if i >= n then false
+    else
+      let x = _js_arr_read(a, i) in
+      if x == v then true
+      else if kind(x) == 7 and kind(v) == 7 and x != x and v != v then true
+      else rec(i + 1) in
+  _js_boolv(rec(0))
 
 /* for...of normalisation: strings -> char list, Map -> entries, Set -> values,
  * arrays (and anything else) unchanged. */
@@ -749,9 +843,9 @@ let _js_str_getp(s, k) =
   else if k == "substr" then fun(a, l) -> (let a = _js_int(a) in (let l = _js_int(l) in (let n = str_len(s) in (let st = _js_sidx(a, n) in (let ln = if l == 0 then n - st else if l < 0 then 0 else if st + l > n then n - st else l in str_slice(s, st, ln))))))
   else if k == "indexOf" then fun(a) -> find(s, a)
   else if k == "lastIndexOf" then fun(a) -> _js_str_lastfind(s, a)
-  else if k == "includes" then fun(a) -> find(s, a) >= 0
-  else if k == "startsWith" then fun(a) -> starts_with(s, a)
-  else if k == "endsWith" then fun(a) -> ends_with(s, a)
+  else if k == "includes" then fun(a) -> _js_boolv(find(s, a) >= 0)
+  else if k == "startsWith" then fun(a) -> _js_boolv(starts_with(s, a))
+  else if k == "endsWith" then fun(a) -> _js_boolv(ends_with(s, a))
   else if k == "search" then fun(a) -> find(s, a)
   else if k == "repeat" then fun(n) -> _js_repeat(s, _js_int(n))
   else if k == "concat" then fun(a) -> str_cat(s, a)
@@ -819,7 +913,18 @@ let _js_unkobj(proto2) =
   let o = _js_obj(proto2) in
   let _ = fmap_put(nth(o, 1), "$unk", 1) in o
 let _js_objproto = _js_obj(0)
+let _js_isproto(p, v) =
+  if p == _js_objproto and (kind(v) == 2 or kind(v) == 5 or kind(v) == 6) then true
+  else
+    let rec(w, n) =
+      if w == 0 or n > 64 then false
+      else if w == p then true
+      else if kind(w) == 2 and len(w) > 1 then rec(fmap_get(nth(w, 1), "__proto__"), n + 1)
+      else false in
+    rec(v, 0)
 let _ = fmap_put(nth(_js_objproto, 1), "hasOwnProperty", fun(k) -> _js_hasown(box_get(_js_this), k))
+let _ = fmap_put(nth(_js_objproto, 1), "isPrototypeOf", fun(v) -> _js_boolv(_js_isproto(box_get(_js_this), v)))
+let _ = fmap_put(nth(_js_objproto, 1), "propertyIsEnumerable", fun(k) -> _js_hasown(box_get(_js_this), k))
 let _ = fmap_put(nth(_js_objproto, 1), "toString", fun() -> "[object Object]")
 let _ = fmap_put(nth(_js_objproto, 1), "toLocaleString", fun() -> "[object Object]")
 let _js_Object0 = _js_obj(0)
@@ -921,12 +1026,16 @@ let _js_prim_default(x) =
     if _js_is_objval(v) then _js_prim_tostr(x) else v
 let _js_prim(x) =
   let k = kind(x) in
-  if x == _js_undefv then x
+  if x == _js_true or x == _js_false then x
+  else if x == _js_undefv then x
   else if k == 3 or k == 7 or k == 0 or k == 1 then x
   else if k == 5 then _js_arr_tostr(x)
   else if k == 2 and (len(x) == 0 or (nth(x, 0) != "$o" and nth(x, 0) != "$p" and nth(x, 0) != "$proxy" and nth(x, 0) != "$acc")) then _js_arr_tostr(x)
   else _js_prim_default(x)
 let _js_prim_num(x) =
+  if x == _js_true then 1.0
+  else if x == _js_false then 0.0
+  else
   let p = _js_prim(x) in
   if kind(p) == 3 then _js_fnum(_js_to_num(p))
   else if kind(p) == 7 or kind(p) == 0 then p
@@ -939,6 +1048,8 @@ let _js_number(x) = _js_fnum(_js_prim_num(x))
  * makes `false == "0"`, `1 == "1"` and `[1,2] == "1,2"` true. */
 let _js_eq(a, b) =
   if a == b then true
+  else if a == _js_true or a == _js_false or b == _js_true or b == _js_false then
+    _js_fnum(_js_prim_num(a)) == _js_fnum(_js_prim_num(b))
   else if a == _js_undefv or b == _js_undefv then false
   else
     let pa = if _js_is_objval(a) then _js_prim(a) else a in
@@ -948,8 +1059,10 @@ let _js_eq(a, b) =
     if ka == 3 and kb == 3 then pa == pb
     else _js_fnum(_js_prim_num(pa)) == _js_fnum(_js_prim_num(pb))
 let _js_add(a, b) =
-  let pa = _js_prim(a) in
-  let pb = _js_prim(b) in
+  let ab = a == _js_true or a == _js_false in
+  let bb = b == _js_true or b == _js_false in
+  let pa = if ab then a else _js_prim(a) in
+  let pb = if bb then b else _js_prim(b) in
   if kind(pa) == 3 or kind(pb) == 3 then str_cat(_js_str(pa), _js_str(pb))
   else _js_fnum(_js_prim_num(pa) + _js_prim_num(pb))
 let _js_sub(a, b) = let x = _js_prim_num(a) in let y = _js_prim_num(b) in _js_fnum(x - y)
@@ -1042,7 +1155,12 @@ let _js_construct(c, args) =
  * in _js_ctors; _js_ctor_proto covers both. */
 /* yac arrays/listbufs are not heap objects with an Array prototype, so native
  * `x instanceof Array` was false (ClojureScript's `array?` depends on it). */
-let _js_is_array(o) = kind(o) == 5
+let _js_is_array(o) = _js_boolv(kind(o) == 5)
+/* `instanceof Object` / `Function` are true for every non-primitive value;
+ * object literals/arrays/functions do not carry an explicit __proto__ link to
+ * the core prototypes in this runtime. */
+let _js_instanceof_object(o) = _js_boolv(kind(o) == 2 or kind(o) == 5 or kind(o) == 6)
+let _js_instanceof_function(o) = _js_boolv(kind(o) == 6)
 
 let _js_instanceof(o, c) =
   if c == 0 or o == 0 or is_int(o) or kind(o) == 3 or kind(o) == 6 then false

@@ -6,7 +6,7 @@
 
 package lang.jsabi
 import lang.object { obj_rest_put, obj_rest_get, obj_keys as _js_dbg_keys, obj_new as _js_obj }
-export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv
+export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv, _js_true, _js_false, _js_boolv
 
 /* Unique value for an absent object property. yac boxes coerce `false` to
  * integer 0, so a plain 0 is indistinguishable from `false`; strict checks
@@ -15,6 +15,12 @@ export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32
  * `Array.isArray` would accept), so it never equals a number, string, or user
  * object. Lives here so the call ABI can reject it like the old integer 0. */
 let _js_undefv = _js_obj(0)
+/* Boxed booleans. yac boxes convert `true`/`false` to integers 0/1, which
+ * makes `true === 1` and `switch (true) { case 1: }` match. Two singleton
+ * objects survive boxing and compare by identity. */
+let _js_true = _js_obj(0)
+let _js_false = _js_obj(0)
+let _js_boolv(b) = if b then _js_true else _js_false
 
 /* Missing-call diagnostics: keep the generated call shape (a function), but
  * report the exact path and receiver shape instead of letting _js_apply print

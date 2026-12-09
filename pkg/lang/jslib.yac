@@ -12,8 +12,9 @@ export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite
   js_obj_values, js_obj_assign2, js_keys_of
 import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
-import lang.jsrt { _js_iter, _js_str, _js_fnum, js_promise_proto_set }
+import lang.jsrt { _js_iter, _js_str, _js_fnum, _js_number, js_promise_proto_set }
 import lang.object { obj_this as _js_this }
+import lang.jsabi { _js_boolv }
 import text.re { re_exec, re_exec_from, re_test, re_has }
 
 /* Callback guards are passthroughs; a non-function is reported by the
@@ -50,9 +51,11 @@ let js_parse_int(s) = js_parse_int_radix(s, 10)
  * numeric literals for arithmetic in this subset). */
 let js_parse_float(s) = js_parse_int(s)
 
-let js_is_nan(x) = x != x
+let js_is_nan(x) = (let n = _js_number(x) in _js_boolv(n != n))
 
-let js_is_finite(x) = x == x
+let js_is_finite(x) =
+  let n = _js_number(x) in
+  _js_boolv(n == n and n != (1.0 / 0.0) and n != (0.0 - (1.0 / 0.0)))
 
 /* Date.now() -- milliseconds since the epoch. */
 let js_date_now(_) = time_ms()
@@ -500,7 +503,7 @@ let js_native(obj, m, args) =
     (if m == "isArray" then
        (let x = nth(args, 0) in
         let k = kind(x) in
-        if (k == 2 or k == 5) and not js_json_is_obj(x) then true else false)
+        _js_boolv((k == 2 or k == 5) and not js_json_is_obj(x)))
      else if m == "from" then js_array_from(nth(args, 0), (if len(args) > 1 then nth(args, 1) else 0))
      else if m == "of" then js_arr_copy(args)
      else js_missing("Array", m))

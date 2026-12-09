@@ -2262,8 +2262,8 @@ let js_num_const(nm) =
   if nm == "MAX_SAFE_INTEGER" then "9007199254740991"
   else if nm == "MIN_SAFE_INTEGER" then "(0 - 9007199254740991)"
   else if nm == "EPSILON" then "2.220446049250313e-16"
-  else if nm == "POSITIVE_INFINITY" then "1.7976931348623157e308"
-  else if nm == "NEGATIVE_INFINITY" then "(0 - 1.7976931348623157e308)"
+  else if nm == "POSITIVE_INFINITY" then "(1.0 / 0.0)"
+  else if nm == "NEGATIVE_INFINITY" then "(0.0 - (1.0 / 0.0))"
   else if nm == "NaN" then "(0.0 / 0.0)"
   else ""
 
@@ -3354,7 +3354,7 @@ let js_emit_expr(e, ctx, st) =
     if tx == "0" or tx == "0.0" or tx == ".0" or tx == "0e0" then "0.0" else tx
   else if tag == "bool" then
     /* Always a string leaf (never a host bool — js_flat skips those). */
-    if nth(e, 1) == "false" then "false" else "true"
+    if nth(e, 1) == "false" then "_js_false" else "_js_true"
   else if tag == "null" then "0"
   else if tag == "undef" then "0"
   else if tag == "err" then "0"
@@ -3379,7 +3379,7 @@ let js_emit_expr(e, ctx, st) =
   else if tag == "un" then
     let op = nth(e, 1) in
     let a = js_emit_expr(nth(e, 2), ctx, st) in
-    if op == "!" then js_cat(["(not ", js_truth(a, st), ")"])
+    if op == "!" then js_cat(["_js_boolv(not ", js_truth(a, st), ")"])
     else if op == "-" then js_cat(["_js_fnum(0 - ", a, ")"])
     else if op == "~" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bxor(", a, ", 0 - 1)"]))
     else if op == "void" then js_cat(["(let _ = ", a, " in 0)"])
@@ -3424,6 +3424,23 @@ let js_emit_expr(e, ctx, st) =
        * Calls are emitted through js_native, but the function value was 0 and
        * React then treated our listbuf children as opaque objects. */
       (let _ = box_set(st_lib(st), 1) in "_js_is_array")
+    else if nth(obj, 0) == "mem" and nth(nth(obj, 1), 0) == "id"
+         and nth(nth(obj, 1), 1) == "Array" and nth(obj, 2) == "prototype" then
+      /* `Array.prototype.map.call(obj, cb)` and friends. The prototype object
+       * is not materialized in this runtime, so expose stable generic
+       * functions that read the receiver from _js_this. */
+      (let _ = box_set(st_lib(st), 1) in
+       if nm == "map" then "(fun(a) -> _js_arr_map(box_get(_js_this), a))"
+       else if nm == "filter" then "(fun(a) -> _js_arr_filter(box_get(_js_this), a))"
+       else if nm == "forEach" then "(fun(a) -> _js_arr_each(box_get(_js_this), a))"
+       else if nm == "every" then "(fun(a) -> _js_arr_every(box_get(_js_this), a))"
+       else if nm == "some" then "(fun(a) -> _js_arr_some(box_get(_js_this), a))"
+       else if nm == "indexOf" then "(fun(a, b) -> _js_arr_index_from(box_get(_js_this), a, b))"
+       else if nm == "slice" then "(fun(a, b) -> _js_arr_slice(box_get(_js_this), a, b))"
+       else if nm == "join" then "(fun(a) -> _js_arr_join(box_get(_js_this), a))"
+       else if nm == "reduce" then "(fun(a, b) -> _js_arr_reduce(box_get(_js_this), a, b))"
+       else if nm == "reduceRight" then "(fun(a, b) -> _js_arr_reduce(box_get(_js_this), a, b))"
+       else "_js_unkfn")
     else if nm == "length" then
       let isstr =
         if js_str_lit(obj) then true
@@ -3551,17 +3568,17 @@ let js_emit_expr(e, ctx, st) =
           else if nth(x, 0) == "un" and nth(x, 1) == "void" then true
           else false in
         let neg = op == "!==" or op == "!=" in
-        if is_nullish(r) and is_nullish(l) then (if neg then "false" else "true")
+        if is_nullish(r) and is_nullish(l) then (if neg then "_js_false" else "_js_true")
         else if is_nullish(r) then
           let _ = box_set(st_lib(st), 1) in
-          js_cat(["(let _ = ", rs, " in ", (if neg then "(not " else ""), "_js_undef(", ls, ")", (if neg then ")" else ""), ")"])
+          js_cat(["_js_boolv((let _ = ", rs, " in ", (if neg then "(not " else ""), "_js_undef(", ls, ")", (if neg then ")" else ""), "))"])
         else if is_nullish(l) then
           let _ = box_set(st_lib(st), 1) in
-          js_cat(["(let _ = ", ls, " in ", (if neg then "(not " else ""), "_js_undef(", rs, ")", (if neg then ")" else ""), ")"])
-        else if op == "===" then seq2(ls, rs, fun(a, b) -> js_cat(["(", a, " == ", b, ")"]))
-        else if op == "!==" then seq2(ls, rs, fun(a, b) -> js_cat(["(not (", a, " == ", b, "))"]))
-        else if op == "!=" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["(not _js_eq(", a, ", ", b, "))"])))
-        else (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_eq(", a, ", ", b, ")"])))
+          js_cat(["_js_boolv((let _ = ", ls, " in ", (if neg then "(not " else ""), "_js_undef(", rs, ")", (if neg then ")" else ""), "))"])
+        else if op == "===" then js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["(", a, " == ", b, ")"])), ")"])
+        else if op == "!==" then js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["(not (", a, " == ", b, "))"])), ")"])
+        else if op == "!=" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["(not _js_eq(", a, ", ", b, "))"])), ")"]))
+        else (let _ = box_set(st_lib(st), 1) in js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["_js_eq(", a, ", ", b, ")"])), ")"]))
       else if op == "**" then (let _ = box_set(st_math(st), 1) in js_cat(["powf(", ls, ", ", rs, ")"]))
       else if op == "&" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_band(", a, ", ", b, ")"])))
       else if op == "|" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_bor(", a, ", ", b, ")"])))
@@ -3570,17 +3587,19 @@ let js_emit_expr(e, ctx, st) =
       else if op == ">>" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_bshr(", a, ", ", b, ")"])))
       else if op == ">>>" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_bshr(", a, ", ", b, ")"])))
       else if op == "!=" then (let _ = box_set(st_lib(st), 1) in js_cat(["(not _js_eq(", ls, ", ", rs, "))"]))
-      else if op == "<" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_lt(", a, ", ", b, ")"])))
-      else if op == "<=" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_le(", a, ", ", b, ")"])))
-      else if op == ">" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_gt(", a, ", ", b, ")"])))
-      else if op == ">=" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_ge(", a, ", ", b, ")"])))
+      else if op == "<" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["_js_lt(", a, ", ", b, ")"])), ")"]))
+      else if op == "<=" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["_js_le(", a, ", ", b, ")"])), ")"]))
+      else if op == ">" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["_js_gt(", a, ", ", b, ")"])), ")"]))
+      else if op == ">=" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["_js_ge(", a, ", ", b, ")"])), ")"]))
       else if op == "in" then
         let _ = box_set(st_obj(st), 1) in
-        seq2(ls, rs, fun(k, o) -> js_cat(["_js_get(", o, ", ", k, ") != _js_undefv"]))
+        js_cat(["_js_boolv(", seq2(ls, rs, fun(k, o) -> js_cat(["_js_get(", o, ", ", k, ") != _js_undefv"])), ")"])
       else if op == "instanceof" then
         (let _ = box_set(st_lib(st), 1) in
          if nth(r, 0) == "id" and nth(r, 1) == "Array" then js_cat(["_js_is_array(", ls, ")"])
-         else seq2(ls, rs, fun(a, b) -> js_cat(["_js_instanceof(", a, ", ", b, ")"])))
+         else if nth(r, 0) == "id" and nth(r, 1) == "Object" then js_cat(["_js_instanceof_object(", ls, ")"])
+         else if nth(r, 0) == "id" and nth(r, 1) == "Function" then js_cat(["_js_instanceof_function(", ls, ")"])
+         else js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["_js_instanceof(", a, ", ", b, ")"])), ")"]))
       else if op == "/" then seq2(ls, rs, fun(a, b) -> js_cat(["(1.0 * ", a, " / ", b, ")"]))
       else if op == "-" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_sub(", a, ", ", b, ")"])))
       else if op == "*" then (let _ = box_set(st_lib(st), 1) in seq2(ls, rs, fun(a, b) -> js_cat(["_js_mul(", a, ", ", b, ")"])))
@@ -4182,7 +4201,7 @@ let js_emit_expr(e, ctx, st) =
     else if ctag == "id" and nth(callee, 1) == "String" then
       if len(args) == 0 then "\"\"" else js_str_of(nth(args, 0), ctx, st)
     else if ctag == "id" and nth(callee, 1) == "Boolean" then
-      (if len(args) == 0 then "false" else js_truth(js_emit_expr(nth(args, 0), ctx, st), st))
+      (if len(args) == 0 then "_js_false" else js_cat(["_js_boolv(", js_truth(js_emit_expr(nth(args, 0), ctx, st), st), ")"]))
     else if ctag == "id" and nth(callee, 1) == "Symbol" then
       (let _ = box_set(st_lib(st), 1) in
        if len(args) == 0 then "_js_sym(0)" else js_cat(["_js_sym(", js_emit_expr(nth(args, 0), ctx, st), ")"]))
@@ -5173,6 +5192,9 @@ let _js_len(v) =
      * `uobj` flag used to arrive too late and `Object` referenced an undefined
      * `_js_Object0` ("unbound variable", 2026-10-26). Pre-scan globals. */
     let _ = if js_in(box_get(js_globals), "Object") then box_set(uobj, 1) else 0 in
+    let _ = if js_in(box_get(js_globals), "parseInt") or js_in(box_get(js_globals), "parseFloat")
+               or js_in(box_get(js_globals), "isNaN") or js_in(box_get(js_globals), "isFinite")
+            then box_set(ujslib, 1) else 0 in
     let h8 = "" in
     let h10 = if box_get(ujslib) == 1 then "import lang.jslib { js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite, js_native, js_str_pad, js_str_trim_start, js_str_trim_end, js_install, js_re_test, js_re_exec, js_regex_exec, js_promise_new, js_promise_of, js_promise_then, js_promise_all, js_await, js_promise_proto, js_set_from, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_gopd, js_obj_assign, js_obj_assign_rest, js_obj_values, js_obj_assign2, js_keys_of }\n" else "" in
     let himp =
@@ -5209,8 +5231,8 @@ let _js_len(v) =
               else js_cat(["import ", p, " { ", names, " }\n"]) in
             rec(i + 1, js_cat([acc, line])) in
       rec(0, "") in
-    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_number, _js_eq, _js_fn_len, _js_int, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_construct, _js_is_array, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set }\n" in
-    let habi = "import lang.jsabi { _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv }\n" in
+    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_number, _js_eq, _js_fn_len, _js_int, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_construct, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set }\n" in
+    let habi = "import lang.jsabi { _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv, _js_true, _js_false, _js_boolv }\n" in
     let hinst = if box_get(uobj) == 1 and box_get(ujslib) == 1 then "let _ = js_install(_js_this, _js_proto) in " else "" in
     let hp =
       if box_get(ubuiltin) == 1 then
@@ -5242,7 +5264,17 @@ let _js_len(v) =
           let v0 = js_browser_stub(nm) in
           /* `Object` is not a browser stub: bind the header's core constructor
            * (and force the uobj header so _js_Object0 exists). */
-          let v = if v0 == "" and nm == "Object" then (let _ = box_set(uobj, 1) in "_js_Object0") else if v0 == "" and nm == "RegExp" then "_js_regexp_ctor" else v0 in
+          let v =
+            if v0 != "" then v0
+            else if nm == "NaN" then "(0.0 / 0.0)"
+            else if nm == "Infinity" then "(1.0 / 0.0)"
+            else if nm == "parseInt" then "fun(a, b) -> js_parse_int_radix(a, b)"
+            else if nm == "parseFloat" then "fun(a) -> js_parse_float(a)"
+            else if nm == "isNaN" then "fun(a) -> js_is_nan(a)"
+            else if nm == "isFinite" then "fun(a) -> js_is_finite(a)"
+            else if nm == "Object" then (let _ = box_set(uobj, 1) in "_js_Object0")
+            else if nm == "RegExp" then "_js_regexp_ctor"
+            else "" in
           rec(i + 1, js_cat([acc, "let ", m, " = box_new()\nlet _ = box_set(", m, ", ", if v == "" then "0" else v, ")\n"])) in
       rec(0, "") in
     /* Report an exception still pending after the top-level program ends.

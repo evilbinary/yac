@@ -1292,3 +1292,104 @@ Current visual gap: the canvas still draws only a small board/title area in
 the top-left, and the YUI game screen shows its two `0` labels. Next work is
 layout/update-loop and game-UI completeness, not the JS runtime call ABI.
 
+
+## 2026-12-09: IEEE NaN、boolean 哨兵与 ToNumber
+
+### YAC x86_64 浮点比较
+
+最小复现（YAC 层）：
+
+```yac
+let a = 0.0 / 0.0 in
+print(a == a)      /* 0 */
+print(a != a)      /* 1 */
+print(a < 0.0)     /* 0 */
+```
+
+修复分三处，全部在 `src-self/back/emit/emit_x86_64.yac`：
+
+- `$f64rel` 在 `ucomisd` 后先 `pushfq` 再 `jp` 到 unordered 分支；NaN 时
+  除 `!=` 外全部为 false。之前 `jp` 在 `pushfq` 之前，handler 却 `popfq`，
+  导致栈多弹一次，boxed NaN 的 `==` 直接退出。
+- `icmp ==` 的“相同指针”快速路径现在检查 kind：float box 改走
+  `yac_f64_rel`，对象/字符串仍然按身份比较。检查插在弹栈之前，并排除
+  YAC 的 nil（tagged 1），避免把 nil 当指针解引用。
+- 自举链：`eval_cps.yac` 的 `list_trunc` 保持真实调用，用安全 runtime 的
+  编译器作为 stage0 重新生成 stage1/stage2，不再使用 `then 0` 的 no-op。
+
+### boolean 哨兵
+
+- `lang.jsabi` 定义 `_js_true`/`_js_false`（两个 heap singleton）和
+  `_js_boolv(b)`；生成的程序从 `lang.jsabi` 导入，避免 jsrt re-export
+  import 的限制。
+- 布尔字面量、`!`、`Boolean()`、所有比较/`in`/`instanceof` 结果都带
+  `_js_boolv`；`null`/`undefined` 比较的快速路径也改为哨兵。
+- `typeof`、`String()`、`Number()`、`_js_truth`、`_js_eq`、`_js_prim_num`、
+  `+`、位运算、`switch` 都识别哨兵。`true === 1` /
+  `switch(true){case 1:}` 不再误匹配。
+- `includes`/`startsWith`/`endsWith`/`isArray`/`isNaN`/`isFinite`/
+  `hasOwnProperty` 等返回布尔的内建现在返回哨兵。
+
+回归：`lang_js_switch` 的 `bool_sentinel`、`bool_switch`、`bool_loose`。
+
+### Number / NaN / Infinity
+
+- `_js_to_num` 现在检查整串：空串/纯空白为 0，非法串为 NaN；
+  支持 `0x`/`0b`/`0o`、`Infinity`、指数必须带数字，尾随空白允许。
+- 全局 `NaN`、`Infinity` 不再初始化为 0；`NaN` 是真正的 IEEE NaN，
+  `Infinity` 是 `1.0/0.0`。
+- `_js_f64_str` 输出 `NaN`、`Infinity`、`-Infinity`。
+- 全局 `isNaN`/`isFinite` 先 ToNumber；`isFinite` 排除 ±Infinity。
+
+回归：`lang_js_switch` 的 `number_invalid`、`nan_compare`（另有普通 JS
+手工用例覆盖 `Number('abc')`、`Number('0x10')`、`String(NaN)` 等）。
+
+### 已知剩余
+
+- `null` 和 `undefined` 仍都表示为整数 0，`null === undefined` 无法区分。
+- `Math.sqrt(-1)` 仍返回 0（`num.math.sqrt` 未处理负数）。
+- `new Boolean(x)` 包装对象、`Boolean.prototype.toString` 尚未实现。
+- `Array.prototype.includes` 对 NaN 应使用 SameValueZero（当前用 `==`）。
+
+### Test262（2026-12-09，扩展子集）
+
+`node tests/js262/run.mjs --per-dir 40 --dirs ...` 抽样：
+
+```text
+ran 454, passed 199, failed 255, skipped 485 (221s)
+```
+
+已通过的重点目录：
+
+- `language/literals/numeric`: 37/37
+- `language/types/boolean`: 3/3
+- `built-ins/Object/prototype`: 40/40
+- `built-ins/Number/POSITIVE_INFINITY`, `NEGATIVE_INFINITY`: 4/4
+- `built-ins/Math/sqrt`: 4/6（负参数已修为 NaN）
+
+仍然失败的重点目录（按常用程度）：
+
+- `language/statements/switch`: 1/5。主要是 `switch(null)` 误匹配 `case 0`：
+  `null`/`undefined` 仍和整数 0 同表示，switch 用的是 YAC 宽松相等。
+- `language/expressions/strict-equals`: 15/20，
+  `strict-does-not-equals`: 15/20。主要剩余是 `undefined !== null`
+  （当前编译期把两者都当 nullish，直接折叠成 false），以及未声明变量
+  读取没有抛 `ReferenceError`。
+- `language/expressions/does-not-equals`: 13/28。
+  除 `undefined/null` 外，还有 `"5e-324" != 5e-324`（已改为
+  `yac_f64_from_str`，待回归）和 `new Boolean(true)` 包装对象。
+- `language/expressions/call`: 6/26。主要是 `o.missing()` 应在求值参数前
+  抛 `TypeError`，以及 `call/apply/bind`/`arguments` 的边界。
+- `language/expressions/assignment`: 11/37。剩余多是 strict-mode
+  早错误（对 const/只读属性赋值应抛）和 `Object.defineProperty` 描述符。
+- `language/expressions/array`: 6/16。`array.toString ===
+  Array.prototype.toString` 身份仍不稳定（每次读取生成新闭包）；稀疏
+  `map` 的 array-like/own-property 语义也未覆盖。
+- `language/expressions/object`: 15/32。除 `instanceof Object`（已加
+  内建构造器特判，待回归）外，computed/accessor 名字和 `__proto__`
+  重复键仍有缺口。
+- `built-ins/Boolean/prototype`: 1/18。`new Boolean(x)` 包装对象、
+  `Boolean.prototype.toString/valueOf` 未实现。
+- `built-ins/Number`: 6/89，`prototype`: 6/89。`new Number(x)`、
+  `Number.prototype` 是对象、静态 `isInteger/isSafeInteger/isNaN/isFinite`
+  都还缺。
