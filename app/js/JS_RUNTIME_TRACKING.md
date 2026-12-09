@@ -1460,4 +1460,11 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   Style/script subtrees are marked `$ylayer=2` (non-visual) so they never
   become bogus YUI layers. Regression: `tests/app/browser.yac`,
   `make test-app browser`.
+- Missing arguments: `_js_arg` and the `arguments`-function parameter binding
+  now use `_js_undefv`, not 0. ClojureScript's `Ib` checks `void 0 === b`;
+  with 0 it took the variadic branch and recursively called itself, which was
+  the main.js pre-boot infinite loop (memory grew to GBs). Regressions
+  `missing_param_undefined`, `rest_method_named`.
+- `_js_pre4/16/32` trim trailing `_js_undefv` as well as 0 so `...rest` does
+  not include the 32-slot padding (`rest.length` was 31 instead of 2).
 

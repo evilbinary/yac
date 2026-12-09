@@ -2820,7 +2820,7 @@ let js_func_body(ps0, body, ctx, st, mode) =
         if i < 0 then acc
         else
           let m = nth(nth(named_flat, i), 1) in
-          let nv = js_cat(["(if ", int_to_str(i), " < len(box_get(", ab, ")) then nth(box_get(", ab, "), ", int_to_str(i), ") else 0)"]) in
+          let nv = js_cat(["(if ", int_to_str(i), " < len(box_get(", ab, ")) then nth(box_get(", ab, "), ", int_to_str(i), ") else _js_undefv)"]) in
           rec(i - 1, js_cat(["(let ", m, " = box_new() in (let _ = box_set(", m, ", ", nv, ") in ", acc, "))"])) in
       rec(n - 1, inner) in
   /* Hoist `var` and function-decl boxes (flat assigns, not nested let-fn). */
@@ -4055,6 +4055,11 @@ let js_emit_expr(e, ctx, st) =
     else if cname == "Date" then
       (let _ = box_set(st_lib(st), 1) in
        js_cat(["_js_date_new(", (if len(args) > 0 then js_emit_expr(nth(args, 0), ctx, st) else "0"), ")"]))
+    else if cname == "Function" then
+      /* `new Function(...)` has no eval here; return a callable stub. Pixi's
+       * unsafeEvalSupported() calls new Function(...)(args)===true. */
+      (let _ = box_set(st_lib(st), 1) in
+       js_cat(["_js_dynfn(", js_pack_list(args, ctx, st), ")"]))
     else if cname == "Array" or cname == "ArrayBuffer" or js_is_ta(cname) then
       /* Arrays and typed arrays are plain element lists here. */
       js_cat(["_js_arrmake(", js_pack_list(args, ctx, st), ")"])

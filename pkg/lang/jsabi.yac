@@ -42,10 +42,10 @@ let _js_chk2(f, t, o) =
  * 0 is an ordinary positional function. */
 let _js_rest_fn(fn, n) = (let _ = obj_rest_put(fn, n) in fn)
 
-/* Missing positional arguments are JS `undefined` (0 here). `nth(xs, k)` on
- * an empty/short list yields `[]`, which made no-argument calls differ from
- * explicit `f(0)` (Pixi's `path.instructions.slice()` copied garbage). */
-let _js_arg(xs, k) = if k < len(xs) then nth(xs, k) else 0
+/* Missing positional arguments are JS `undefined`, not 0. ClojureScript's
+ * variadic helper `Ib` checks `void 0 === b`; passing 0 made it take the
+ * multi-arity branch and recurse into Ib forever (main's Reagent init). */
+let _js_arg(xs, k) = if k < len(xs) then nth(xs, k) else _js_undefv
 let _js_slice_from(xs, n) =
   let r = list_new() in
   let rec(i) = if i >= len(xs) then r else (let _ = list_push(r, nth(xs, i)) in rec(i + 1)) in
@@ -65,14 +65,14 @@ let _js_apply(f0, xs) =
     _js_apply_pos(f, rec(0))
 
 let _js_pre4(p0, p1, p2, p3) =
-  let n = (if p3 != 0 then 4 else (if p2 != 0 then 3 else (if p1 != 0 then 2 else (if p0 != 0 then 1 else 0)))) in
+  let n = (if p3 != 0 and p3 != _js_undefv then 4 else (if p2 != 0 and p2 != _js_undefv then 3 else (if p1 != 0 and p1 != _js_undefv then 2 else (if p0 != 0 and p0 != _js_undefv then 1 else 0)))) in
   let r = list_new() in
   let rec(i) = if i >= n then r else (let _ = list_push(r, (if i == 0 then p0 else (if i == 1 then p1 else (if i == 2 then p2 else p3)))) in rec(i + 1)) in
   rec(0)
 
 let _js_pre16(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15) =
   let all = [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15] in
-  let rec(n) = if n <= 0 then 0 else if nth(all, n - 1) != 0 then n else rec(n - 1) in
+  let rec(n) = if n <= 0 then 0 else (let v = nth(all, n - 1) in if v != 0 and v != _js_undefv then n else rec(n - 1)) in
   let k = rec(16) in
   let r = list_new() in
   let rec2(i) = if i >= k then r else (let _ = list_push(r, nth(all, i)) in rec2(i + 1)) in
@@ -81,7 +81,7 @@ let _js_pre32(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p
               p16, p17, p18, p19, p20, p21, p22, p23, p24, p25, p26, p27, p28, p29, p30, p31) =
   let all = [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15,
              p16, p17, p18, p19, p20, p21, p22, p23, p24, p25, p26, p27, p28, p29, p30, p31] in
-  let rec(n) = if n <= 0 then 0 else if nth(all, n - 1) != 0 then n else rec(n - 1) in
+  let rec(n) = if n <= 0 then 0 else (let v = nth(all, n - 1) in if v != 0 and v != _js_undefv then n else rec(n - 1)) in
   let k = rec(32) in
   let r = list_new() in
   let rec2(i) = if i >= k then r else (let _ = list_push(r, nth(all, i)) in rec2(i + 1)) in

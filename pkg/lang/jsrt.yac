@@ -1191,11 +1191,14 @@ let _js_bindf(f, t, pre) =
 let _js_pow10(d) =
   let rec(i, a) = if i >= d then a else rec(i + 1, a * 10) in rec(0, 1)
 let _js_int_base(n, b) =
-  let digits = "0123456789abcdefghijklmnopqrstuvwxyz" in
-  let rec(x, acc) =
-    if x <= 0 then (if acc == "" then "0" else acc)
-    else rec(x / b, str_cat(str_chr(str_ref(digits, x % b)), acc)) in
-  if n < 0 then str_cat("-", rec(0 - n, "")) else rec(n, "")
+  let bb = _js_to_int(b) in
+  if bb < 2 or bb > 36 then int_to_str(n)
+  else
+    let digits = "0123456789abcdefghijklmnopqrstuvwxyz" in
+    let rec(x, acc) =
+      if x <= 0 then (if acc == "" then "0" else acc)
+      else rec(x / bb, str_cat(str_chr(str_ref(digits, x % bb)), acc)) in
+    if n < 0 then str_cat("-", rec(0 - n, "")) else rec(n, "")
 let _js_fixed(n, d) =
   let f = _js_pow10(d) in
   let x = n * f in
@@ -1207,7 +1210,7 @@ let _js_fixed(n, d) =
     str_cat(int_to_str(ip), str_cat(".", str_cat(_js_repeat("0", d - str_len(fs)), fs)))
 let _js_num_getp(n, k) =
   if k == "toString" or k == "toLocaleString" then
-    fun(b) -> (if b == 0 or b == 10 then (if is_int(n) then int_to_str(n) else _js_f64_str(n))
+    fun(b) -> (if _js_undef(b) or b == 10 then (if is_int(n) then int_to_str(n) else _js_f64_str(n))
                else if is_int(n) then _js_int_base(n, b)
                else if kind(n) == 7 and ftoi(n) == n then _js_int_base(ftoi(n), b)
                else _js_f64_str(n))
@@ -1480,7 +1483,7 @@ let _js_idx_set(o, k0, x) =
 /* `new Function(...)`: there is no eval here. Return a callable stub so
  * capability probes (`unsafeEvalSupported`) pass; generated JS functions are
  * no-ops. The Canvas2D path does not execute WebGL uniform generators. */
-let _js_dynfn(_a) = fun(_b0, _b1, _b2, _b3, _b4, _b5, _b6, _b7) -> true
+let _js_dynfn(_a) = fun(_b0, _b1, _b2, _b3, _b4, _b5, _b6, _b7) -> _js_boolv(true)
 /* Arrow functions capture `this` lexically. Wrap the generated closure so a
  * call from forEach/emit/... runs with the creation-time this. */
 let _js_arrow(fn) =
