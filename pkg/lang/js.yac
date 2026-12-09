@@ -3555,13 +3555,30 @@ let js_emit_expr(e, ctx, st) =
           else if nth(x, 0) == "un" and nth(x, 1) == "void" then true
           else false in
         let neg = op == "!==" or op == "!=" in
-        if is_nullish(r) and is_nullish(l) then (if neg then "_js_false" else "_js_true")
+        let is_null_ast(x) = nth(x, 0) == "null" in
+        let is_undef_ast(x) = nth(x, 0) == "undef" or (nth(x, 0) == "un" and nth(x, 1) == "void") in
+        if is_nullish(r) and is_nullish(l) then
+          (if op == "===" or op == "!==" then
+             let same = (is_null_ast(l) and is_null_ast(r)) or (is_undef_ast(l) and is_undef_ast(r)) in
+             (if neg then (if same then "_js_false" else "_js_true")
+              else (if same then "_js_true" else "_js_false"))
+           else (if neg then "_js_false" else "_js_true"))
         else if is_nullish(r) then
-          let _ = box_set(st_lib(st), 1) in
-          js_cat(["_js_boolv((let _ = ", rs, " in ", (if neg then "(not " else ""), "_js_undef(", ls, ")", (if neg then ")" else ""), "))"])
+          (if op == "===" or op == "!==" then
+             let rhs = if is_null_ast(r) then "_js_nullv" else "_js_undefv" in
+             (let _ = box_set(st_lib(st), 1) in
+              js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat([(if neg then "(not _js_seq(" else "_js_seq("), a, ", ", rhs, (if neg then "))" else ")")])), ")"]))
+           else
+             let _ = box_set(st_lib(st), 1) in
+             js_cat(["_js_boolv((let _ = ", rs, " in ", (if neg then "(not " else ""), "_js_undef(", ls, ")", (if neg then ")" else ""), "))"]))
         else if is_nullish(l) then
-          let _ = box_set(st_lib(st), 1) in
-          js_cat(["_js_boolv((let _ = ", ls, " in ", (if neg then "(not " else ""), "_js_undef(", rs, ")", (if neg then ")" else ""), "))"])
+          (if op == "===" or op == "!==" then
+             let lhs = if is_null_ast(l) then "_js_nullv" else "_js_undefv" in
+             (let _ = box_set(st_lib(st), 1) in
+              js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat([(if neg then "(not _js_seq(" else "_js_seq("), lhs, ", ", b, (if neg then "))" else ")")])), ")"]))
+           else
+             let _ = box_set(st_lib(st), 1) in
+             js_cat(["_js_boolv((let _ = ", ls, " in ", (if neg then "(not " else ""), "_js_undef(", rs, ")", (if neg then ")" else ""), "))"]))
         else if op == "===" then js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["_js_seq(", a, ", ", b, ")"])), ")"])
         else if op == "!==" then js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["(not _js_seq(", a, ", ", b, "))"])), ")"])
         else if op == "!=" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_boolv(", seq2(ls, rs, fun(a, b) -> js_cat(["(not _js_eq(", a, ", ", b, "))"])), ")"]))
