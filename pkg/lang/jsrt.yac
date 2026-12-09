@@ -13,7 +13,7 @@ export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_int, _js_band, _js_bor, _j
   _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter, _js_hasown,
-  _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, _js_date_new, _js_instanceof_date, _js_delv, _js_obj_tostr, _js_isproto,
+  _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_delv, _js_obj_tostr, _js_isproto,
   _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
@@ -28,6 +28,21 @@ import num.math { ftoi }
 /* Callback guards. JS builtins must throw TypeError before iterating when
  * the callback is not callable; set the shared exception box and return 0,
  * callers check _js_exc before invoking it. */
+/* Boxed primitives: `new Boolean(x)` / `new Number(x)` / `new String(x)`.
+ * A tagged object keeps `typeof` == "object", makes `instanceof` work and
+ * still lets ToPrimitive/valueOf recover the primitive value. */
+let _js_is_boxed(x) =
+  kind(x) == 2 and len(x) > 1
+  and (fmap_has(nth(x, 1), "$bool") or fmap_has(nth(x, 1), "$num") or fmap_has(nth(x, 1), "$str"))
+let _js_boxed_get(x) =
+  let m = nth(x, 1) in
+  if fmap_has(m, "$bool") then fmap_get(m, "$bool")
+  else if fmap_has(m, "$num") then fmap_get(m, "$num")
+  else fmap_get(m, "$str")
+let _js_boxed_tag(x) =
+  let m = nth(x, 1) in
+  if fmap_has(m, "$bool") then "Boolean"
+  else if fmap_has(m, "$num") then "Number" else "String"
 let _js_typeerror_ctor = box_new()
 let _ = box_set(_js_typeerror_ctor, 0)
 let _js_type_error(m) =
@@ -65,7 +80,8 @@ let _js_f64_str(x) =
  * like JS Array#toString, objects as `{k: v, ...}`, else as-is. */
 let _js_str(x) =
   let go(v) =
-    if v == _js_true then "true"
+    if _js_is_boxed(v) then _js_str(_js_boxed_get(v))
+    else if v == _js_true then "true"
     else if v == _js_false then "false"
     else if v == _js_undefv then "undefined"
     else if is_int(v) then int_to_str(v)
@@ -362,10 +378,10 @@ let _js_aread(o, i) =
 let _js_arr_slice(a, s0, e0) =
   let a = _js_unwrap(a) in
   let s0 = _js_int(s0) in
-  let e0 = _js_int(e0) in
   let n = _js_alen(a) in
   let st = if s0 < 0 then (let x = n + s0 in if x < 0 then 0 else x) else s0 in
-  let en = if e0 == 0 then n else if e0 < 0 then (let x = n + e0 in if x < 0 then 0 else x) else e0 in
+  let en = if e0 == _js_undefv then n
+           else (let e = _js_int(e0) in if e < 0 then (let x = n + e in if x < 0 then 0 else x) else e) in
   let en = if en > n then n else en in
   let b = list_new() in
   let rec(i) =
@@ -791,13 +807,15 @@ let _js_arr_getp(o, k) =
   else if k == "indexOf" then fun(v) -> _js_arr_index(o, v)
   else if k == "lastIndexOf" then fun(v) -> _js_arr_lastindex(o, v)
   else if k == "includes" then fun(v) -> _js_arr_includes(o, v)
-  else if k == "slice" then fun(a, b) -> _js_arr_slice(o, a, b)
+  else if k == "slice" then _js_rest_fn(fun(args) -> _js_arr_slice(o, (if len(args) > 0 then nth(args, 0) else 0), (if len(args) > 1 then nth(args, 1) else _js_undefv)), 1)
   else if k == "map" then fun(f) -> _js_arr_map(o, f)
   else if k == "filter" then fun(f) -> _js_arr_filter(o, f)
   else if k == "forEach" then fun(f) -> _js_arr_each(o, f)
   else if k == "every" then fun(f) -> _js_arr_every(o, f)
   else if k == "some" then fun(f) -> _js_arr_some(o, f)
-  else if k == "reduce" then _js_rest_fn(fun(...args) -> (if len(args) >= 2 then _js_arr_reduce(o, nth(args, 0), nth(args, 1)) else _js_arr_reduce0(o, nth(args, 0))), 1)
+  else if k == "reduce" then _js_rest_fn(fun(args) ->
+    let f = nth(args, 0) in
+    if len(args) >= 2 then _js_arr_reduce(o, f, nth(args, 1)) else _js_arr_reduce0(o, f), 1)
   else if k == "join" then fun(sep) -> _js_arr_join(o, sep)
   else if k == "concat" then fun(b) -> _js_arr_concat(o, b)
   else if k == "sort" then fun(f) -> _js_arr_sort(o, f)
@@ -874,12 +892,12 @@ let _js_str_getp(s, k) =
   else if k == "trim" then fun() -> trim(s)
   else if k == "trimStart" or k == "trimLeft" then fun() -> (let n = str_len(s) in (let rec(i) = if i >= n then "" else (let c = str_ref(s, i) in if c == 32 or c == 9 or c == 10 or c == 13 then rec(i + 1) else str_slice(s, i, n - i)) in rec(0)))
   else if k == "trimEnd" or k == "trimRight" then fun() -> (let rec(j) = if j < 0 then "" else (let c = str_ref(s, j) in if c == 32 or c == 9 or c == 10 or c == 13 then rec(j - 1) else str_slice(s, 0, j + 1)) in rec(str_len(s) - 1))
-  else if k == "slice" then _js_rest_fn(fun(...args) ->
+  else if k == "slice" then _js_rest_fn(fun(args) ->
     let n = str_len(s) in
     let st = _js_sidx((if len(args) > 0 then _js_int(nth(args, 0)) else 0), n) in
     let en = if len(args) > 1 then _js_sidx(_js_int(nth(args, 1)), n) else n in
-    if en <= st then "" else str_slice(s, st, en - st), 0)
-  else if k == "substring" then _js_rest_fn(fun(...args) ->
+    if en <= st then "" else str_slice(s, st, en - st), 1)
+  else if k == "substring" then _js_rest_fn(fun(args) ->
     let n = str_len(s) in
     let a = if len(args) > 0 then _js_int(nth(args, 0)) else 0 in
     let b = if len(args) > 1 then _js_int(nth(args, 1)) else n in
@@ -887,13 +905,13 @@ let _js_str_getp(s, k) =
     let en = if b < 0 then 0 else if b > n then n else b in
     let lo = if st < en then st else en in
     let hi = if st < en then en else st in
-    if hi <= lo then "" else str_slice(s, lo, hi - lo), 0)
-  else if k == "substr" then _js_rest_fn(fun(...args) ->
+    if hi <= lo then "" else str_slice(s, lo, hi - lo), 1)
+  else if k == "substr" then _js_rest_fn(fun(args) ->
     let n = str_len(s) in
     let st = _js_sidx((if len(args) > 0 then _js_int(nth(args, 0)) else 0), n) in
     let l = if len(args) > 1 then _js_int(nth(args, 1)) else n - st in
     let ln = if l <= 0 then 0 else if st + l > n then n - st else l in
-    str_slice(s, st, ln), 0)
+    str_slice(s, st, ln), 1)
   else if k == "indexOf" then fun(a) -> find(s, a)
   else if k == "lastIndexOf" then fun(a) -> _js_str_lastfind(s, a)
   else if k == "includes" then fun(a) -> _js_boolv(find(s, a) >= 0)
@@ -950,9 +968,18 @@ let _js_fn_getp(f, k) =
   else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(f, kk)
   else 0
 let _js_obj_getp(o, self, k) =
-  let v = _js_obj_getp0(o, self, k, _js_this) in
+  if _js_is_boxed(o) then
+    (if k == "valueOf" then fun() -> _js_boxed_get(o)
+     else if k == "toString" or k == "toLocaleString" then fun() -> _js_str(_js_boxed_get(o))
+     else
+       let v = _js_obj_getp0(o, self, k, _js_this) in
+       if _js_obj_has(o, k) then v
+       else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
+       else _js_undefv)
+  else let v = _js_obj_getp0(o, self, k, _js_this) in
   /* Presence, not truthiness: a property whose value is 0 is still present. */
   if _js_obj_has(o, k) then v
+  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
   else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
   else if k == "toString" or k == "toLocaleString" then fun() -> "[object Object]"
   else if k == "toNumber" then fun() -> fmap_get(nth(o, 1), "_int")
@@ -969,6 +996,7 @@ let _js_objproto = _js_obj(0)
 let _js_obj_tostr(o) =
   let t = _js_obj_getp0(o, o, "@@toStringTag", 0) in
   if kind(t) == 3 then str_cat("[object ", str_cat(t, "]"))
+  else if _js_is_boxed(o) then str_cat("[object ", str_cat(_js_boxed_tag(o), "]"))
   else if _js_is_arrlist(o) then "[object Array]"
   else if kind(o) == 3 then "[object String]"
   else if kind(o) == 6 then "[object Function]"
@@ -983,6 +1011,16 @@ let _js_date_new(x) =
   let _ = fmap_put(nth(o, 1), "$date", x) in o
 let _js_instanceof_date(o) =
   _js_boolv(kind(o) == 2 and len(o) > 1 and fmap_has(nth(o, 1), "$date"))
+let _js_instanceof_boolean(o) =
+  _js_boolv(_js_is_boxed(o) and _js_boxed_tag(o) == "Boolean")
+let _js_instanceof_number(o) =
+  _js_boolv(_js_is_boxed(o) and _js_boxed_tag(o) == "Number")
+let _js_instanceof_string(o) =
+  _js_boolv(_js_is_boxed(o) and _js_boxed_tag(o) == "String")
+let _js_instanceof_error(o) =
+  _js_boolv(kind(o) == 2 and len(o) > 1 and fmap_has(nth(o, 1), "message") and fmap_has(nth(o, 1), "name"))
+let _js_instanceof_regexp(o) =
+  _js_boolv(kind(o) == 2 and len(o) > 1 and fmap_has(nth(o, 1), "source"))
 let _js_isproto(p, v) =
   if p == _js_objproto and (kind(v) == 2 or kind(v) == 5 or kind(v) == 6) then true
   else
@@ -1095,7 +1133,8 @@ let _js_prim_default(x) =
     let v = _js_apply(vf, []) in
     if _js_is_objval(v) then _js_prim_tostr(x) else v
 let _js_prim(x) =
-  let k = kind(x) in
+  if _js_is_boxed(x) then _js_prim(_js_boxed_get(x))
+  else let k = kind(x) in
   if x == _js_true or x == _js_false then x
   else if x == _js_undefv then x
   else if k == 3 or k == 7 or k == 0 or k == 1 then x
@@ -1113,6 +1152,20 @@ let _js_prim_num(x) =
   else 0.0 / 0.0
 /* `Number(x)`: ToNumber with a real numeric zero for empty/missing input. */
 let _js_number(x) = _js_fnum(_js_prim_num(x))
+let _js_wrap_bool(x) =
+  let o = _js_obj(_js_objproto) in
+  let _ = fmap_put(nth(o, 1), "$bool", (if x then _js_true else _js_false)) in o
+let _js_wrap_num(x) =
+  let o = _js_obj(_js_objproto) in
+  let _ = fmap_put(nth(o, 1), "$num", _js_number(x)) in o
+let _js_wrap_str(x) =
+  let o = _js_obj(_js_objproto) in
+  let _ = fmap_put(nth(o, 1), "$str", _js_str(x)) in o
+let _js_wrap_any(x) =
+  if x == _js_true or x == _js_false then _js_wrap_bool(x)
+  else if kind(x) == 7 or kind(x) == 0 then _js_wrap_num(x)
+  else if kind(x) == 3 then _js_wrap_str(x)
+  else x
 /* Loose equality (`==` / `!=`): identity first, then ToPrimitive on objects,
  * then numeric comparison when either side is not a string. This is what
  * makes `false == "0"`, `1 == "1"` and `[1,2] == "1,2"` true. */
