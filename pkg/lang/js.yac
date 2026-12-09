@@ -2210,6 +2210,10 @@ let js_globals =
   let b = box_new() in
   let _ = box_set(b, list_new()) in
   b
+let js_written =
+  let b = box_new() in
+  let _ = box_set(b, list_new()) in
+  b
 
 /* 1 while the TOP-LEVEL statement list is emitted: its `let/const/var` are
  * script globals, not locals of the top-level body (passed as ctx field 6). */
@@ -2239,6 +2243,32 @@ let js_note_def(nm) =
 let js_note_global(nm) =
   let xs = box_get(js_globals) in
   if js_in(xs, nm) then 0 else list_push(xs, nm)
+let js_note_written(nm) =
+  let xs = box_get(js_written) in
+  if js_in(xs, nm) then 0 else list_push(xs, nm)
+let js_known_global(nm) =
+  js_browser_stub(nm) != ""
+  or js_in(["Object", "Array", "String", "Number", "Boolean", "Function",
+            "Math", "JSON", "RegExp", "Date", "Error", "EvalError", "RangeError",
+            "ReferenceError", "SyntaxError", "TypeError", "URIError",
+            "parseInt", "parseFloat", "isNaN", "isFinite", "NaN", "Infinity",
+            "undefined", "console", "window", "document", "navigator", "location",
+            "history", "screen", "localStorage", "sessionStorage", "performance",
+            "globalThis", "self", "top", "parent", "frames", "setTimeout",
+            "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame",
+            "cancelAnimationFrame", "alert", "confirm", "prompt", "fetch",
+            "XMLHttpRequest", "WebSocket", "URL", "URLSearchParams", "FormData",
+            "Blob", "File", "FileReader", "Image", "Audio", "HTMLElement",
+            "Element", "Node", "Event", "CustomEvent", "Promise", "Symbol",
+            "Map", "Set", "WeakMap", "WeakSet", "Proxy", "Reflect", "ArrayBuffer",
+            "SharedArrayBuffer", "DataView", "Int8Array", "Uint8Array",
+            "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array",
+            "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array",
+            "BigUint64Array", "Atomics", "Intl", "process", "module", "exports",
+            "require", "global", "Buffer", "__dirname", "__filename",
+            "queueMicrotask", "structuredClone", "$262", "$DONOTEVALUATE"], nm)
+let js_declared_id(nm, ctx) =
+  js_lookup(nth(ctx, 0), nm) != "" or js_in(nth(ctx, 1), nm)
 let js_var(vars, nm) =
   let b = js_lookup(vars, nm) in
   if b != "" then b
@@ -3367,7 +3397,11 @@ let js_emit_expr(e, ctx, st) =
       let b = js_lookup(vars, nm) in
       if b != "" then js_cat(["box_get(", b, ")"])
       else if js_in(funcs, nm) then js_mangle(nm)
-      else js_cat(["box_get(", js_var(vars, nm), ")"])
+      else if js_known_global(nm) or js_in(box_get(js_written), nm) then
+        js_cat(["box_get(", js_var(vars, nm), ")"])
+      else
+        (let _ = box_set(st_lib(st), 1) in
+         js_cat(["_js_ref_error(\"", js_esc(nm), "\")"]))
   else if tag == "this" then
     let _ = box_set(st_obj(st), 1) in
     "box_get(_js_this)"
@@ -3939,6 +3973,8 @@ let js_emit_expr(e, ctx, st) =
        * function/object names are stable unless shadowed by a local. */
       let nm = nth(t, 1) in
       if js_in(box_get(js_boolvars), nm) then "\"boolean\""
+      else if not (js_declared_id(nm, ctx)) and not (js_known_global(nm))
+              and not (js_in(box_get(js_written), nm)) then "\"undefined\""
       else
         (let _ = box_set(st_typeof(st), 1) in
          js_cat(["_js_typeof(", js_emit_expr(t, ctx, st), ")"]))
@@ -4077,6 +4113,11 @@ let js_emit_expr(e, ctx, st) =
     let op = nth(e, 1) in
     let tgt = nth(e, 2) in
     let val = nth(e, 3) in
+    let _ = if nth(tgt, 0) == "id" then js_note_written(nth(tgt, 1)) else 0 in
+    let _ = if nth(tgt, 0) == "mem" and nth(nth(tgt, 1), 0) == "id"
+               and (nth(nth(tgt, 1), 1) == "window" or nth(nth(tgt, 1), 1) == "globalThis"
+                    or nth(nth(tgt, 1), 1) == "self" or nth(nth(tgt, 1), 1) == "global")
+            then js_note_written(nth(tgt, 2)) else 0 in
     if op == "=" and (nth(tgt, 0) == "arr" or nth(tgt, 0) == "obj") then
       let dv = js_emit_expr(val, ctx, st) in
       let dt = js_fresh(st, "da") in
@@ -5064,6 +5105,7 @@ let js_to_yac(src) =
   let _ = box_set(js_lab_block, 0) in
   let _ = box_set(js_lab_loop, 0) in
   let _ = box_set(js_globals, list_new()) in
+  let _ = box_set(js_written, list_new()) in
   let _ = box_set(js_boolvars, list_new()) in
   let _ = box_set(js_userdefs, list_new()) in
   let _ = box_set(js_classnames, fmap_new(0)) in
@@ -5236,7 +5278,7 @@ let _js_len(v) =
               else js_cat(["import ", p, " { ", names, " }\n"]) in
             rec(i + 1, js_cat([acc, line])) in
       rec(0, "") in
-    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_number, _js_eq, _js_fn_len, _js_int, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_construct, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, _js_delv, _js_hasown, _js_obj_tostr, _js_isproto, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, js_promise_proto_set }\n" in
+    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_number, _js_eq, _js_fn_len, _js_int, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_construct, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, _js_delv, _js_hasown, _js_obj_tostr, _js_isproto, _js_ref_error, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, js_promise_proto_set }\n" in
     let habi = "import lang.jsabi { _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv, _js_true, _js_false, _js_boolv }\n" in
     let hinst = if box_get(uobj) == 1 and box_get(ujslib) == 1 then "let _ = js_install(_js_this, _js_proto) in " else "" in
     let hp =
@@ -5403,6 +5445,7 @@ let js_dump_src(src) =
   let _ = box_set(js_lab_block, 0) in
   let _ = box_set(js_lab_loop, 0) in
   let _ = box_set(js_globals, list_new()) in
+  let _ = box_set(js_written, list_new()) in
   let _ = box_set(js_boolvars, list_new()) in
   let _ = box_set(js_userdefs, list_new()) in
   let _ = box_set(js_classnames, fmap_new(0)) in
