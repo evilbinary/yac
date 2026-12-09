@@ -1231,14 +1231,20 @@ Important failure clusters (priority order):
 - **Call argument evaluation order / non-callable**: `o.missing(f())`
   checks callability before evaluating `f()`, and missing calls print a
   no-op diagnostic instead of throwing `TypeError`.
-- **`Function.length`** is 0 for parameters with defaults/rest/trailing
-  commas (spec wants the count before the first default/rest).
+- **`Function.length`**: fixed for default parameters/rest/trailing commas
+  (count parameters before the first default/rest; arrows now carry the length
+  on the `_js_arrow` wrapper too). Regression `fn_length_defaults`.
+  Test262 function/arrow/method sample improved to 35/43.
 - **Mapped `arguments`**: writes to `arguments[0]` do not alias the first
   parameter (11 `arguments-object/mapped` failures).
 - **Computed property names** in classes/objects are not parsed;
   18 computed-class tests time out in the class-member parser.
-- **Array/object literal grammar**: elisions (`[,]`), trailing commas,
-  duplicate getters/setters, escaped identifiers.
+- **Array/object literal grammar**: elisions and trailing commas now parse
+  (`[,]`, `[1,,3]`, `[1,]`; regression `array_elision`). Remaining array
+  failures are `Array.prototype.toString` identity (fresh closure per access)
+  and similar builtin identity checks. Duplicate getters/setters and escaped
+  identifiers still fail.
+
 - **Sloppy-mode `this`**: functions passed to builtins should receive the
   global object in non-strict mode; currently undefined.
 - **Class subclass builtins**: `class X extends Array/Error/...` does not

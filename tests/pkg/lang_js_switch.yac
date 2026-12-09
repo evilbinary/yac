@@ -94,6 +94,8 @@ let _ = check("optcall_missing_prop", "var q={};console.log(q.x?.()===undefined,
 let _ = check("pat_default_missing", "var q={};var {x='d'}=q;function f({y='e'}){return y;}console.log(x,f(q));", "d e")
 let _ = check("number_ctor", "console.log(Number('3')===3,Number('3.5'),Number(' 4 '),Number('2e2'),Number(true),Number(''));", "true 3.5 4 200 1 0")
 let _ = check("loose_eq_coerce", "console.log(false=='0',1=='1',[]=='',[1,2]=='1,2',null==undefined,false=='');", "true true true true true true")
+let _ = check("fn_length_defaults", "function f(a,b=1){} var g=function(x,...r){}; var arrow=(a,b)=>{}; var o={m(a,b=2){}}; class C{m(a,b=1){}} console.log(f.length,g.length,arrow.length,o.m.length,new C().m.length);", "1 1 2 1 1")
+let _ = check("array_elision", "var a=[,];var b=[1,,3];var c=[1,];console.log(a.length,b.length,b[1],c.length);", "1 3 0 1")
 let _ = check("eval_order_args", "var i=0; function b(){i=i+1;return i;} console.log('A',b(),b(),i);", "A 1 2 2")
 let _ = check("eval_order_bin", "var i=0; function b(){i=i+1;return i;} var s=b()+'-'+b(); console.log(s);", "1-2")
 let _ = check("eval_order_sub", "var i=0; function b(){i=i+1;return i;} console.log(b()-b(),i);", "-1 2")
