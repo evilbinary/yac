@@ -12,7 +12,7 @@ package lang.jsrt
 export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_int, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_number, _js_eq, _js_fn_len,
   _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
-  _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter,
+  _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter, _js_hasown,
   _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, _js_delv,
   _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set
 import text.str {find, trim, starts_with, ends_with}
@@ -342,7 +342,7 @@ let _js_alen(o) =
   if _js_is_arrlist(o) then len(o)
   else if kind(o) == 3 then str_len(o)
   else if kind(o) == 2 then
-    let n = _js_obj_getp0(o, o, "length", 0) in
+    let n = _js_obj_getp0(o, o, "length", _js_this) in
     let n = if _js_undef(n) then 0 else if kind(n) == 3 then _js_int(_js_to_num(n)) else _js_int(n) in
     if n < 0 then 0 else n
   else 0
@@ -354,7 +354,7 @@ let _js_ahas(o, i) =
 let _js_aread(o, i) =
   if _js_is_arrlist(o) then _js_arr_read(o, i)
   else if kind(o) == 3 then str_chr(str_ref(o, i))
-  else if kind(o) == 2 then _js_obj_getp0(o, o, _js_key(i), 0)
+  else if kind(o) == 2 then _js_obj_getp0(o, o, _js_key(i), _js_this)
   else 0
 
 /* Array.slice(a, s, e) -> a new listbuf of a[s..e).
@@ -615,7 +615,8 @@ let _js_str_split(s, sep) =
   let src = if kind(sep) == 2 and len(sep) > 1 then fmap_get(nth(sep, 1), "source") else 0 in
   if kind(src) == 3 then _js_str_split_regex(s, src, fmap_get(nth(sep, 1), "flags"))
   else if kind(sep) == 3 then _js_str_split_string(s, sep)
-  else _js_str_split_string(s, "")
+  else if _js_undef(sep) then (let r = list_new() in (let _ = list_push(r, s) in r))
+  else _js_str_split_string(s, _js_str(sep))
 
 let _js_str_replace(s, a, b) =
   let src = if kind(a) == 2 and len(a) > 1 then fmap_get(nth(a, 1), "source") else 0 in
