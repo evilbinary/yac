@@ -3356,7 +3356,7 @@ let js_emit_expr(e, ctx, st) =
     /* Always a string leaf (never a host bool — js_flat skips those). */
     if nth(e, 1) == "false" then "_js_false" else "_js_true"
   else if tag == "null" then "0"
-  else if tag == "undef" then "0"
+  else if tag == "undef" then "_js_undefv"
   else if tag == "err" then "0"
   else if tag == "raw" then nth(e, 1)
   else if tag == "str" then str_cat("\"", str_cat(js_esc(nth(e, 1)), "\""))
@@ -3382,7 +3382,7 @@ let js_emit_expr(e, ctx, st) =
     if op == "!" then js_cat(["_js_boolv(not ", js_truth(a, st), ")"])
     else if op == "-" then js_cat(["_js_fnum(0 - ", a, ")"])
     else if op == "~" then (let _ = box_set(st_lib(st), 1) in js_cat(["_js_bxor(", a, ", 0 - 1)"]))
-    else if op == "void" then js_cat(["(let _ = ", a, " in 0)"])
+    else if op == "void" then js_cat(["(let _ = ", a, " in _js_undefv)"])
     else a
   else if tag == "cond" then
     let c = js_emit_expr(nth(e, 1), ctx, st) in
@@ -3424,46 +3424,6 @@ let js_emit_expr(e, ctx, st) =
        * Calls are emitted through js_native, but the function value was 0 and
        * React then treated our listbuf children as opaque objects. */
       (let _ = box_set(st_lib(st), 1) in "_js_is_array")
-    else if nth(obj, 0) == "mem" and nth(nth(obj, 1), 0) == "id"
-         and nth(nth(obj, 1), 1) == "Array" and nth(obj, 2) == "prototype" then
-      /* `Array.prototype.map.call(obj, cb)` and friends. The prototype object
-       * is not materialized in this runtime, so expose stable generic
-       * functions that read the receiver from _js_this. */
-      (let _ = box_set(st_lib(st), 1) in
-       if nm == "map" then "_js_fn_len(fun(a) -> _js_arr_map(box_get(_js_this), a), 1)"
-       else if nm == "filter" then "_js_fn_len(fun(a) -> _js_arr_filter(box_get(_js_this), a), 1)"
-       else if nm == "forEach" then "_js_fn_len(fun(a) -> _js_arr_each(box_get(_js_this), a), 1)"
-       else if nm == "every" then "_js_fn_len(fun(a) -> _js_arr_every(box_get(_js_this), a), 1)"
-       else if nm == "some" then "_js_fn_len(fun(a) -> _js_arr_some(box_get(_js_this), a), 1)"
-       else if nm == "indexOf" then "_js_fn_len(fun(a, b) -> _js_arr_index_from(box_get(_js_this), a, b), 1)"
-       else if nm == "slice" then "_js_fn_len(_js_rest_fn(fun(args) -> _js_arr_slice(box_get(_js_this), (if len(args) > 0 then nth(args, 0) else 0), (if len(args) > 1 then nth(args, 1) else _js_undefv)), 1), 2)"
-       else if nm == "join" then "_js_fn_len(fun(a) -> _js_arr_join(box_get(_js_this), a), 1)"
-       else if nm == "reduce" then "_js_fn_len(_js_rest_fn(fun(args) -> if len(args) > 1 then _js_arr_reduce(box_get(_js_this), nth(args, 0), nth(args, 1)) else _js_arr_reduce0(box_get(_js_this), nth(args, 0)), 1), 2)"
-       else if nm == "reduceRight" then "_js_fn_len(_js_rest_fn(fun(args) -> if len(args) > 1 then _js_arr_reduce(box_get(_js_this), nth(args, 0), nth(args, 1)) else _js_arr_reduce0(box_get(_js_this), nth(args, 0)), 1), 2)"
-       else "_js_unkfn")
-    else if nth(obj, 0) == "mem" and nth(nth(obj, 1), 0) == "id"
-         and nth(nth(obj, 1), 1) == "Object" and nth(obj, 2) == "prototype" then
-      (let _ = box_set(st_lib(st), 1) in
-       if nm == "toString" or nm == "toLocaleString" then
-         "_js_fn_len(fun() -> _js_obj_tostr(box_get(_js_this)), 0)"
-       else if nm == "valueOf" then "_js_fn_len(fun() -> box_get(_js_this), 0)"
-       else if nm == "hasOwnProperty" or nm == "propertyIsEnumerable" then
-         "_js_fn_len(fun(k) -> _js_hasown(box_get(_js_this), k), 1)"
-       else if nm == "isPrototypeOf" then
-         "_js_fn_len(fun(v) -> _js_boolv(_js_isproto(box_get(_js_this), v)), 1)"
-       else "_js_unkfn")
-    else if nth(obj, 0) == "mem" and nth(nth(obj, 1), 0) == "id"
-         and nth(nth(obj, 1), 1) == "String" and nth(obj, 2) == "prototype" then
-      (let _ = box_set(st_lib(st), 1) in
-       if nm == "slice" or nm == "substring" or nm == "substr" then
-         js_cat(["_js_fn_len(_js_rest_fn(fun(args) -> _js_apply(_js_str_getp(_js_str(box_get(_js_this)), \"", js_esc(nm), "\"), args), 1), 2)"])
-       else if nm == "trim" or nm == "trimStart" or nm == "trimEnd" then
-         js_cat(["_js_fn_len((fun() -> _js_str_getp(_js_str(box_get(_js_this)), \"", js_esc(nm), "\")()), 0)"])
-       else if nm == "startsWith" or nm == "endsWith" or nm == "indexOf"
-            or nm == "split" or nm == "charAt" or nm == "charCodeAt"
-            or nm == "includes" or nm == "search" then
-         js_cat(["_js_fn_len((fun(a, b) -> _js_str_getp(_js_str(box_get(_js_this)), \"", js_esc(nm), "\")(a, b)), 1)"])
-       else "_js_unkfn")
     else if nm == "length" then
       let isstr =
         if js_str_lit(obj) then true
@@ -3474,7 +3434,11 @@ let js_emit_expr(e, ctx, st) =
     else if nm == "prototype" then
       let isfn = js_static_name_q(obj, ctx, st) in
       let isfnexpr = if nth(obj, 0) == "id" then js_arity_find(st, nth(obj, 1)) != 0 else false in
-      if isfn then
+      if nth(obj, 0) == "id" and
+         (nth(obj, 1) == "Array" or nth(obj, 1) == "String" or nth(obj, 1) == "Number"
+          or nth(obj, 1) == "Boolean" or nth(obj, 1) == "Object" or nth(obj, 1) == "Function") then
+        js_cat(["_js_proto(\"", js_esc(nth(obj, 1)), "\")"])
+      else if isfn then
         /* Use the constructor value's prototype, the same object `new F`
          * links instances to. `_js_proto("F")` is a separate named map for
          * function declarations. */
