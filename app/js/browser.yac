@@ -1250,6 +1250,8 @@ let _browser_fire = box_new()
 let _ = box_set(_browser_fire, 200)
 let _browser_keyleft = box_new()
 let _ = box_set(_browser_keyleft, 0)
+let _browser_predone = box_new()
+let _ = box_set(_browser_predone, 0)
 
 let _browser_hv(c) =
   if c >= 48 and c <= 57 then c - 48
@@ -1890,10 +1892,16 @@ let _browser_frame(_) =
   let an = env_get("YAC_AUTO_N") in
   let total = if an == "2" then 2 else if an == "3" then 3 else if an == "4" then 4 else 1 in
   let _ = if env_get("YAC_DEBUG_DOM") != 0 and fn0 == box_get(_browser_fire) and box_get(_browser_keyleft) < total then print(str_cat("AUTOKEY ", int_to_str(fn0))) else 0 in
+  let pre = env_get("YAC_AUTO_PRE") in
+  let _ = if pre != 0 and fn0 == box_get(_browser_fire) and box_get(_browser_keyleft) < total and box_get(_browser_predone) == 0 then
+    (let _ = box_set(_browser_predone, 1) in
+     (let _ = box_set(_browser_fire, fn0 + 15) in
+      _browser_dispatch("keydown", _browser_key_event("keydown", pre, pre, _browser_key_code_of(pre))))) else 0 in
   let _ = if env_get("YAC_AUTO_KEY") != 0 and fn0 == box_get(_browser_fire) and box_get(_browser_keyleft) < total then
-    (let _ = box_set(_browser_fire, fn0 + 30) in
-     (let _ = box_set(_browser_keyleft, box_get(_browser_keyleft) + 1) in
-      _browser_dispatch("keydown", _browser_key_event("keydown", env_get("YAC_AUTO_KEY"), env_get("YAC_AUTO_KEY"), _browser_key_code_of(env_get("YAC_AUTO_KEY")))))) else 0 in
+    (let _ = box_set(_browser_predone, 0) in
+     (let _ = box_set(_browser_fire, fn0 + 30) in
+      (let _ = box_set(_browser_keyleft, box_get(_browser_keyleft) + 1) in
+       _browser_dispatch("keydown", _browser_key_event("keydown", env_get("YAC_AUTO_KEY"), env_get("YAC_AUTO_KEY"), _browser_key_code_of(env_get("YAC_AUTO_KEY"))))))) else 0 in
   let quit = yui_bridge_tick_quit(0) in
   let _ = _browser_present(0) in
   if quit != 0 then
