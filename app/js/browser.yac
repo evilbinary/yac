@@ -872,8 +872,16 @@ let _dom_attach_one(p, c) =
   let af = _dom_hook("attachcv") in
   let pid = fmap_get(nth(p, 1), "$id") in
   let cid = fmap_get(nth(c, 1), "$id") in
+  let ptag = fmap_get(nth(p, 1), "$tag") in
+  let ctag = fmap_get(nth(c, 1), "$tag") in
   let cv = if af != 0 then af(c) else 0 in
-  if cv != 0 then (let _ = fmap_put(nth(c, 1), "$ylayer", 1) in c)
+  if ptag == "style" or ptag == "script" or ctag == "style" or ctag == "script" then
+    /* Style/script text is not a visual YUI layer. Mark the subtree as
+     * non-visual (2) so _dom_update_size/attach_pending skip it. Returning 0
+     * from _dom_attach_yui used to be treated as "attached" and produced a
+     * bogus layer id for the style text node. */
+    (let _ = fmap_put(nth(c, 1), "$ylayer", 2) in c)
+  else if cv != 0 then (let _ = fmap_put(nth(c, 1), "$ylayer", 1) in c)
   else if fmap_get(nth(c, 1), "$ylayer") == 1 then c
   else if not _dom_ok(0) then 0
   else if fmap_get(nth(p, 1), "$ylayer") != 1 then

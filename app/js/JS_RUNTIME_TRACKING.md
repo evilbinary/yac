@@ -1438,3 +1438,23 @@ ran 839, passed 556, failed 283, skipped 359 = 66.3%
 
 下一步优先：`Array.prototype.slice` → String 位置类方法 → Array
 array-like 回调 → division 的 boxed/boolean ToPrimitive。
+
+### Array/String + browser stub follow-up
+
+- `Array.prototype.slice`: `_js_arr_read` now returns `_js_undefv` for
+  out-of-range/holes (YAC `nth` returned nil/0 before), and start/end use
+  `_js_to_int`. This also fixes `arr[i] === undefined` across Array methods.
+- Subclassed arrays: `_js_proto_is_arr` checks the immediate array prototype
+  and `_js_getp` falls back to `Array.prototype`; `obj_fn_proto_set` now
+  replaces the pair in the mutable constructor list (a literal `list_set` on
+  the inner pair was a no-op), and the translator uses `_js_fn_proto_set` for
+  `function Foo(){}; Foo.prototype = ...` instead of the name-keyed registry.
+- Uninitialized `var x;` parses as `undef` (was the `null` AST placeholder,
+  so `String(x)` was `"null"`).
+- `new String("x").length` and `String.prototype.charAt/charCodeAt` bounds.
+- String prototype registration uses one `_js_str_proto(name, arity)` helper.
+- Pre-boot DOM: `querySelectorAll/getElementsByTagName("HEAD"|"HTML"|"BODY")`
+  return the real document root, and style/script subtrees are marked
+  `$ylayer=2` (non-visual) so they never become bogus YUI layers.
+  Regression: `tests/app/browser.yac`, `make test-app browser`.
+
