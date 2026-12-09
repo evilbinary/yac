@@ -298,7 +298,9 @@ let _js_to_num(s) =
         yac_f64_from_str(str_slice(s, i0, i5 - i0))
       else isnan
 let _js_to_int(v) =
-  if kind(v) == 3 then ftoi(_js_to_num(v))
+  if v == _js_true then 1
+  else if v == _js_false then 0
+  else if kind(v) == 3 then ftoi(_js_to_num(v))
   else if kind(v) == 2 or kind(v) == 5 then
     let vf = _js_obj_getp0(v, v, "valueOf", _js_this) in
     let r = if kind(vf) == 6 then _js_apply(vf, []) else _js_undefv in
