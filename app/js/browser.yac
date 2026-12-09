@@ -32,6 +32,10 @@ import text.str { trim, find }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
 import lang.jsrt { _js_ctor_proto, _js_set }
 import lang.object { obj_this as _js_this }
+import lang.jslib { js_debug_set }
+/* YAC_DEBUG_JS turns on promise rejection / pending-await diagnostics in the
+ * JS runtime. Kept opt-in: normal runs stay silent. */
+let _ = js_debug_set(if env_get("YAC_DEBUG_JS") != 0 then 1 else 0)
 
 /* Name table: JS global identifier -> stub singleton exported above.
  * Returns "" for names that are not stubbed (lang.js keeps box(0) for those).
@@ -784,7 +788,11 @@ let _dom_attach_size(c) =
                     else kk in
           rec2(j + 1, cnt + add) in
       let cnt = rec2(0, 0) in
-      [200, if cnt > 0 then cnt * 72 else 16]
+      /* A menu/screen container often has child labels directly (the bridge
+       * flattens display:contents wrappers), so cnt can be 0. Give it one
+       * 72px row per child instead of the old 16px, which made every label
+       * overlap at the center. */
+      [300, if cnt > 0 then cnt * 72 else (if nk > 0 then nk * 72 else 16)]
     else [16, 16]
 
 let _dom_attach_yui(pid, cid, c) =
@@ -1681,6 +1689,13 @@ let _browser_canvas(w0, h0) =
     fun(v) -> (let _ = fmap_put(nth(o, 1), "$ch", v) in
       (let _ = yui_canvas_resize(id, fmap_get(nth(o, 1), "$cw"), v) in 0))]) in
   let _ = fmap_put(nth(o, 1), "getContext", fun(kind) ->
+    (let _ =
+       if env_get("YAC_DEBUG_GL") != 0 then
+         print(str_cat("GETCTX ", if kind == "2d" then "2d"
+                       else if kind == "webgl" then "webgl"
+                       else if kind == "webgl2" then "webgl2"
+                       else "other"))
+       else 0 in
     if kind == "2d" then
       (let c = fmap_get(nth(o, 1), "$ctx") in
        if c != 0 then c

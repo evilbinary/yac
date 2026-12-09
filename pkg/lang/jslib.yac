@@ -9,7 +9,7 @@ export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite
   js_native, js_json_stringify, js_json_parse, js_str_pad, js_str_trim_start, js_str_trim_end,
   js_install, js_re_test, js_re_exec, js_regex_exec, js_promise_new, js_promise_of, js_promise_then,
   js_promise_all, js_await, js_promise_proto, js_set_from, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_gopd, js_obj_assign, js_obj_assign_rest,
-  js_obj_values, js_obj_assign2, js_keys_of
+  js_obj_values, js_obj_assign2, js_keys_of, js_debug_set
 import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
 import lang.jsrt { _js_iter, _js_str, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set }
@@ -653,6 +653,18 @@ let js_regex_exec(pat, flags, last, s0) =
 
 /* ---- Promise (synchronous job queue) ---------------------------------- */
 
+/* Diagnostics (opt-in via YAC_DEBUG_JS): unhandled rejections and awaits of
+ * still-pending promises are usually the first sign that host work (assets,
+ * timers) is not modelled. The counter caps output so one failed load does
+ * not bury the log. */
+let _js_dbgp = box_new()
+let _ = box_set(_js_dbgp, 0)
+let _js_dbg_await = box_new()
+let _ = box_set(_js_dbg_await, 0)
+let _js_dbg_rej = box_new()
+let _ = box_set(_js_dbg_rej, 0)
+let js_debug_set(v) = box_set(_js_dbgp, v)
+
 /* mode 0 flush, 1 fire, 2 then, 3 resolve, 4 reject.
  * A reaction is the list [q, d, src, fulfill, reject, dst]. One function so
  * the modes can call each other; lambdas close over this function's parameters. */
@@ -706,6 +718,11 @@ let js_promise_step(mode, q, d, p, f, r, np, v) =
     dst
   else if box_get(nth(p, 1)) != 0 then p
   else
+    let _ =
+      if mode == 4 and box_get(_js_dbgp) != 0 and box_get(_js_dbg_rej) < 40 then
+        (let _ = box_set(_js_dbg_rej, box_get(_js_dbg_rej) + 1) in
+         print(str_cat("PROMISE-REJECT ", _js_str(v))))
+      else 0 in
     let _ = box_set(nth(p, 1), if mode == 3 then 1 else 2) in
     let _ = box_set(nth(p, 2), v) in
     let ts = nth(p, 3) in
@@ -769,7 +786,14 @@ let js_promise_all(q, d, xs) =
 
 let js_await(p) =
   if kind(p) == 2 and len(p) > 0 and nth(p, 0) == "$p" then
-    (if box_get(nth(p, 1)) == 1 then box_get(nth(p, 2)) else 0)
+    (if box_get(nth(p, 1)) == 1 then box_get(nth(p, 2))
+     else
+       (let _ =
+          if box_get(_js_dbgp) != 0 and box_get(_js_dbg_await) < 40 then
+            (let _ = box_set(_js_dbg_await, box_get(_js_dbg_await) + 1) in
+             print("AWAIT-PENDING"))
+          else 0 in
+        0))
   else p
 
 /* Register Map/Set prototype methods. `this` is the generated program`s
