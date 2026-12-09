@@ -1454,7 +1454,10 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
 - `new String("x").length` and `String.prototype.charAt/charCodeAt` bounds.
 - String prototype registration uses one `_js_str_proto(name, arity)` helper.
 - Pre-boot DOM: `querySelectorAll/getElementsByTagName("HEAD"|"HTML"|"BODY")`
-  return the real document root, and style/script subtrees are marked
-  `$ylayer=2` (non-visual) so they never become bogus YUI layers.
-  Regression: `tests/app/browser.yac`, `make test-app browser`.
+  return a non-booting stub head (`_js_st_elem0`); its `appendChild` hook
+  routes to `_dom_append`. Calling `_dom_document` here booted the native YUI
+  renderer too early and hung the process before `js_browser_boot`.
+  Style/script subtrees are marked `$ylayer=2` (non-visual) so they never
+  become bogus YUI layers. Regression: `tests/app/browser.yac`,
+  `make test-app browser`.
 

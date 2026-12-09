@@ -248,7 +248,15 @@ let _ = fmap_put(nth(_js_st_node0, 1), "buffer", 0)
 /* Universal DOM element (doubles as document.documentElement/body/head). */
 let _js_st_elem0 = ["$o", fmap_new(0)]
 let _ = fmap_put(nth(_js_st_elem0, 1), "style", ["$o", fmap_new(0)])
-let _ = fmap_put(nth(_js_st_elem0, 1), "appendChild", _js_st_noop)
+let _ = fmap_put(nth(_js_st_elem0, 1), "$tag", "head")
+let _ = fmap_put(nth(_js_st_elem0, 1), "$id", "head")
+let _ = fmap_put(nth(_js_st_elem0, 1), "$kids", list_new())
+let _ = fmap_put(nth(_js_st_elem0, 1), "$parent", 0)
+let _ = fmap_put(nth(_js_st_elem0, 1), "$ylayer", 0)
+/* Do not call _dom_document here: pre-boot querySelectorAll must not start
+ * the native YUI renderer. The hook is registered after _dom_append exists. */
+let _ = fmap_put(nth(_js_st_elem0, 1), "appendChild", fun(c) ->
+  (let f = _dom_hook("stubAppend") in if f == 0 then c else f(_js_st_elem0, c)))
 let _ = fmap_put(nth(_js_st_elem0, 1), "removeChild", _js_st_noop)
 let _ = fmap_put(nth(_js_st_elem0, 1), "setAttribute", _js_st_noop)
 let _ = fmap_put(nth(_js_st_elem0, 1), "getAttribute", _js_st_empty)
@@ -283,7 +291,7 @@ let _ = fmap_put(nth(_js_st_elem0, 1), "sheet", _js_st_elem0)
 let _dom_stub_nodes(sel) =
   if sel == "HEAD" or sel == "head" or sel == "HTML" or sel == "html"
      or sel == "BODY" or sel == "body" or sel == "*" then
-    (let f = _dom_hook("document") in if f == 0 then [] else [f(0)])
+    [_js_st_elem0]
   else []
 
 let _js_st_doc0 = ["$o", fmap_new(0)]
@@ -1932,6 +1940,7 @@ let _ = fmap_put(nth(_js_st_win0, 1), "requestAnimationFrame", _js_st_raf)
 
 let _ = fmap_put(nth(_js_st_doc0, 1), "createElement", fun(tag) -> _browser_create_element(tag))
 let _ = fmap_put(nth(_js_st_doc0, 1), "createElementNS", fun(tag) -> _browser_create_element(tag))
+let _ = fmap_put(nth(_dom_hooks, 1), "stubAppend", fun(o, c) -> _dom_append(o, c))
 
 
 
