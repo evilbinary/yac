@@ -1361,7 +1361,15 @@ let _js_add(a, b) =
   else _js_fnum(_js_prim_num(pa) + _js_prim_num(pb))
 let _js_sub(a, b) = let x = _js_prim_num(a) in let y = _js_prim_num(b) in _js_fnum(x - y)
 let _js_mul(a, b) = let x = _js_prim_num(a) in let y = _js_prim_num(b) in _js_fnum(x * y)
-let _js_mod(a, b) = let x = _js_prim_num(a) in let y = _js_prim_num(b) in _js_fnum(x % y)
+let _js_mod(a, b) =
+  let x = _js_prim_num(a) in
+  let y = _js_prim_num(b) in
+  if kind(x) == 7 or kind(y) == 7 then
+    (if x != x or y != y or x == 1.0 / 0.0 or x == 0.0 - (1.0 / 0.0)
+        or y == 1.0 / 0.0 or y == 0.0 - (1.0 / 0.0) or y == 0.0
+     then 0.0 / 0.0
+     else _js_fnum(x - y * ftoi(x / y)))
+  else _js_fnum(x % y)
 
 /* Truncating/growing assignment to `arr.length` (Pixi's ShapePath does
  * `shapePrimitives.length = 0` before rebuilding). */

@@ -1468,3 +1468,15 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
 - `_js_pre4/16/32` trim trailing `_js_undefv` as well as 0 so `...rest` does
   not include the 32-slot padding (`rest.length` was 31 instead of 2).
 
+### main.js 运行状态（2026-12-10）
+
+- main 不再死循环/崩溃：`MENU=0 GAME=0`，真实菜单 DOM 为
+  `单人/多人/选项`、`马拉松/经典/40行/返回`；截图
+  `build/test_tmp/menu_yui.bmp`。剩余是 YUI 布局重叠。
+- 启动游戏：ArrowDown 的菜单索引依赖 `d+1`；`d` 初始为 nil，旧运行时
+  `%` 对 NaN/浮点走整数余数，得到越界索引。`_js_mod` 现在对 NaN 返回
+  NaN，对浮点用 `x-y*trunc(x/y)`；`YAC_AUTO_PRE` 只在第二次激活前发
+  ArrowDown。游戏启动路径不再报 `ITransientCollection`，但 Pixi canvas
+  仍为空（异步 `Application.init`/Assets 未完成）。
+
+
