@@ -1,0 +1,20 @@
+/* browser stub regression: top-level app code calls
+ * `document.querySelectorAll("HEAD")[0].appendChild(style)` before
+ * `js_browser_boot`. The stub used to return an empty list, so `[0]` was
+ * undefined and main.js aborted/looped during initialization. */
+import js.browser { _js_st_doc0 }
+import data.fmap { fmap_get }
+
+let doc = _js_st_doc0
+let q = fmap_get(nth(doc, 1), "querySelectorAll")
+let xs = q("HEAD")
+let head = if len(xs) > 0 then nth(xs, 0) else 0
+let ac = if head != 0 then fmap_get(nth(head, 1), "appendChild") else 0
+let gt = fmap_get(nth(doc, 1), "getElementsByTagName")
+let ys = gt("HEAD")
+let ce = fmap_get(nth(doc, 1), "createElement")
+let el = if kind(ce) == 6 then ce("style") else 0
+let ok =
+  len(xs) > 0 and head != 0 and kind(ac) == 6
+  and len(ys) > 0 and kind(el) == 2
+if ok then 42 else 0

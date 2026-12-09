@@ -1401,3 +1401,40 @@ ran 454, passed 199, failed 255, skipped 485 (221s)
 - `built-ins/Number`: 6/89，`prototype`: 6/89。`new Number(x)`、
   `Number.prototype` 是对象、静态 `isInteger/isSafeInteger/isNaN/isFinite`
   都还缺。
+
+### Test262 2026-12-09（函数属性侧表修复后）
+
+`node tests/js262/run.mjs --per-dir 40` 默认目录集：
+
+```text
+ran 839, passed 556, failed 283, skipped 359 = 66.3%
+```
+
+按目录：
+
+```text
+172/240  built-ins/Array/prototype      (71.7%)
+150/245  built-ins/String/prototype     (61.2%)
+  6/9    annexB/built-ins/String
+ 24/34   language/expressions/addition
+ 12/34   language/expressions/division
+ 20/29   language/expressions/equals
+ 12/32   language/statements/try
+```
+
+失败最集中的子目录：
+
+- `Array/prototype/slice`: 40。主要是 array-like receiver、负/Infinity
+  `start/end` 后仍留下越界元素（`arr[len] === undefined` 失败）。
+- `String/prototype`: `split` 16、`substring` 15、`slice` 14、`indexOf` 14、
+  `charAt` 12、`trim` 11、`charCodeAt` 9。主要是位置/长度参数、ToInteger、
+  UTF-16 代理对和 `split` 的 limit/regex 分隔符。
+- `Array/prototype`: `reduce` 9、`filter` 6、`indexOf` 5、`forEach` 5、
+  `map` 3。主要是 array-like/own-property/hole 与回调抛出传播。
+- `language/expressions/division`: 22。boxed primitive（`new String/Number`）
+  未做 ToPrimitive、`true/true` 走成 NaN、`-0`/Infinity 符号。
+- `language/statements/try`: 20。`try{break} catch finally{continue}` 和
+  catch/finally 控制流。
+
+下一步优先：`Array.prototype.slice` → String 位置类方法 → Array
+array-like 回调 → division 的 boxed/boolean ToPrimitive。

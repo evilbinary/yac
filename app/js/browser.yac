@@ -276,14 +276,24 @@ let _ = fmap_put(nth(_js_st_elem0, 1), "head", _js_st_elem0)
  * element itself, so `.sheet` chains back to the insertRule member above. */
 let _ = fmap_put(nth(_js_st_elem0, 1), "sheet", _js_st_elem0)
 
+/* Pre-boot document stub: top-level app code (Reagent's `hp`) does
+ * `document.querySelectorAll("HEAD")[0].appendChild(style)` before
+ * `js_browser_boot` runs. Return the real document root for the root tags;
+ * an empty list made `[0]` undefined and aborted top-level initialization. */
+let _dom_stub_nodes(sel) =
+  if sel == "HEAD" or sel == "head" or sel == "HTML" or sel == "html"
+     or sel == "BODY" or sel == "body" or sel == "*" then
+    (let f = _dom_hook("document") in if f == 0 then [] else [f(0)])
+  else []
+
 let _js_st_doc0 = ["$o", fmap_new(0)]
 let _ = fmap_put(nth(_js_st_doc0, 1), "appendChild", _js_st_noop)
 let _ = fmap_put(nth(_js_st_doc0, 1), "createTextNode", fun(txt) -> (let f = _dom_hook("createText") in f(txt)))
 let _ = fmap_put(nth(_js_st_doc0, 1), "createEvent", fun(...a) -> (let f = _dom_hook("createElement") in f("#event")))
 let _ = fmap_put(nth(_js_st_doc0, 1), "getElementById", fun(id) -> (let f = _dom_hook("documentById") in if f == 0 then (let g = _dom_hook("document") in g(id)) else f(id)))
-let _ = fmap_put(nth(_js_st_doc0, 1), "getElementsByTagName", fun(...a) -> [])
+let _ = fmap_put(nth(_js_st_doc0, 1), "getElementsByTagName", fun(tag) -> _dom_stub_nodes(tag))
 let _ = fmap_put(nth(_js_st_doc0, 1), "querySelector", fun(sel) -> (let f = _dom_hook("document") in f(sel)))
-let _ = fmap_put(nth(_js_st_doc0, 1), "querySelectorAll", fun(...a) -> [])
+let _ = fmap_put(nth(_js_st_doc0, 1), "querySelectorAll", fun(sel) -> _dom_stub_nodes(sel))
 let _ = fmap_put(nth(_js_st_doc0, 1), "addEventListener", _js_st_noop)
 let _ = fmap_put(nth(_js_st_doc0, 1), "removeEventListener", _js_st_noop)
 /* body/head/documentElement must be REAL nodes: they are where translated apps
@@ -1147,8 +1157,12 @@ let _dom_install_document(n) =
      (let _ = fmap_put(nth(t, 1), "$text", txt) in t))) in
   let _ = fmap_put(nth(n, 1), "getElementById", fun(id) -> _dom_find_id(n, id)) in
   let _ = fmap_put(nth(n, 1), "querySelector", fun(_sel) -> 0) in
-  let _ = fmap_put(nth(n, 1), "querySelectorAll", fun(_sel) -> list_new()) in
-  let _ = fmap_put(nth(n, 1), "getElementsByTagName", fun(_tag) -> list_new()) in
+  let _ = fmap_put(nth(n, 1), "querySelectorAll", fun(sel) ->
+    if sel == "HEAD" or sel == "head" or sel == "HTML" or sel == "html"
+       or sel == "BODY" or sel == "body" or sel == "*" then [n] else []) in
+  let _ = fmap_put(nth(n, 1), "getElementsByTagName", fun(tag) ->
+    if tag == "HEAD" or tag == "head" or tag == "HTML" or tag == "html"
+       or tag == "BODY" or tag == "body" or tag == "*" then [n] else []) in
   let _ = fmap_put(nth(n, 1), "defaultView", _js_st_win0) in
   n
 

@@ -141,7 +141,7 @@ test-repl: $(TEST_HARNESS)
 	@c="$(if $(CASE),$(CASE),$(word 2,$(MAKECMDGOALS)))"; \
 	if [ -n "$$c" ]; then ./$(TEST_HARNESS) repl "$$c"; else ./$(TEST_HARNESS) repl; fi
 
-SUITE_CASE_TGTS := test-cps test-repl test-pkg
+SUITE_CASE_TGTS := test-cps test-repl test-pkg test-app
 ifneq ($(filter $(SUITE_CASE_TGTS),$(MAKECMDGOALS)),)
 EXTRA_SUITE_CASE := $(filter-out $(SUITE_CASE_TGTS) test test-interp test-compiler test-pkg test-boot test-qemu test-qemu-arm64 test-qemu-riscv64 test-iso prop yc yc_a yc_b bootstrap yc-iso all clean,$(MAKECMDGOALS))
 ifneq ($(EXTRA_SUITE_CASE),)
@@ -161,6 +161,11 @@ test-js262:
 
 test-pkg: $(TEST_HARNESS)
 	./$(TEST_HARNESS) pkg $(if $(CASE),$(CASE),$(word 2,$(MAKECMDGOALS)))
+
+# App-level tests: tests/app/*.yac, compiled with --pkg src-self,app.
+#   make test-app          | make test-app browser | CASE=browser
+test-app: $(TEST_HARNESS)
+	./$(TEST_HARNESS) app $(if $(CASE),$(CASE),$(word 2,$(MAKECMDGOALS)))
 
 # --link CLI / artifact probing regression (BOOTSTRAP_LINK.md 12.3).
 # Self-contained runner in tests/link/run.yac.
