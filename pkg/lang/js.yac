@@ -3086,7 +3086,7 @@ let js_regexp_obj(pe, fe, st) =
   let _ = box_set(st_obj(st), 1) in
   let _ = box_set(st_fmap(st), 1) in
   let _ = box_set(st_jslib(st), 1) in
-  js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _last = box_new() in (let _ = box_set(_last, 0) in (let _o = _js_obj(_js_ctor_proto(_js_regexp_ctor)) in (let _ = fmap_put(nth(_o, 1), \"source\", _p) in (let _ = fmap_put(nth(_o, 1), \"flags\", _f) in (let _ = fmap_put(nth(_o, 1), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(nth(_o, 1), \"exec\", fun(a0, a1) -> js_regex_exec(_p, _f, _last, a0)) in _o)))))))))"])
+  js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _last = box_new() in (let _ = box_set(_last, 0) in (let _o = _js_obj(_js_ctor_proto(_js_regexp_ctor)) in (let _ = fmap_put(nth(_o, 1), \"source\", _p) in (let _ = fmap_put(nth(_o, 1), \"flags\", _f) in (let _ = fmap_put(nth(_o, 1), \"lastIndex\", [\"$acc\", fun(_) -> box_get(_last), fun(v) -> box_set(_last, _js_int(v))]) in (let _ = fmap_put(nth(_o, 1), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(nth(_o, 1), \"exec\", fun(a0, a1) -> js_regex_exec(_p, _f, _last, a0)) in _o))))))))))"])
 
 
 /* Array and object literals live outside js_emit_expr. Thousands of nested
@@ -3882,6 +3882,10 @@ let js_emit_expr(e, ctx, st) =
            (let _ = box_set(st_jslib(st), 1) in
             js_cat(["js_native(\"", bn, "\", \"", js_esc(m), "\", ", args_arr(args), ")"]))
          else dyn_call(0))
+      else if bn == "ArrayBuffer" or js_is_ta(bn) then
+        /* Typed-array constructors are real runtime objects now; their
+         * statics (BYTES_PER_ELEMENT, from/of, isView) live on the value. */
+        dyn_call(0)
       else if is_builtin then
         (let _ = box_set(st_jslib(st), 1) in
          js_cat(["js_native(\"", bn, "\", \"", js_esc(m), "\", ", args_arr(args), ")"]))
@@ -4021,7 +4025,7 @@ let js_emit_expr(e, ctx, st) =
     let _ = box_set(st_jslib(st), 1) in
     let pe = js_cat(["\"", js_esc(nth(e, 1)), "\""]) in
     let fe = js_cat(["\"", js_esc(nth(e, 2)), "\""]) in
-    js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _last = box_new() in (let _ = box_set(_last, 0) in (let _o = _js_obj(_js_ctor_proto(_js_regexp_ctor)) in (let _ = fmap_put(nth(_o, 1), \"source\", _p) in (let _ = fmap_put(nth(_o, 1), \"flags\", _f) in (let _ = fmap_put(nth(_o, 1), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(nth(_o, 1), \"exec\", fun(a0, a1) -> js_regex_exec(_p, _f, _last, a0)) in _o)))))))))"])
+    js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _last = box_new() in (let _ = box_set(_last, 0) in (let _o = _js_obj(_js_ctor_proto(_js_regexp_ctor)) in (let _ = fmap_put(nth(_o, 1), \"source\", _p) in (let _ = fmap_put(nth(_o, 1), \"flags\", _f) in (let _ = fmap_put(nth(_o, 1), \"lastIndex\", [\"$acc\", fun(_) -> box_get(_last), fun(v) -> box_set(_last, _js_int(v))]) in (let _ = fmap_put(nth(_o, 1), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(nth(_o, 1), \"exec\", fun(a0, a1) -> js_regex_exec(_p, _f, _last, a0)) in _o))))))))))"])
   else if tag == "await" then
     let _ = box_set(st_prom(st), 1) in
     let _ = box_set(st_jslib(st), 1) in
@@ -4104,9 +4108,14 @@ let js_emit_expr(e, ctx, st) =
        * unsafeEvalSupported() calls new Function(...)(args)===true. */
       (let _ = box_set(st_lib(st), 1) in
        js_cat(["_js_dynfn(", js_pack_list(args, ctx, st), ")"]))
-    else if cname == "Array" or cname == "ArrayBuffer" or js_is_ta(cname) then
-      /* Arrays and typed arrays are plain element lists here. */
+    else if cname == "Array" then
       js_cat(["_js_arrmake(", js_pack_list(args, ctx, st), ")"])
+    else if cname == "ArrayBuffer" then
+      js_cat(["_js_ab_new(", js_pack_list(args, ctx, st), ")"])
+    else if js_is_ta(cname) then
+      /* Keep the element type: the runtime needs BYTES_PER_ELEMENT/byteLength
+       * and must zero-fill integer/float storage. */
+      js_cat(["_js_ta_new(\"", cname, "\", ", js_pack_list(args, ctx, st), ")"])
     else if cname == "DataView" then
       js_cat(["_js_dvnew(", (if len(args) > 0 then js_emit_expr(nth(args, 0), ctx, st) else "0"), ")"])
     else if cname == "Map" or cname == "Set" or cname == "WeakMap" or cname == "WeakSet" then
@@ -4305,7 +4314,7 @@ let js_emit_expr(e, ctx, st) =
     else if ctag == "id" and nth(callee, 1) == "Array" then
       js_cat(["_js_arrmake(", js_pack_list(args, ctx, st), ")"])
     else if ctag == "id" and js_is_ta(nth(callee, 1)) then
-      js_cat(["_js_arrmake(", js_pack_list(args, ctx, st), ")"])
+      js_cat(["_js_ta_new(\"", nth(callee, 1), "\", ", js_pack_list(args, ctx, st), ")"])
     else if ctag == "idx" then
       /* `o[k](...args)`: `this` inside the callee is `o`. Evaluating the
        * callee as a plain value and handing it to _js_apply kept the
@@ -5308,7 +5317,7 @@ let _js_len(v) =
               else js_cat(["import ", p, " { ", names, " }\n"]) in
             rec(i + 1, js_cat([acc, line])) in
       rec(0, "") in
-    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_number, _js_eq, _js_seq, _js_fn_len, _js_int, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_split_lim, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_str_ulen, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_args_tag, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_Array_ctor, _js_String_ctor, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_construct, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, _js_delv, _js_hasown, _js_obj_tostr, _js_isproto, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, js_promise_proto_set }\n" in
+    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_number, _js_eq, _js_seq, _js_fn_len, _js_int, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_split_lim, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_str_ulen, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_args_tag, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_Array_ctor, _js_String_ctor, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_construct, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, _js_delv, _js_hasown, _js_obj_tostr, _js_isproto, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, js_promise_proto_set, _js_ab_new, _js_ta_new, _js_ta_ctor, _js_ArrayBuffer_ctor }\n" in
     let habi = "import lang.jsabi { _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_boolv }\n" in
     let hinst = if box_get(uobj) == 1 and box_get(ujslib) == 1 then "let _ = js_install(_js_this, _js_proto) in " else "" in
     let hp =
@@ -5363,6 +5372,8 @@ let _js_len(v) =
             else if nm == "Object" then (let _ = box_set(uobj, 1) in "_js_Object0")
             else if nm == "Array" then "_js_Array_ctor"
             else if nm == "String" then "_js_String_ctor"
+            else if nm == "ArrayBuffer" then "_js_ArrayBuffer_ctor"
+            else if js_is_ta(nm) then js_cat(["_js_ta_ctor(\"", nm, "\")"])
             else if nm == "RegExp" then "_js_regexp_ctor"
             else "" in
           rec(i + 1, js_cat([acc, "let ", m, " = box_new()\nlet _ = box_set(", m, ", ", if v == "" then "0" else v, ")\n"])) in

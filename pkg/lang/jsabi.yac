@@ -6,7 +6,7 @@
 
 package lang.jsabi
 import lang.object { obj_rest_put, obj_rest_get, obj_keys as _js_dbg_keys, obj_new as _js_obj }
-export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_boolv
+export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_boolv, _js_watch_add, js_dbg_call_set
 
 /* Unique value for an absent object property. yac boxes coerce `false` to
  * integer 0, so a plain 0 is indistinguishable from `false`; strict checks
@@ -22,6 +22,54 @@ let _js_nullv = _js_obj(0)
 let _js_true = _js_obj(0)
 let _js_false = _js_obj(0)
 let _js_boolv(b) = if b then _js_true else _js_false
+
+/* Opt-in call tracing (YAC_DEBUG_CALL): when a watched method is fetched by
+ * name it is remembered by function identity, and _js_apply prints the call.
+ * Used to find the last Pixi render-pipeline stage before a synchronous hang. */
+let _js_dbg_call = box_new()
+let _ = box_set(_js_dbg_call, 0)
+let js_dbg_call_set(v) = box_set(_js_dbg_call, v)
+let _js_watch_names =
+  ["execute", "build", "buildStart", "buildEnd", "begin", "addToBatch",
+   "update", "updateElement", "updateRenderable", "validateRenderable",
+   "collectRenderables", "collectRenderablesWithEffects",
+   "updateRenderGroupTransforms", "updateLocalTransform", "getLocalBounds",
+   "sortChildren", "sort", "render", "renderStart", "renderEnd", "prerender",
+   "emit", "break", "push", "pop", "start", "startBatch", "finishBatch",
+   "getTestContext", "checkMaxIfStatementsInShader", "getParameter", "uid",
+   "getMaxTexturesPerBatch", "getBatchSamplersUniformGroup",
+   "compileHighShaderGlProgram", "compileHighShaderGpuProgram",
+   "compileHighShader", "compileHighShaderGl", "compileInputs",
+   "compileOutputs", "compileHooks", "injectBits", "addBits",
+   "extractStructAndGroups", "generateLayoutHash",
+   "generateGpuLayoutGroups", "createIdFromString",
+   "match", "replace", "exec", "test"]
+let _js_watch_pairs = box_new()
+let _ = box_set(_js_watch_pairs, list_new())
+let _js_watch_printed = box_new()
+let _ = box_set(_js_watch_printed, 0)
+let _js_watch_allowed(k) =
+  let rec(i) =
+    if i >= len(_js_watch_names) then false
+    else if nth(_js_watch_names, i) == k then true else rec(i + 1) in
+  rec(0)
+let _js_watch_add(f, k) =
+  if box_get(_js_dbg_call) == 0 or kind(f) != 6 then 0
+  else if not (_js_watch_allowed(k)) then 0
+  else
+    (let xs = box_get(_js_watch_pairs) in
+     (let rec(i) =
+        if i >= len(xs) then 0
+        else if nth(nth(xs, i), 0) == f and nth(nth(xs, i), 1) == k then 1
+        else rec(i + 1) in
+      if rec(0) == 1 then 0 else list_push(xs, [f, k])))
+let _js_watch_name(f) =
+  let xs = box_get(_js_watch_pairs) in
+  let rec(i) =
+    if i >= len(xs) then ""
+    else if nth(nth(xs, i), 0) == f then nth(nth(xs, i), 1)
+    else rec(i + 1) in
+  rec(0)
 
 /* Missing-call diagnostics: keep the generated call shape (a function), but
  * report the exact path and receiver shape instead of letting _js_apply print
@@ -54,6 +102,13 @@ let _js_apply_pos(f, xs) =
   f(_js_arg(xs, 0), _js_arg(xs, 1), _js_arg(xs, 2), _js_arg(xs, 3), _js_arg(xs, 4), _js_arg(xs, 5), _js_arg(xs, 6), _js_arg(xs, 7), _js_arg(xs, 8), _js_arg(xs, 9), _js_arg(xs, 10), _js_arg(xs, 11), _js_arg(xs, 12), _js_arg(xs, 13), _js_arg(xs, 14), _js_arg(xs, 15), _js_arg(xs, 16), _js_arg(xs, 17), _js_arg(xs, 18), _js_arg(xs, 19), _js_arg(xs, 20), _js_arg(xs, 21), _js_arg(xs, 22), _js_arg(xs, 23), _js_arg(xs, 24), _js_arg(xs, 25), _js_arg(xs, 26), _js_arg(xs, 27), _js_arg(xs, 28), _js_arg(xs, 29), _js_arg(xs, 30), _js_arg(xs, 31))
 let _js_apply(f0, xs) =
   let f = _js_chk(f0, "apply") in
+  let _ =
+    if box_get(_js_dbg_call) != 0 and box_get(_js_watch_printed) < 3000 then
+      (let nm = _js_watch_name(f) in
+       if nm == "" then 0
+       else (let _ = box_set(_js_watch_printed, box_get(_js_watch_printed) + 1) in
+             print(str_cat("CALL ", nm))))
+    else 0 in
   let ra = obj_rest_get(f) in
   if ra == 0 then _js_apply_pos(f, xs)
   else

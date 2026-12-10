@@ -1514,3 +1514,51 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   重写 length/charAt/charCodeAt/slice/substring/substr/indexOf 等。
 
 
+
+## 2026-12-10：shader 正则回溯、ArrayBuffer/TypedArray、菜单截图
+
+### A. 翻译器/运行时语义
+
+- `RegExp`：
+  - `g` 标志 `exec` 成功后 `lastIndex` 必须推进到**真实匹配末尾**；原来按
+    “从 `lastIndex` 起的匹配长度”推进，`(^|[^/])` 这类前缀会把位置算错，
+    Pixi 的 shader 解析在 `while(exec(...) !== null)` 里空转。
+  - `exec`/`match` 无匹配返回 `null`（不是 0）；否则 `!== null` 永真。
+    `match` 无匹配同样返回 `null`。
+  - 未量化的分组必须能把已吃字符吐回来：`(a)(.*)(b)`、
+    `(^|[^/])@group`。实现为分组结束位置上限/下限重试
+    （`re_lim`/`re_lo`），并枚举 `|` 分支。
+  - 惰性量词 `*?` `+?` `??` `{n,m}?`：`compileHooks` 的
+    `/\{\{(.*?)\}\}/g` 现在能匹配，shader 注入不再报
+    “placement hook does not exist”。
+- `ArrayBuffer`/TypedArray：
+  - `new ArrayBuffer(n)` 是带 `byteLength` 的对象；`new Float32Array(...)`
+    等返回零填充视图，带 `length`/`byteLength`/`byteOffset`/`buffer`/
+    `BYTES_PER_ELEMENT`/`subarray`，`Array.isArray` 为 false，
+    `instanceof` 对应构造器，`ArrayBuffer.isView` 可用。
+  - 视图目前复制底层存储（`Float32Array` 与 `Uint32Array` 不共享 word）；
+    Canvas 渲染路径只通过 `float32View` 上传/绘制，因此当前足够；
+    像素级共享留待后续。
+- 宿主 Canvas：`createImageData`/`getImageData` 返回
+  `Uint8ClampedArray` 式 `data`（原先是 `bytes_new()`，且 helper 返回的是
+  fmap 本身，导致 `width/height` 恒为 0）。
+- 回归：`tests/pkg/lang_js_switch.yac` 新增
+  `regex_exec_lastindex` / `regex_exec_null` / `regex_alt_backtrack` /
+  `typedarray_basic` / `typedarray_copy`；
+  `make test-pkg CASE=lang_js_switch` PASS。
+
+### B. 启动与截图
+
+- `main_gen168`（新翻译器、未打补丁）能创建 CanvasRenderer
+  （`rname=canvas`）、绘制 800×600 背景，shader 编译后不再出现
+  `NULL-READ byteLength`。
+- 120 帧 headless 截图得到真实菜单 DOM：`单人 / 多人 / 选项`
+  （`build/test_tmp/main168d_yui.bmp`）。
+- `Math.random()` 之前恒为 0；7-bag 抽签/React key 等逻辑会退化。已改为
+  32-bit xorshift，回归 `math_random_bag`。
+- 剩余阻塞：进入游戏后 Pixi 初始化扩展注册表时卡住。gdb 帧回溯落在
+  `extensions.handleByNamedList` 的队列 flush：外层箭头
+  `l=>{ b.findIndex(m=>m.name===l.name) }` 被当成 `findIndex` 回调反复
+  递归，而不是内层箭头 `m=>...`。这是嵌套箭头/对象字面量方法参数的
+  通用翻译问题（A 线），不是 native 速度问题；继续用最小 Pixi 扩展
+  注册复现并定位 `js_arrow`/动态方法调用的参数装箱。

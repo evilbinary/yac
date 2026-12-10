@@ -180,4 +180,19 @@ let _ = check("nan_compare", "console.log(NaN===NaN,NaN!==NaN,NaN==NaN,NaN!=NaN,
 let _ = check("float_mod", "console.log(NaN%3,(NaN+1)%3,5.5%2,-5.5%2);", "NaN NaN 1.5 -1.5")
 let _ = check("number_invalid", "console.log(Number('abc')!==Number('abc'),Number('')===0,Number('0x10')===16,Number('1e')!==Number('1e'));", "true true true true")
 let _ = check("bool_loose", "console.log(false=='',false=='true',true==1,true=='1',Number(true),Number(false));", "true false true true 1 0")
+/* Global regexp state: exec must advance lastIndex past the real match,
+ * return null (not 0) on exhaustion, and reset lastIndex for zero matches.
+ * A shader parser compared `exec(...) !== null`; returning 0 looped forever. */
+let _ = check("regex_exec_lastindex", "var re=/a/g;console.log(re.exec('ba').length,re.lastIndex,re.exec('ba')===null,re.lastIndex);", "1 2 true 0")
+let _ = check("regex_exec_null", "console.log(/z/.exec('a')===null,'a'.match(/z/)===null);", "true true")
+/* Alternation backtracking: `^` matches empty at 0, the following atom fails,
+ * so the engine must retry `[^/]` instead of giving up at that offset. */
+let _ = check("regex_alt_backtrack", "var m=' @group(1) x;'.match(/(^|[^/])@group\\(\\d+\\)[^;]+;/);console.log(m.length,JSON.stringify(m[1]),m[0].length);", "2 \" \" 13")
+/* Typed arrays: byteLength/buffer/zero fill/copy/BYTES_PER_ELEMENT, and they
+ * are views, not Arrays. Pixi's vertex buffers rely on all of these. */
+let _ = check("typedarray_basic", "var f=new Float32Array(2);console.log(f.length,f.byteLength,f[0],f.BYTES_PER_ELEMENT,f.buffer.byteLength,Array.isArray(f),f instanceof Float32Array);", "2 8 0 4 8 false true")
+let _ = check("typedarray_copy", "var g=new Float32Array([1,2,3,4]);var u=new Uint8Array(g.buffer);var v=new Uint8Array(g.buffer,0,4);v.set(g.subarray(0,2));console.log(g.length,g[3],g.byteLength,u.length,v.length,v[0],v[1],ArrayBuffer.isView(g),g instanceof ArrayBuffer);", "4 4 16 16 4 1 2 true false")
+/* Math.random() used to return the constant 0. A 7-bag draw loop then never
+ * found a second distinct piece and spun forever on game start. */
+let _ = check("math_random_bag", "var a=Math.random(),b=Math.random(),out=[],tries=0;while(out.length<7&&tries<1000){tries=tries+1;var p=Math.floor(Math.random()*7);if(out.indexOf(p)<0)out.push(p);}console.log(a>=0&&a<1,b>=0&&b<1,a!==b,out.length,tries<1000);", "true true true 7 true")
 let _ = print("SWITCH_OK")

@@ -12,10 +12,11 @@ export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite
   js_obj_values, js_obj_assign2, js_keys_of, js_debug_set
 import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
-import lang.jsrt { _js_iter, _js_str, _js_int, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set }
+import lang.jsrt { _js_iter, _js_str, _js_int, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set, _js_is_array, _js_band, _js_bxor, _js_bshl, _js_bshr }
 import lang.object { obj_this as _js_this }
-import lang.jsabi { _js_boolv }
+import lang.jsabi { _js_boolv, _js_nullv }
 import text.re { re_exec, re_exec_from, re_test, re_has }
+import text.str { find }
 
 /* Callback guards are passthroughs; a non-function is reported by the
  * runtime when it is actually called. */
@@ -488,6 +489,20 @@ let js_hypotg(args) =
 let js_missing(obj, m) =
   let _ = print(str_cat("error: ", str_cat(obj, str_cat(".", str_cat(m, " is not a function"))))) in 0
 
+/* Math.random(): 32-bit xorshift. Returning a constant 0 made a "7-bag"
+ * piece randomizer loop forever (every draw collided with the same piece).
+ * Quality only needs to be good enough for app logic and React keys. */
+let js_rand_state = box_new()
+let _ = box_set(js_rand_state, 2463534242)
+let js_math_random(_) =
+  let x0 = box_get(js_rand_state) in
+  let x1 = _js_band(_js_bxor(x0, _js_bshl(x0, 13)), 4294967295) in
+  let x2 = _js_band(_js_bxor(x1, _js_bshr(x1, 17)), 4294967295) in
+  let x3 = _js_band(_js_bxor(x2, _js_bshl(x2, 5)), 4294967295) in
+  let x = if x3 == 0 then 1 else x3 in
+  let _ = box_set(js_rand_state, x) in
+  (x * 1.0) / 4294967296.0
+
 let js_math(m, args) =
   if m == "round" then
     (if len(args) == 0 then 0 else 1.0 * ftoi(nth(args, 0) + 0.5))
@@ -499,7 +514,7 @@ let js_math(m, args) =
   else if m == "ceil" then
     (if len(args) == 0 then 0
      else (let x = nth(args, 0) in (let i = ftoi(x) in _js_fnum(if 1.0 * i < x then i + 1 else i))))
-  else if m == "random" then 0
+  else if m == "random" then js_math_random(0)
   else if m == "abs" then abs(nth(args, 0))
   else if m == "sqrt" then sqrt(nth(args, 0))
   else if m == "sin" then sin(nth(args, 0))
@@ -539,10 +554,7 @@ let js_native(obj, m, args) =
      else if m == "parse" then js_json_parse(nth(args, 0))
      else js_missing("JSON", m))
   else if obj == "Array" then
-    (if m == "isArray" then
-       (let x = nth(args, 0) in
-        let k = kind(x) in
-        _js_boolv((k == 2 or k == 5) and not js_json_is_obj(x)))
+    (if m == "isArray" then _js_is_array(nth(args, 0))
      else if m == "from" then js_array_from(nth(args, 0), (if len(args) > 1 then nth(args, 1) else 0))
      else if m == "of" then js_arr_copy(args)
      else js_missing("Array", m))
@@ -672,14 +684,16 @@ let js_regex_exec(pat, flags, last, s0) =
   if re_has(flags, 103) then
     let st = box_get(last) in
     let r = re_exec_from(pat, flags, s, st) in
-    if r == 0 then (let _ = box_set(last, 0) in 0)
+    if r == 0 then (let _ = box_set(last, 0) in _js_nullv)
     else
-      /* A zero-length global match must still advance, or exec loops forever
-       * (Pixi shader templating uses /g in while loops). */
+      /* re_exec_from searches forward, so `st + len` is wrong when the match
+       * starts after `st`: shader parsers got the same match repeatedly. */
       let adv = str_len(nth(r, 0)) in
-      let _ = box_set(last, st + (if adv == 0 then 1 else adv)) in
+      let mi = find(str_slice(s, st, str_len(s) - st), nth(r, 0)) in
+      let off = if mi < 0 then 0 else mi in
+      let _ = box_set(last, st + off + (if adv == 0 then 1 else adv)) in
       r
-  else re_exec(pat, flags, s)
+  else (let r = re_exec(pat, flags, s) in if r == 0 then _js_nullv else r)
 
 /* ---- Promise (synchronous job queue) ---------------------------------- */
 

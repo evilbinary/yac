@@ -72,6 +72,14 @@ let re_exec_from(pat0, flags0, s0, start0) =
       let _ = list_push(caps0, 0) in
       fill_c(i + 1) in
   let _ = fill_c(0) in
+  /* End-position cap for the group currently being retried. `run` rejects a
+   * group close past this point so a greedy quantifier inside the group gives
+   * characters back when the outer sequence fails: `(a)(.*)(b)` needs the
+   * middle group to shorten. -1 means unbounded. */
+  let re_lim = box_new() in
+  let _ = box_set(re_lim, 0 - 1) in
+  let re_lo = box_new() in
+  let _ = box_set(re_lo, 0 - 1) in
   /* [groupNumber, indexAfter]. Number is 0 when the digits are not a backref. */
   let bref_at(j) =
     let rec(k, n) =
@@ -230,10 +238,56 @@ let re_exec_from(pat0, flags0, s0, start0) =
     else if pi >= pn then [true, si, pi, caps]
     else
       let c = str_ref(pat, pi) in
-      if c == 41 or c == 124 then [true, si, pi, caps]
+      if c == 41 or c == 124 then
+        (let lm = box_get(re_lim) in
+         let lo = box_get(re_lo) in
+         if (lm >= 0 and si > lm) or (lo >= 0 and si < lo) then [false, si, pi, caps]
+         else [true, si, pi, caps])
       else
         let ae = re_span(pi) in
         let q = if ae < pn then str_ref(pat, ae) else 0 in
+        /* An unquantified capturing/non-capturing group must be able to give
+         * characters back when the rest of the sequence fails.  The old atom
+         * matcher kept one greedy branch/end, so `(a)(.*)(b)` and
+         * `(^|[^/])@group` could not match.  Re-run the group with a smaller
+         * end cap, then try its later `|` branches. */
+        let gk = if c == 40 then gkind(pi) else "" in
+        let ginner = if gk == "cap" then pi + 1 else if gk == "nocap" then pi + 3 else pi in
+        if (gk == "cap" or gk == "nocap")
+           and q != 42 and q != 43 and q != 63 and q != 123 then
+          (let gid = gid_of(pi) in
+           /* Does this group body use a lazy quantifier?  Lazy groups need
+            * an increasing end position on failure; greedy groups shrink. */
+           let lazy_body =
+             let rec(j) =
+               if j >= ae then false
+               else if str_ref(pat, j) == 92 then rec(j + 2)
+               else if str_ref(pat, j) == 42 or str_ref(pat, j) == 43
+                       or str_ref(pat, j) == 63 or str_ref(pat, j) == 125 then
+                 (if j + 1 < ae and str_ref(pat, j + 1) == 63 then true else rec(j + 1))
+               else rec(j + 1) in
+             rec(ginner) in
+           let rec_try(start, lim, lo) =
+             let _ = box_set(re_lim, lim) in
+             let _ = box_set(re_lo, lo) in
+             let br = run(0, start, si, caps) in
+             let _ = box_set(re_lim, 0 - 1) in
+             let _ = box_set(re_lo, 0 - 1) in
+             let next_branch =
+               let bar = re_bar(start) in
+               if bar < 0 then [false, si, pi, caps] else rec_try(bar + 1, 0 - 1, 0 - 1) in
+             if nth(br, 0) == false then next_branch
+             else
+               let sj = nth(br, 1) in
+               let cc = if gk == "cap" then cap_set(nth(br, 3), gid, [si, sj]) else nth(br, 3) in
+               let rest = run(0, ae, sj, cc) in
+               if nth(rest, 0) then rest
+               else if lazy_body then
+                 (if sj < sn then rec_try(start, 0 - 1, sj + 1) else next_branch)
+               else if sj > si then rec_try(start, sj - 1, 0 - 1)
+               else next_branch in
+           rec_try(ginner, 0 - 1, 0 - 1))
+        else
         let read_num(j) =
           let rec(k, n) =
             if k < pn and str_ref(pat, k) >= 48 and str_ref(pat, k) <= 57 then
@@ -259,6 +313,11 @@ let re_exec_from(pat0, flags0, s0, start0) =
             else [1, ae, 1]
           else [1, ae, 1] in
         let qn = nth(quant, 1) in
+        /* `*?` `+?` `??` `{n,m}?`: a trailing `?` makes the quantifier lazy.
+         * Shader templating and String.replace rely on `.*?` stopping at the
+         * first closing delimiter instead of consuming the whole subject. */
+        let is_lazy = qn < pn and str_ref(pat, qn) == 63 in
+        let qn2 = if is_lazy then qn + 1 else qn in
         let minc = nth(quant, 0) in
         let maxc = nth(quant, 2) in
         let eat(n, sj, acc, cc) =
@@ -269,15 +328,26 @@ let re_exec_from(pat0, flags0, s0, start0) =
             else if nth(one, 1) == sj then [n + 1, cons([sj, nth(one, 3)], acc)]
             else eat(n + 1, nth(one, 1), cons([nth(one, 1), nth(one, 3)], acc), nth(one, 3)) in
         let got = eat(0, si, cons([si, caps], []), caps) in
+        let nrep = nth(got, 0) in
+        let astack = nth(got, 1) in
         let back(a, n) =
-          if n < minc then [false, si, pi, caps]
+          if is_lazy then
+            (let rec(k) =
+               if k > n then [false, si, pi, caps]
+               else if k < minc then rec(k + 1)
+               else
+                 let here = nth(a, n - k) in
+                 let rest = run(0, qn2, nth(here, 0), nth(here, 1)) in
+                 if nth(rest, 0) then rest else rec(k + 1) in
+             rec(0))
+          else if n < minc then [false, si, pi, caps]
           else
             let here = nth(a, 0) in
-            let rest = run(0, qn, nth(here, 0), nth(here, 1)) in
+            let rest = run(0, qn2, nth(here, 0), nth(here, 1)) in
             if nth(rest, 0) then rest
             else if n == 0 then [false, si, pi, caps]
             else back(tail(a), n - 1) in
-        back(nth(got, 1), nth(got, 0)) in
+        back(astack, nrep) in
   /* exec() result: [whole match, capture1, capture2, ...]. Unmatched
    * optional captures are 0 (the runtime's undefined). */
   let mk_result(i, r) =

@@ -30,14 +30,15 @@ import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge
 import os.env { get as env_get }
 import text.str { trim, find }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
-import lang.jsrt { _js_ctor_proto, _js_set, _js_get, _js_typeof, _js_str, js_dbg_null_set }
+import lang.jsrt { _js_ctor_proto, _js_set, _js_get, _js_typeof, _js_str, js_dbg_null_set, _js_ta_new }
 import lang.object { obj_this as _js_this, obj_exc as _js_excbox }
-import lang.jsabi { _js_undefv }
+import lang.jsabi { _js_undefv, js_dbg_call_set }
 import lang.jslib { js_debug_set }
 /* YAC_DEBUG_JS turns on promise rejection / pending-await diagnostics in the
  * JS runtime. Kept opt-in: normal runs stay silent. */
 let _ = js_debug_set(if env_get("YAC_DEBUG_JS") != 0 then 1 else 0)
 let _ = js_dbg_null_set(if env_get("YAC_DEBUG_JS") != 0 then 1 else 0)
+let _ = js_dbg_call_set(if env_get("YAC_DEBUG_CALL") != 0 then 1 else 0)
 
 /* Name table: JS global identifier -> stub singleton exported above.
  * Returns "" for names that are not stubbed (lang.js keeps box(0) for those).
@@ -1256,8 +1257,22 @@ let _browser_ev = box_new()
 let _ = box_set(_browser_ev, fmap_new(0))
 let _browser_fn = box_new()
 let _ = box_set(_browser_fn, 0)
+/* First auto-key frame. The default leaves time for the menu to mount; CI can
+ * set YAC_AUTO_AT=20 to reach the game quickly when each native frame is
+ * expensive (the YUI present loop takes ~1s/frame in headless mode). */
+let _browser_env_int(nm, dflt) =
+  let s = env_get(nm) in
+  if s == 0 then dflt
+  else
+    let n = str_len(s) in
+    let rec(i, acc) =
+      if i >= n then acc
+      else
+        let c = str_ref(s, i) in
+        if c >= 48 and c <= 57 then rec(i + 1, acc * 10 + (c - 48)) else acc in
+    rec(0, 0)
 let _browser_fire = box_new()
-let _ = box_set(_browser_fire, 200)
+let _ = box_set(_browser_fire, _browser_env_int("YAC_AUTO_AT", 200))
 let _browser_keyleft = box_new()
 let _ = box_set(_browser_keyleft, 0)
 let _browser_predone = box_new()
@@ -1705,20 +1720,26 @@ let _browser_ctx_path(o, cid, mb, pb, pp) =
   let _ = fmap_put(nth(o, 1), "clip", fun(_) -> 0) in
   o
 
+/* ImageData's `data` is a Uint8ClampedArray in the browser; Pixi's raw
+ * texture upload path calls `.set`/`.subarray` on it, and the canvas tint
+ * path indexes it directly.  bytes_new() has neither property nor indexing. */
+let _browser_imagedata(w, h) =
+  let ww = _browser_i(w) in
+  let hh = _browser_i(h) in
+  let w2 = if ww > 0 then ww else 0 in
+  let h2 = if hh > 0 then hh else 0 in
+  let r = ["$o", fmap_new(0)] in
+  let _ = fmap_put(nth(r, 1), "width", w2) in
+  let _ = fmap_put(nth(r, 1), "height", h2) in
+  let _ = fmap_put(nth(r, 1), "data", _js_ta_new("Uint8ClampedArray", [w2 * h2 * 4])) in
+  r
+
 let _browser_ctx_misc(o, cid, mb) =
   let _ = fmap_put(nth(o, 1), "drawImage", fun(img, a1, a2, a3, a4, a5, a6, a7, a8) ->
     _browser_draw_image_args(cid, box_get(mb), img, a1, a2, a3, a4, a5, a6, a7, a8)) in
-  let _ = fmap_put(nth(o, 1), "getImageData", fun(x, y, w, h) ->
-    (let r = ["$o", fmap_new(0)] in
-     (let _ = fmap_put(nth(r, 1), "width", w) in
-      (let _ = fmap_put(nth(r, 1), "height", h) in
-       fmap_put(nth(r, 1), "data", bytes_new()))))) in
+  let _ = fmap_put(nth(o, 1), "getImageData", fun(x, y, w, h) -> _browser_imagedata(w, h)) in
   let _ = fmap_put(nth(o, 1), "putImageData", fun(img, dx, dy) -> 0) in
-  let _ = fmap_put(nth(o, 1), "createImageData", fun(w, h) ->
-    (let r = ["$o", fmap_new(0)] in
-     (let _ = fmap_put(nth(r, 1), "width", w) in
-      (let _ = fmap_put(nth(r, 1), "height", h) in
-       fmap_put(nth(r, 1), "data", bytes_new()))))) in
+  let _ = fmap_put(nth(o, 1), "createImageData", fun(w, h) -> _browser_imagedata(w, h)) in
   let _ = fmap_put(nth(o, 1), "createLinearGradient", fun(a, b, c, d) -> _browser_grad_obj(0)) in
   let _ = fmap_put(nth(o, 1), "createRadialGradient", fun(a, b, c, d, e, f) -> _browser_grad_obj(0)) in
   let _ = fmap_put(nth(o, 1), "createPattern", fun(a, b) ->
