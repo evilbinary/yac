@@ -145,6 +145,8 @@ let _ = check("from_char_code", "console.log(String.fromCharCode(65,66,8364).len
 let _ = check("from_code_point", "console.log(String.fromCodePoint(0x1f600).length,String.fromCodePoint(65));", "2 A")
 let _ = check("str_includes_regex", "try{'abc'.includes(/a/);console.log('no');}catch(e){console.log(e&&e.name);}", "TypeError")
 let _ = check("boxed_tostring", "var o=new Object(true); o.substring=String.prototype.substring; console.log(o.substring(false,true)); var n=new Number(255); console.log(n.toString(16),n.valueOf());", "t\nff 255")
+let _ = check("array_like_length_accessor", "var o={0:11,1:12};Object.defineProperty(o,'length',{get:function(){return 2;}});console.log(Array.prototype.filter.call(o,function(){return true;}).length);", "2")
+let _ = check("array_like_length_nogetter", "var o={0:11,1:12};Object.defineProperty(o,'length',{set:function(){}});var a=0;Array.prototype.filter.call(o,function(){a=1;return true;});console.log(a);", "0")
 let _ = check("eval_order_args", "var i=0; function b(){i=i+1;return i;} console.log('A',b(),b(),i);", "A 1 2 2")
 let _ = check("eval_order_bin", "var i=0; function b(){i=i+1;return i;} var s=b()+'-'+b(); console.log(s);", "1-2")
 let _ = check("eval_order_sub", "var i=0; function b(){i=i+1;return i;} console.log(b()-b(),i);", "-1 2")

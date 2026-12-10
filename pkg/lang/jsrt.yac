@@ -579,8 +579,8 @@ let _js_alen(o) =
   else if kind(o) == 2 then
     (let m = nth(o, 1) in
      if fmap_has(m, "length") then
-       (let n = fmap_get(m, "length") in
-        (let n = if kind(n) == 3 then _js_int(_js_to_num(n)) else _js_int(n) in
+       (let n = _js_obj_getp0(o, o, "length", _js_this) in
+        (let n = if _js_undef(n) then 0 else if kind(n) == 3 then _js_int(_js_to_num(n)) else _js_int(n) in
          if n < 0 then 0 else n))
      else
        (let p = _js_arr_proto_list(o) in
