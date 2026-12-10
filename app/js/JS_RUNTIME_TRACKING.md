@@ -1479,4 +1479,26 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   ArrowDown。游戏启动路径不再报 `ITransientCollection`，但 Pixi canvas
   仍为空（异步 `Application.init`/Assets 未完成）。
 
+### Test262 Array/String 进展（2026-12-10）
+
+- Array 样本：244/281 = 86.8%（`--dirs test/built-ins/Array --per-dir 40`）。
+- String 样本：188/298 = 63.1%，随后又修了 coercion 异常短路、
+  `split(null)`/`split(...,undefined)`、`trim.call(undefined)` 抛
+  TypeError、字符串缺失属性返回 undefined，待重跑。
+- 本轮通用修复：
+  - `Array.prototype.splice/shift/unshift`、多参数 `push`；
+  - 类实例 `prototype.constructor`，Pixi `system.constructor.defaultOptions`
+    不再空读；
+  - 内建原型继承 `Object.prototype`，`Array.prototype.isPrototypeOf`；
+  - 全局 `Array` 构造器、`Array.prototype.toString/join` 可被覆盖；
+  - `Function.prototype.toString` 可被覆盖，`Array.toString/hasOwnProperty`
+    走普通属性查找；
+  - `String.split` 正则捕获组、空分隔符、limit；
+  - String 方法参数 ToString/ToInteger 按 JS 顺序求值并在异常时短路；
+  - 翻译器不再为**被捕获的 throw** 打印 `THROW`（Test262 的
+    `assert.throws` 不再被误判失败），仅保留程序结束时的 `UNCAUGHT`。
+- 已知剩余大项：字符串目前是 **UTF-8 字节串**，JS 要求 UTF-16 code
+  unit；`'\u00a0'.length` 为 5、`'😀'.length` 为 4，需按 code unit
+  重写 length/charAt/charCodeAt/slice/substring/substr/indexOf 等。
+
 

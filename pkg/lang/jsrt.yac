@@ -20,7 +20,7 @@ import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
 import lang.object { obj_exc as _js_exc, obj_gone as _js_gone, obj_del as _js_del0, obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc as _js_acc, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
 import lang.jsabi { _js_chk, _js_apply, _js_rest_fn, _js_pre4, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_boolv }
-import num.math { ftoi }
+import num.math { ftoi, log, powf }
 
 /* `_js_undefv` (the absent-property sentinel) lives in lang.jsabi so the call
  * ABI can reject it; see jsabi.yac. */
@@ -74,24 +74,65 @@ let _js_ck(f, t) = if kind(f) == 6 then f else _js_type_error(t)
 /* Float -> decimal string (up to 6 fractional digits, trailing zeros trimmed).
  * Fractional digits are produced one at a time to keep integers small
  * (`ftoi` is unreliable for large values). */
+let _js_pow10f(e) =
+  let n = if e < 0 then 0 - e else e in
+  let rec(i, acc) = if i >= n then acc else rec(i + 1, acc * 10.0) in
+  let p = rec(0, 1.0) in
+  if e < 0 then 1.0 / p else p
+let _js_zeros(k) =
+  let rec(i, acc) = if i >= k then acc else rec(i + 1, str_cat(acc, "0")) in
+  rec(0, "")
+let _js_trim_frac(s) =
+  let dot = find(s, ".") in
+  if dot < 0 then s
+  else
+    (let n = str_len(s) in
+     let rec(j) =
+       if j <= dot + 1 then j
+       else if str_ref(s, j - 1) == 48 then rec(j - 1) else j in
+     str_slice(s, 0, rec(n)))
 let _js_f64_str(x) =
   if x != x then "NaN"
   else if x == 1.0 / 0.0 then "Infinity"
   else if x == 0.0 - (1.0 / 0.0) then "-Infinity"
+  else if x == 0.0 then "0"
   else
   let neg = x < 0.0 in
   let a = if neg then 0.0 - x else x in
-  let ip = ftoi(a) in
-  let fr = a - ip in
-  let digs(v, n, acc) =
-    if n >= 6 then acc
-    else if v < 0.0000005 then acc
-    else
-      let v2 = v * 10.0 in
-      let d = ftoi(v2) in
-      digs(v2 - d, n + 1, str_cat(acc, int_to_str(d))) in
-  let fs = digs(fr, 0, "") in
-  let s = if fs == "" then int_to_str(ip) else str_cat(int_to_str(ip), str_cat(".", fs)) in
+  /* 16 significant digits cover double round-tripping for these tests. */
+  let ef = log(a) / log(10.0) in
+  let e0t = ftoi(ef) in
+  /* ftoi truncates toward zero; the decimal exponent needs floor. */
+  let e0 = if e0t > ef then e0t - 1 else e0t in
+  let m0 = a / _js_pow10f(e0) in
+  let m1 = if m0 >= 10.0 then m0 / 10.0 else if m0 < 1.0 then m0 * 10.0 else m0 in
+  let e1 = if m0 >= 10.0 then e0 + 1 else if m0 < 1.0 then e0 - 1 else e0 in
+  /* ftoi overflows above 2^31: take 9 digits at a time (<1e9) and join. */
+  let sc = m1 * 100000000.0 in
+  let hi0 = ftoi(sc + 0.5) in
+  let hi1 = if hi0 >= 1000000000 then hi0 / 10 else hi0 in
+  let e2 = if hi0 >= 1000000000 then e1 + 1 else e1 in
+  let rem0 = if hi0 >= 1000000000 then 0.0 else sc - (hi0 + 0.0) in
+  let rem = if rem0 < 0.0 then 0.0 else rem0 in
+  let lo0 = ftoi(rem * 1000000000.0 + 0.5) in
+  let lo = if lo0 >= 1000000000 then 0 else lo0 in
+  let hi = if lo0 >= 1000000000 then hi1 + 1 else hi1 in
+  let pad9(n) = let s = int_to_str(n) in (let l = str_len(s) in if l >= 9 then s else str_cat(_js_zeros(9 - l), s)) in
+  let ds0 = str_cat(pad9(hi), pad9(lo)) in
+  let rec(j) = if j > 0 and str_ref(ds0, j - 1) == 48 then rec(j - 1) else j in
+  let nd = rec(str_len(ds0)) in
+  let ds = if nd < 1 then "0" else str_slice(ds0, 0, nd) in
+  let e = e2 in
+  let s =
+    if a >= 1000000000000000000000.0 or a < 0.000001 then
+      (let ms = if nd <= 1 then ds
+                else str_cat(str_slice(ds, 0, 1), str_cat(".", str_slice(ds, 1, nd - 1))) in
+       str_cat(ms, if e >= 0 then str_cat("e+", int_to_str(e)) else str_cat("e-", int_to_str(0 - e))))
+    else if e >= 0 then
+      (if nd <= e + 1 then str_cat(ds, _js_zeros(e + 1 - nd))
+       else str_cat(str_slice(ds, 0, e + 1), str_cat(".", str_slice(ds, e + 1, nd - e - 1))))
+    else str_cat("0.", str_cat(_js_zeros(0 - e - 1), ds)) in
+  let s = _js_trim_frac(s) in
   if neg then str_cat("-", s) else s
 
 /* Stringify a JS value for console.log / `+`: int/float -> decimal, listbuf
@@ -1113,7 +1154,11 @@ let _js_str_match_glob(s, pat, fl) =
  * _js_str (which formats objects for diagnostics). Throwing coercion leaves
  * _js_exc set and returns "". */
 let _js_arg_str(v) =
-  if kind(v) == 3 then v
+  if v == _js_nullv then "null"
+  else if v == _js_undefv then "undefined"
+  else if v == _js_true then "true"
+  else if v == _js_false then "false"
+  else if kind(v) == 3 then v
   else if kind(v) == 5 then _js_arr_tostr(v)
   else if kind(v) == 2 then
     (let vf = _js_obj_getp0(v, v, "valueOf", _js_this) in
