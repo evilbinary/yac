@@ -4558,7 +4558,10 @@ let js_emit_stmts(stmts, ctx, k, st) =
       let _ = box_set(st_jslib(st), 1) in
       let te = js_emit_expr(nth(s, 1), ctx2, st) in
       let tid = js_fresh(st, "thr") in
-      js_cat(["(let ", tid, " = ", te, " in (let _ = print(str_cat(\"THROW \", _js_str(", tid, "))) in (let _ = box_set(_js_exc, ", tid, ") in 0)))"])
+      /* No diagnostic print here: tests catch their own throws and a visible
+       * "THROW" marker makes every assert.throws test look like a failure.
+       * The end-of-program UNCAUGHT marker still reports unhandled ones. */
+      js_cat(["(let ", tid, " = ", te, " in (let _ = box_set(_js_exc, ", tid, ") in 0))"])
     else if tag == "try" then
       let tryXs = nth(s, 1) in
       let cn = nth(s, 2) in
