@@ -1481,8 +1481,20 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
 
 ### Test262 Array/String 进展（2026-12-10）
 
-- Array 样本：244/281 = 86.8%（`--dirs test/built-ins/Array --per-dir 40`）。
-- String 样本：188/298 = 63.1%，随后又修了 coercion 异常短路、
+- Array 样本：**256/281 = 91.1%**。
+- String 样本：**227/298 = 76.2%**。
+- 本轮后续还修了：null receiver、子类数组 length/索引、
+  `Array.prototype[k]` 继承、Arguments 标签、array-like `length`
+  accessor；String 构造器/原型对象、Unicode trim、
+  fromCharCode/fromCodePoint、includes/startsWith/endsWith 的正则
+  TypeError、boxed primitive 的原型查找优先级与 ToPrimitive `this`。
+- 剩余主要项：
+  - Array：`exotic-array`/length 属性描述符、部分 `Array(...)` 大参数
+    与继承索引边界。
+  - String：`String(x)` 调用路径仍走诊断用 `_js_str`（对象/数组覆盖
+    toString 的用例）、部分数字字面量/科学计数法边界、正则与 UTF-16
+    偏移混合的 split/replace。
+- 早期记录：188/298 = 63.1%，随后又修了 coercion 异常短路、
   `split(null)`/`split(...,undefined)`、`trim.call(undefined)` 抛
   TypeError、字符串缺失属性返回 undefined，待重跑。
 - 本轮通用修复：

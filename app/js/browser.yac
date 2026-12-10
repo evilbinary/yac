@@ -1636,9 +1636,12 @@ let _browser_ctx_text(o, cid, mb, sb) =
       ali, bli))) in
   let _ = fmap_put(nth(o, 1), "strokeText", fun(t, x, y) -> 0) in
   let _ = fmap_put(nth(o, 1), "measureText", fun(t) ->
-    _browser_measure_obj(_browser_font_size(fmap_get(nth(o, 1), "font")), abs(nth(box_get(mb), 3)), t)) in
-  let _ = fmap_put(nth(o, 1), "save", fun(_) -> _browser_save(o, mb, sb)) in
-  let _ = fmap_put(nth(o, 1), "restore", fun(_) -> _browser_restore(o, mb, sb)) in
+    (let _ = _browser_trace4("measure", 0, 0, 0, str_len(t)) in
+     _browser_measure_obj(_browser_font_size(fmap_get(nth(o, 1), "font")), abs(nth(box_get(mb), 3)), t))) in
+  let _ = fmap_put(nth(o, 1), "save", fun(_) ->
+    (let _ = _browser_trace("save", 0, 0) in _browser_save(o, mb, sb))) in
+  let _ = fmap_put(nth(o, 1), "restore", fun(_) ->
+    (let _ = _browser_trace("restore", 0, 0) in _browser_restore(o, mb, sb))) in
   o
 
 let _browser_ctx_xform(o, mb) =
@@ -1663,30 +1666,42 @@ let _browser_ctx_xform(o, mb) =
                   nth(m, 0) * c + nth(m, 2) * d, nth(m, 1) * c + nth(m, 3) * d,
                   nth(m, 0) * e + nth(m, 2) * f + nth(m, 4),
                   nth(m, 1) * e + nth(m, 3) * f + nth(m, 5)]))) in
-  let _ = fmap_put(nth(o, 1), "setTransform", fun(a, b, c, d, e, f) -> box_set(mb, [a, b, c, d, e, f])) in
-  let _ = fmap_put(nth(o, 1), "resetTransform", fun(_) -> box_set(mb, _browser_mat(0))) in
+  let _ = fmap_put(nth(o, 1), "setTransform", fun(a, b, c, d, e, f) ->
+    (let _ = _browser_trace4("setTransform", a, b, e, f) in
+     box_set(mb, [a, b, c, d, e, f]))) in
+  let _ = fmap_put(nth(o, 1), "resetTransform", fun(_) ->
+    (let _ = _browser_trace("resetTransform", 0, 0) in box_set(mb, _browser_mat(0)))) in
   o
 
 let _browser_ctx_path(o, cid, mb, pb, pp) =
-  let _ = fmap_put(nth(o, 1), "beginPath", fun(_) -> (let _ = box_set(pb, 0) in box_set(pp, []))) in
+  let _ = fmap_put(nth(o, 1), "beginPath", fun(_) ->
+    (let _ = _browser_trace("beginPath", 0, 0) in (let _ = box_set(pb, 0) in box_set(pp, [])))) in
   let _ = fmap_put(nth(o, 1), "closePath", fun(_) -> 0) in
-  let _ = fmap_put(nth(o, 1), "moveTo", fun(x, y) -> (let _ = box_set(pb, 0) in box_set(pp, [[x, y]]))) in
-  let _ = fmap_put(nth(o, 1), "lineTo", fun(x, y) -> box_set(pp, append(box_get(pp), [[x, y]]))) in
-  let _ = fmap_put(nth(o, 1), "rect", fun(x, y, w, h) -> box_set(pb, [x, y, w, h])) in
-  let _ = fmap_put(nth(o, 1), "roundRect", fun(x, y, w, h, r) -> box_set(pb, [x, y, w, h])) in
-  let _ = fmap_put(nth(o, 1), "arc", fun(x, y, r, a0, a1) -> 0) in
+  let _ = fmap_put(nth(o, 1), "moveTo", fun(x, y) ->
+    (let _ = _browser_trace("moveTo", x, y) in (let _ = box_set(pb, 0) in box_set(pp, [[x, y]])))) in
+  let _ = fmap_put(nth(o, 1), "lineTo", fun(x, y) ->
+    (let _ = _browser_trace("lineTo", x, y) in box_set(pp, append(box_get(pp), [[x, y]])))) in
+  let _ = fmap_put(nth(o, 1), "rect", fun(x, y, w, h) ->
+    (let _ = _browser_trace4("rect", x, y, w, h) in box_set(pb, [x, y, w, h]))) in
+  let _ = fmap_put(nth(o, 1), "roundRect", fun(x, y, w, h, r) ->
+    (let _ = _browser_trace4("roundRect", x, y, w, h) in box_set(pb, [x, y, w, h]))) in
+  let _ = fmap_put(nth(o, 1), "arc", fun(x, y, r, a0, a1) ->
+    (let _ = _browser_trace4("arc", x, y, r, 0) in 0)) in
   let _ = fmap_put(nth(o, 1), "arcTo", fun(x1, y1, x2, y2, r) -> 0) in
-  let _ = fmap_put(nth(o, 1), "quadraticCurveTo", fun(cx, cy, x, y) -> box_set(pp, append(box_get(pp), [[x, y]]))) in
+  let _ = fmap_put(nth(o, 1), "quadraticCurveTo", fun(cx, cy, x, y) ->
+    (let _ = _browser_trace4("quadTo", cx, cy, x, y) in box_set(pp, append(box_get(pp), [[x, y]])))) in
   let _ = fmap_put(nth(o, 1), "bezierCurveTo", fun(c1x, c1y, c2x, c2y, x, y) -> box_set(pp, append(box_get(pp), [[x, y]]))) in
   let _ = fmap_put(nth(o, 1), "fill", fun(_) ->
     (let color = _browser_arga(_browser_color(fmap_get(nth(o, 1), "fillStyle")), fmap_get(nth(o, 1), "globalAlpha")) in
      (let p = box_get(pb) in
-      if p != 0 then _browser_fill_obj(cid, box_get(mb), p, color)
-      else _browser_fill_poly(cid, box_get(mb), box_get(pp), color)))) in
+      (let _ = _browser_trace("fill", (if p != 0 then 1 else 0), len(box_get(pp))) in
+       if p != 0 then _browser_fill_obj(cid, box_get(mb), p, color)
+       else _browser_fill_poly(cid, box_get(mb), box_get(pp), color))))) in
   let _ = fmap_put(nth(o, 1), "stroke", fun(_) ->
     (let lw = _browser_i(fmap_get(nth(o, 1), "lineWidth")) in
-     _browser_stroke_pts(cid, box_get(mb), box_get(pp), (if lw < 1 then 1 else lw),
-       _browser_arga(_browser_color(fmap_get(nth(o, 1), "strokeStyle")), fmap_get(nth(o, 1), "globalAlpha"))))) in
+     (let _ = _browser_trace("strokeCall", len(box_get(pp)), lw) in
+      _browser_stroke_pts(cid, box_get(mb), box_get(pp), (if lw < 1 then 1 else lw),
+        _browser_arga(_browser_color(fmap_get(nth(o, 1), "strokeStyle")), fmap_get(nth(o, 1), "globalAlpha")))))) in
   let _ = fmap_put(nth(o, 1), "clip", fun(_) -> 0) in
   o
 
@@ -1706,7 +1721,8 @@ let _browser_ctx_misc(o, cid, mb) =
        fmap_put(nth(r, 1), "data", bytes_new()))))) in
   let _ = fmap_put(nth(o, 1), "createLinearGradient", fun(a, b, c, d) -> _browser_grad_obj(0)) in
   let _ = fmap_put(nth(o, 1), "createRadialGradient", fun(a, b, c, d, e, f) -> _browser_grad_obj(0)) in
-  let _ = fmap_put(nth(o, 1), "createPattern", fun(a, b) -> 0) in
+  let _ = fmap_put(nth(o, 1), "createPattern", fun(a, b) ->
+    (let _ = _browser_trace("createPattern", 0, 0) in 0)) in
   o
 
 let _browser_ctx(cv) =
