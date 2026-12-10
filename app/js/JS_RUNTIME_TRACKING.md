@@ -1575,3 +1575,9 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   1.09GB（约 27MB/s），是模块初始化/扩展注册被反复执行的分配循环。
   下一步：在生成的 main 中给 `mt()`/`Application` 模块初始化加计数，
   确认是 `Ty` 模块缓存被穿透（循环 require）还是 React 反复触发 `Ut`。
+- 已在生成的临时 YAC 上做排除（未提交）：模块 loader 的 `EXEC` 每个
+  module 只执行一次（598 个，无重复），模块缓存正常；跳过 `go("b11")`
+  （游戏图片资源加载）和 `tm(bh)`（Howl 音频预加载）后，120 帧仍然卡住，
+  且 `new Application`/`mt()` 之前没有打印，说明剩余阻塞在
+  `Application.init` 的 renderer/扩展注册路径。继续需要给 `mt()` 加
+  MT 计数并沿 `Application.init` 的 `autoDetectRenderer` 逐段打点。
