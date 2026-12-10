@@ -14,7 +14,7 @@ export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_seq, _js_int, _js_band, _j
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter, _js_hasown,
   _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_delv, _js_obj_tostr, _js_isproto,
-  _js_arr_lastindex, _js_arr_custom_set, _js_args_tag, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set, js_dbg_null_set, _js_Array_ctor
+  _js_arr_lastindex, _js_arr_custom_set, _js_args_tag, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set, js_dbg_null_set, _js_Array_ctor, _js_String_ctor
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
@@ -1327,6 +1327,14 @@ let _js_arg_str(v) =
      else _js_str(r))
   else _js_str(v)
 
+let _js_is_regexp_val(v) =
+  kind(v) == 2 and len(v) > 1 and fmap_has(nth(v, 1), "source")
+/* startsWith/endsWith/includes reject RegExp search values (ES2015). */
+let _js_arg_str_no_regex(v) =
+  if _js_is_regexp_val(v) then
+    (let _ = _js_type_error("First argument must not be a regular expression") in "")
+  else _js_arg_str(v)
+
 let _js_str_getp(s, k) =
   if k == "toLowerCase" or k == "toLocaleLowerCase" then fun() -> _js_str_lower(s)
   else if k == "toUpperCase" or k == "toLocaleUpperCase" then fun() -> _js_str_upper(s)
@@ -1420,7 +1428,7 @@ let _js_str_getp(s, k) =
     (let a = _js_arg_str(a0) in
      if box_get(_js_exc) != 0 then 0 - 1 else _js_str_lastfind(s, a))
   else if k == "includes" then _js_rest_fn(fun(args) ->
-    let a = _js_arg_str(if len(args) > 0 then nth(args, 0) else _js_undefv) in
+    let a = _js_arg_str_no_regex(if len(args) > 0 then nth(args, 0) else _js_undefv) in
     if box_get(_js_exc) != 0 then _js_boolv(false)
     else
       (let n = _js_str_ulen(s) in
@@ -1430,7 +1438,7 @@ let _js_str_getp(s, k) =
           (let st = if p < 0 then 0 else if p > n then n else p in
            _js_boolv(_js_str_uindex(s, a, st) >= 0)))), 1)
   else if k == "startsWith" then _js_rest_fn(fun(args) ->
-    let a = _js_arg_str(if len(args) > 0 then nth(args, 0) else _js_undefv) in
+    let a = _js_arg_str_no_regex(if len(args) > 0 then nth(args, 0) else _js_undefv) in
     if box_get(_js_exc) != 0 then _js_boolv(false)
     else
       (let n = _js_str_ulen(s) in
@@ -1441,7 +1449,7 @@ let _js_str_getp(s, k) =
            (let m = _js_str_ulen(a) in
             _js_boolv(st + m <= n and _js_str_uslice(s, st, m) == a))))), 1)
   else if k == "endsWith" then _js_rest_fn(fun(args) ->
-    let a = _js_arg_str(if len(args) > 0 then nth(args, 0) else _js_undefv) in
+    let a = _js_arg_str_no_regex(if len(args) > 0 then nth(args, 0) else _js_undefv) in
     if box_get(_js_exc) != 0 then _js_boolv(false)
     else
       (let n = _js_str_ulen(s) in
@@ -1507,16 +1515,16 @@ let _js_proto_get(name, k) =
   if p == 0 then 0 else _js_obj_getp0(p, p, k, _js_this)
 let _js_obj_getp(o, self, k) =
   if _js_is_boxed(o) then
-    (if k == "valueOf" then fun() -> _js_boxed_get(o)
-     else if k == "toString" or k == "toLocaleString" then fun() -> _js_str(_js_boxed_get(o))
+    (let v = _js_obj_getp0(o, self, k, _js_this) in
+     if _js_obj_has(o, k) then v
      else
-       let v = _js_obj_getp0(o, self, k, _js_this) in
-       if _js_obj_has(o, k) then v
-       else
-         let pv = _js_proto_get(_js_boxed_tag(o), k) in
-         if pv != 0 then pv
-         else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
-         else _js_undefv)
+       (let pv = _js_proto_get(_js_boxed_tag(o), k) in
+        if pv != 0 then pv
+        else if k == "valueOf" then fun() -> o
+        else if k == "toString" or k == "toLocaleString" then
+          fun() -> str_cat("[object ", str_cat(_js_boxed_tag(o), "]"))
+        else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
+        else _js_undefv))
   else let v = _js_obj_getp0(o, self, k, _js_this) in
   /* Presence, not truthiness: a property whose value is 0 is still present. */
   if _js_obj_has(o, k) then v
@@ -1581,7 +1589,10 @@ let _js_isproto(p, v) =
     rec(v, 0)
 let _ = fmap_put(nth(_js_objproto, 1), "hasOwnProperty", fun(k) -> _js_hasown(box_get(_js_this), k))
 let _ = fmap_put(nth(_js_objproto, 1), "isPrototypeOf", fun(v) -> _js_boolv(_js_isproto(box_get(_js_this), v)))
-let _ = fmap_put(nth(_js_objproto, 1), "propertyIsEnumerable", fun(k) -> _js_hasown(box_get(_js_this), k))
+let _ = fmap_put(nth(_js_objproto, 1), "propertyIsEnumerable", fun(k) ->
+  (let o = box_get(_js_this) in
+   if kind(o) == 6 and (k == "prototype" or k == "length" or k == "name") then _js_boolv(false)
+   else _js_hasown(o, k)))
 let _ = fmap_put(nth(_js_objproto, 1), "toString", fun() -> _js_obj_tostr(box_get(_js_this)))
 let _ = fmap_put(nth(_js_objproto, 1), "toLocaleString", fun() -> "[object Object]")
 let _js_Object0 = _js_obj(0)
@@ -1875,14 +1886,25 @@ let _js_setp(o, self, k0, x) =
     else _js_arr_custom_set(o, k, x)
   else _js_obj_setp(o, self, k, x)
 let _js_set(o, k, x) = _js_setp(o, o, k, x)
+/* The global `String` value. `new String` is lowered to _js_wrap_str; this
+ * covers `String(...)`, `.prototype`, `typeof String`, and hasOwnProperty. */
+let _js_String_ctor = _js_rest_fn(fun(args) ->
+  if len(args) == 0 then "" else _js_arg_str(nth(args, 0)), 1)
 /* Builtin prototype registry: the same obj_proto/obj_setp model user classes
  * use.  `Array.prototype.map` / `arr.map` now resolve to these entries. */
 let _js_bproto_array = _js_obj(0)
-let _js_bproto_string = _js_obj(0)
+let _js_bproto_string = _js_wrap_str("")
 let _js_bproto_boolean = _js_obj(0)
 let _js_bproto_number = _js_obj(0)
 let _ = _js_proto_put("Array", _js_bproto_array)
 let _ = _js_proto_put("String", _js_bproto_string)
+let _ = _js_set(_js_String_ctor, "prototype", _js_bproto_string)
+let _ = _js_set(_js_bproto_string, "constructor", _js_String_ctor)
+let _js_string_val(_) =
+  let t = box_get(_js_this) in
+  if _js_is_boxed(t) then _js_boxed_get(t) else t
+let _ = _js_set(_js_bproto_string, "toString", _js_fn_len(fun() -> _js_str(_js_string_val(0)), 0))
+let _ = _js_set(_js_bproto_string, "valueOf", _js_fn_len(fun() -> _js_string_val(0), 0))
 let _ = _js_proto_put("Boolean", _js_bproto_boolean)
 let _ = _js_proto_put("Number", _js_bproto_number)
 let _ = _js_proto_put("Object", _js_objproto)

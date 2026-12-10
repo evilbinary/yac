@@ -12,7 +12,7 @@ export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite
   js_obj_values, js_obj_assign2, js_keys_of, js_debug_set
 import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
-import lang.jsrt { _js_iter, _js_str, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set }
+import lang.jsrt { _js_iter, _js_str, _js_int, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set }
 import lang.object { obj_this as _js_this }
 import lang.jsabi { _js_boolv }
 import text.re { re_exec, re_exec_from, re_test, re_has }
@@ -61,7 +61,35 @@ let js_is_finite(x) =
 let js_date_now(_) = time_ms()
 
 /* String.fromCharCode(c) -- code point to a one-char string. */
-let js_from_char_code(c) = str_chr(c)
+/* UTF-16 code units -> WTF-8 bytes (lone surrogates stay 3-byte sequences). */
+let js_utf8_put(buf, cp) =
+  if cp < 128 then bytes_append(buf, cp)
+  else if cp < 2048 then
+    (let _ = bytes_append(buf, 192 + bshr(cp, 6)) in
+     bytes_append(buf, 128 + band(cp, 63)))
+  else if cp < 65536 then
+    (let _ = bytes_append(buf, 224 + bshr(cp, 12)) in
+     (let _ = bytes_append(buf, 128 + band(bshr(cp, 6), 63)) in
+      bytes_append(buf, 128 + band(cp, 63))))
+  else
+    (let _ = bytes_append(buf, 240 + bshr(cp, 18)) in
+     (let _ = bytes_append(buf, 128 + band(bshr(cp, 12), 63)) in
+      (let _ = bytes_append(buf, 128 + band(bshr(cp, 6), 63)) in
+       bytes_append(buf, 128 + band(cp, 63)))))
+let js_from_char_code(units) =
+  let n = len(units) in
+  let buf = bytes_new() in
+  let rec(i) =
+    if i >= n then bytes_to_str(buf)
+    else (let _ = js_utf8_put(buf, band(_js_int(nth(units, i)), 65535)) in rec(i + 1)) in
+  rec(0)
+let js_from_code_point(cps) =
+  let n = len(cps) in
+  let buf = bytes_new() in
+  let rec(i) =
+    if i >= n then bytes_to_str(buf)
+    else (let _ = js_utf8_put(buf, _js_int(nth(cps, i))) in rec(i + 1)) in
+  rec(0)
 
 /* ---- JSON.stringify --------------------------------------------------- */
 
@@ -503,7 +531,9 @@ let js_native(obj, m, args) =
   if obj == "Date" then
     (if m == "now" then js_date_now(0) else js_missing("Date", m))
   else if obj == "String" then
-    (if m == "fromCharCode" then js_from_char_code(nth(args, 0)) else js_missing("String", m))
+    (if m == "fromCharCode" then js_from_char_code(args)
+     else if m == "fromCodePoint" then js_from_code_point(args)
+     else js_missing("String", m))
   else if obj == "JSON" then
     (if m == "stringify" then js_json_stringify(nth(args, 0))
      else if m == "parse" then js_json_parse(nth(args, 0))
