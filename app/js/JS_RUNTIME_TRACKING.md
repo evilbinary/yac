@@ -1577,7 +1577,14 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   确认是 `Ty` 模块缓存被穿透（循环 require）还是 React 反复触发 `Ut`。
 - 已在生成的临时 YAC 上做排除（未提交）：模块 loader 的 `EXEC` 每个
   module 只执行一次（598 个，无重复），模块缓存正常；跳过 `go("b11")`
-  （游戏图片资源加载）和 `tm(bh)`（Howl 音频预加载）后，120 帧仍然卡住，
-  且 `new Application`/`mt()` 之前没有打印，说明剩余阻塞在
-  `Application.init` 的 renderer/扩展注册路径。继续需要给 `mt()` 加
-  MT 计数并沿 `Application.init` 的 `autoDetectRenderer` 逐段打点。
+  （游戏图片资源加载）和 `tm(...)`（Howl 音频预加载）后，120 帧可正常
+  退出（不再卡死），但拿不到游戏 canvas。
+- 在 `Ut` 入口加 `UT` 标记、`mt()` 调用前加 `MT-CALL` 后实测：两者都
+  没有打印；`Ut` 根本没被调用。菜单 Enter 的处理在播放音效时执行
+  `.play()`，而跳过 `tm` 后音效 map 为空，`NULL-READ play` 使菜单选择
+  路径提前中断——这也解释了为什么游戏画面一直不出现。
+- 因此剩余**首要**阻塞不是 Application.init，而是 `tm` 音频预加载里
+  的 CLJS 分块序列迭代（`for(;;)` + `F/I/Qe/cd/dd`）无限循环；
+  修复它后 `Ut` 才能继续到 `mt()`。下一步需要从 main.js 抽出
+  `F/I/Qe/cd/dd`（seq/next/chunked-seq?/chunked-first/chunked-rest）
+  做最小 JS 复现，而不是继续改 Pixi。
