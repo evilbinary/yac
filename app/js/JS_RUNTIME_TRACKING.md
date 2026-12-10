@@ -1569,3 +1569,9 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   `Application.init`/扩展注册被重复执行，不是一次性的 O(n²) 排序。
 - `YAC_AUTO_AT=<frame>` 可把自动按键提前（默认 200），CI 用 20 直接进
   游戏；当前 80 帧可退出（仍无 Pixi canvas），90 帧起进入上述重入。
+- 90 帧重入时 `YAC_DEBUG_GL` 只看到 3 次 `GETCTX 2d`（菜单文本 canvas），
+  **没有 `GETCTX webgl`**，说明循环发生在 `Application.init` 进入
+  `autoDetectRenderer` 之前；实测进程 100% CPU、20s 内存从 541MB 涨到
+  1.09GB（约 27MB/s），是模块初始化/扩展注册被反复执行的分配循环。
+  下一步：在生成的 main 中给 `mt()`/`Application` 模块初始化加计数，
+  确认是 `Ty` 模块缓存被穿透（循环 require）还是 React 反复触发 `Ut`。
