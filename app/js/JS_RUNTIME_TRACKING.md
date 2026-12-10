@@ -1562,3 +1562,10 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   递归，而不是内层箭头 `m=>...`。这是嵌套箭头/对象字面量方法参数的
   通用翻译问题（A 线），不是 native 速度问题；继续用最小 Pixi 扩展
   注册复现并定位 `js_arrow`/动态方法调用的参数装箱。
+- 新增诊断开关 `YAC_DEBUG_FI=1`（`js_dbg_fi_set`）：`_js_arr_findindex`
+  打印前 160 次调用的数组长度、回调 id、首元素；`_js_arrow` 给箭头分配
+  id。实测进入游戏后 `handleByNamedList` 在长度 12/15/17 的扩展数组上
+  反复以**新回调**重入，长跑内存涨到 1.5GB 仍未结束；说明
+  `Application.init`/扩展注册被重复执行，不是一次性的 O(n²) 排序。
+- `YAC_AUTO_AT=<frame>` 可把自动按键提前（默认 200），CI 用 20 直接进
+  游戏；当前 80 帧可退出（仍无 Pixi canvas），90 帧起进入上述重入。
