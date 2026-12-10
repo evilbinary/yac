@@ -1231,7 +1231,6 @@ let _js_fn_getp(f, k) =
   else if k == "call" then fun(t, a0, a1, a2, a3) -> _js_fn_call2(f, t, a0, a1, a2, a3)
   else if k == "apply" then fun(t, xs) -> _js_fn_apply2(f, t, xs)
   else if k == "bind" then fun(t, p0, p1, p2, p3) -> (let pre = _js_pre4(p0, p1, p2, p3) in fun(b0, b1, b2, b3) -> _js_apply(f, _js_list_cat4(pre, b0, b1, b2, b3)))
-  else if k == "toString" then fun() -> "function"
   else if k == "prototype" then _js_fnproto_early(f)
   else if k == "name" then ""
   else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(f, kk)
@@ -1598,6 +1597,7 @@ let _ = fmap_put(nth(_js_bproto_string, 1), "__proto__", _js_objproto)
 let _ = fmap_put(nth(_js_bproto_boolean, 1), "__proto__", _js_objproto)
 let _ = fmap_put(nth(_js_bproto_number, 1), "__proto__", _js_objproto)
 let _ = fmap_put(nth(_js_proto("Function"), 1), "__proto__", _js_objproto)
+let _ = _js_set(_js_proto("Function"), "toString", fun() -> "function")
 /* Array.prototype.toString/join must be real properties: tests (and apps)
  * override them, and list receivers have no ordinary property map. */
 let _ = _js_set(_js_bproto_array, "constructor", _js_Array_ctor)

@@ -3840,6 +3840,11 @@ let js_emit_expr(e, ctx, st) =
       else if bn == "Object" and m == "keys" then
         (let _ = box_set(st_obj(st), 1) in
          js_cat(["_js_keys(", a0, ")"]))
+      else if bn == "Array" then
+        (if m == "isArray" or m == "from" or m == "of" then
+           (let _ = box_set(st_jslib(st), 1) in
+            js_cat(["js_native(\"", bn, "\", \"", js_esc(m), "\", ", args_arr(args), ")"]))
+         else dyn_call(0))
       else if is_builtin then
         (let _ = box_set(st_jslib(st), 1) in
          js_cat(["js_native(\"", bn, "\", \"", js_esc(m), "\", ", args_arr(args), ")"]))
