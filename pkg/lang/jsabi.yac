@@ -65,7 +65,9 @@ let _js_apply(f0, xs) =
     _js_apply_pos(f, rec(0))
 
 let _js_pre4(p0, p1, p2, p3) =
-  let n = (if p3 != 0 and p3 != _js_undefv then 4 else (if p2 != 0 and p2 != _js_undefv then 3 else (if p1 != 0 and p1 != _js_undefv then 2 else (if p0 != 0 and p0 != _js_undefv then 1 else 0)))) in
+  /* Only the undefined sentinel means "not passed". Numeric 0 is a real
+   * argument (`f.call(f, 0)`, `f(1, 0)`), so it must survive the trim. */
+  let n = (if p3 != _js_undefv then 4 else (if p2 != _js_undefv then 3 else (if p1 != _js_undefv then 2 else (if p0 != _js_undefv then 1 else 0)))) in
   let r = list_new() in
   let rec(i) = if i >= n then r else (let _ = list_push(r, (if i == 0 then p0 else (if i == 1 then p1 else (if i == 2 then p2 else p3)))) in rec(i + 1)) in
   rec(0)
