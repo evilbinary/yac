@@ -9,7 +9,7 @@
  * `_js_str_replace` needs text.str.find, so this package pulls text.str. */
 
 package lang.jsrt
-export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_seq, _js_int, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_number, _js_eq, _js_fn_len,
+export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_seq, _js_int, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_str_ulen, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_number, _js_eq, _js_fn_len,
   _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some,
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter, _js_hasown,
@@ -209,6 +209,84 @@ let _js_key(k) =
     else _js_str(k)
 
 /* Boolean -> "true"/"false" (yac's own bool prints as 1/0). */
+/* ---- UTF-8 <-> UTF-16 code units ---------------------------------------
+ * YAC strings are UTF-8 bytes; JS counts and indexes UTF-16 code units.
+ * These helpers decode/encode at the boundary of String methods only. */
+let _js_u8cp(s, i) =
+  let c = str_ref(s, i) in
+  if c < 128 then c
+  else if c < 224 then
+    bor(bshl(band(c, 31), 6), band(str_ref(s, i + 1), 63))
+  else if c < 240 then
+    bor(bshl(band(c, 15), 12),
+        bor(bshl(band(str_ref(s, i + 1), 63), 6), band(str_ref(s, i + 2), 63)))
+  else
+    bor(bshl(band(c, 7), 18),
+        bor(bshl(band(str_ref(s, i + 1), 63), 12),
+            bor(bshl(band(str_ref(s, i + 2), 63), 6), band(str_ref(s, i + 3), 63))))
+let _js_u8adv(s, i) =
+  let c = str_ref(s, i) in
+  if c < 128 then 1 else if c < 224 then 2 else if c < 240 then 3 else 4
+let _js_str_ulen(s0) =
+  let s = if kind(s0) == 3 then s0 else _js_str(s0) in
+  let n = str_len(s) in
+  let rec(i, acc) =
+    if i >= n then acc
+    else (let cp = _js_u8cp(s, i) in rec(i + _js_u8adv(s, i), acc + (if cp >= 65536 then 2 else 1))) in
+  rec(0, 0)
+/* UTF-16 code unit at `idx`, or -1 when out of range. */
+let _js_cu_at(s0, idx) =
+  let s = if kind(s0) == 3 then s0 else _js_str(s0) in
+  let n = str_len(s) in
+  let rec(i, u) =
+    if i >= n then 0 - 1
+    else
+      let cp = _js_u8cp(s, i) in
+      if cp >= 65536 then
+        (let v = cp - 65536 in
+         let hi = 55296 + bshr(v, 10) in
+         let lo = 56320 + band(v, 1023) in
+         if u == idx then hi else if u + 1 == idx then lo
+         else rec(i + _js_u8adv(s, i), u + 2))
+      else if u == idx then cp else rec(i + _js_u8adv(s, i), u + 1) in
+  rec(0, 0)
+let _js_cu_str(cu) =
+  if cu < 0 then ""
+  else if cu < 128 then str_chr(cu)
+  else if cu < 2048 then
+    str_cat(str_chr(192 + bshr(cu, 6)), str_chr(128 + band(cu, 63)))
+  else
+    str_cat(str_chr(224 + bshr(cu, 12)),
+            str_cat(str_chr(128 + band(bshr(cu, 6), 63)), str_chr(128 + band(cu, 63))))
+let _js_str_uslice(s0, st0, ln0) =
+  let s = if kind(s0) == 3 then s0 else _js_str(s0) in
+  let u = _js_str_ulen(s) in
+  let st = if st0 < 0 then 0 else if st0 > u then u else st0 in
+  let en = st + (if ln0 < 0 then 0 else ln0) in
+  let en = if en > u then u else en in
+  if en <= st then ""
+  else if u == str_len(s) then str_slice(s, st, en - st)
+  else
+    (let rec(i, acc) =
+       if i >= en then acc
+       else rec(i + 1, str_cat(acc, _js_cu_str(_js_cu_at(s, i)))) in
+     rec(st, ""))
+let _js_str_ubyte(s, u0) =
+  let n = str_len(s) in
+  let rec(i, u) =
+    if i >= n or u >= u0 then i
+    else (let cp = _js_u8cp(s, i) in rec(i + _js_u8adv(s, i), u + (if cp >= 65536 then 2 else 1))) in
+  rec(0, 0)
+let _js_str_uindex(s, sub, from0) =
+  let u = _js_str_ulen(s) in
+  let from = if from0 < 0 then 0 else if from0 > u then u else from0 in
+  if sub == "" then from
+  else
+    (let b0 = _js_str_ubyte(s, from) in
+     let n = str_len(s) in
+     let f = find(str_slice(s, b0, n - b0), sub) in
+     if f < 0 then 0 - 1 else _js_str_ulen(str_slice(s, 0, b0 + f)))
+
 let _js_bool(x) = if x == _js_true then "true" else if x == _js_false or x == _js_undefv or x == _js_nullv then "false" else if x then "true" else "false"
 
 /* typeof for the dynamic case, using the total `kind` prim:
@@ -454,7 +532,7 @@ let _js_alen(o) =
        let n = if p == 0 then 0 else _js_obj_getp0(p, p, "length", _js_this) in
        if _js_undef(n) then 0 else _js_int(n))
   else if _js_is_arrlist(o) then len(o)
-  else if kind(o) == 3 then str_len(o)
+  else if kind(o) == 3 then _js_str_ulen(o)
   else if kind(o) == 2 then
     let n = _js_obj_getp0(o, o, "length", _js_this) in
     let n = if _js_undef(n) then 0 else if kind(n) == 3 then _js_int(_js_to_num(n)) else _js_int(n) in
@@ -494,20 +572,23 @@ let _js_arr_read_prop(o, i) =
 let _js_ahas(o, i) =
   if _js_is_boxed(o) then
     (if fmap_has(nth(o, 1), _js_key(i)) then true
-     else if _js_boxed_tag(o) == "String" then i < str_len(_js_boxed_get(o))
+     else if _js_boxed_tag(o) == "String" then i < _js_str_ulen(_js_boxed_get(o))
      else (let p = _js_proto(_js_boxed_tag(o)) in p != 0 and _js_obj_has(p, _js_key(i))))
   else if _js_is_arrlist(o) then _js_arr_custom_has(o, _js_key(i)) or (i < len(o) and not _js_is_hole(nth(o, i)))
-  else if kind(o) == 3 then i < str_len(o)
+  else if kind(o) == 3 then i < _js_str_ulen(o)
   else if kind(o) == 2 then fmap_has(nth(o, 1), _js_key(i))
   else if kind(o) == 6 then (let m = _js_hprops(o) in m != 0 and fmap_has(m, _js_key(i)))
   else false
 let _js_aread(o, i) =
   if _js_is_boxed(o) then
     (if fmap_has(nth(o, 1), _js_key(i)) then fmap_get(nth(o, 1), _js_key(i))
-     else if _js_boxed_tag(o) == "String" then str_chr(str_ref(_js_boxed_get(o), i))
+     else if _js_boxed_tag(o) == "String" then
+       (let u = _js_cu_at(_js_boxed_get(o), _js_int(i)) in
+        if u < 0 then _js_undefv else _js_cu_str(u))
      else (let p = _js_proto(_js_boxed_tag(o)) in if p == 0 then 0 else _js_obj_getp0(p, p, _js_key(i), _js_this)))
   else if _js_is_arrlist(o) then _js_arr_read_prop(o, i)
-  else if kind(o) == 3 then str_chr(str_ref(o, i))
+  else if kind(o) == 3 then
+    (let u = _js_cu_at(o, _js_int(i)) in if u < 0 then _js_undefv else _js_cu_str(u))
   else if kind(o) == 2 then _js_obj_getp0(o, o, _js_key(i), _js_this)
   else if kind(o) == 6 then (let m = _js_hprops(o) in if m == 0 then 0 else fmap_get(m, _js_key(i)))
   else 0
@@ -1110,12 +1191,13 @@ let _js_arr_getp(o, k) =
 let _js_sidx(i, n) =
   let j = if i < 0 then n + i else i in
   if j < 0 then 0 else if j > n then n else j
-let _js_str_lastfind(s, p) =
+let _js_str_lastfind(s, p0) =
+  let p = if kind(p0) == 3 then p0 else _js_str(p0) in
   let n = str_len(s) in
   let m = str_len(p) in
   let rec(i) =
     if i < 0 then 0 - 1
-    else if str_slice(s, i, m) == p then i
+    else if str_slice(s, i, m) == p then _js_str_ulen(str_slice(s, 0, i))
     else rec(i - 1) in
   rec(n - m)
 let _js_str_pad(s, n, p, left) =
@@ -1191,15 +1273,27 @@ let _js_str_getp(s, k) =
     (let ii = _js_to_int(i) in
      if box_get(_js_exc) != 0 then ""
      else
-       (let n = str_len(s) in
-        if ii < 0 or ii >= n then "" else str_chr(str_ref(s, ii))))
-  else if k == "charCodeAt" or k == "codePointAt" then fun(i) ->
+       (let cu = _js_cu_at(s, ii) in
+        if cu < 0 then "" else _js_cu_str(cu)))
+  else if k == "charCodeAt" then fun(i) ->
     (let ii = _js_to_int(i) in
      if box_get(_js_exc) != 0 then 0.0 / 0.0
      else
-       (let n = str_len(s) in
-        if ii < 0 or ii >= n then 0.0 / 0.0 else str_ref(s, ii)))
-  else if k == "length" then str_len(s)
+       (let cu = _js_cu_at(s, ii) in
+        if cu < 0 then 0.0 / 0.0 else cu))
+  else if k == "codePointAt" then fun(i) ->
+    (let ii = _js_to_int(i) in
+     if box_get(_js_exc) != 0 then _js_undefv
+     else
+       (let cu = _js_cu_at(s, ii) in
+        if cu < 0 then _js_undefv
+        else if cu >= 55296 and cu <= 56319 then
+          (let lo = _js_cu_at(s, ii + 1) in
+           if lo >= 56320 and lo <= 57343 then
+             65536 + bshl(cu - 55296, 10) + (lo - 56320)
+           else cu)
+        else cu))
+  else if k == "length" then _js_str_ulen(s)
   else if k == "split" then _js_rest_fn(fun(args) ->
     let r = _js_str_split(s, if len(args) > 0 then nth(args, 0) else _js_undefv) in
     if len(args) > 1 and nth(args, 1) != _js_undefv then
@@ -1211,15 +1305,15 @@ let _js_str_getp(s, k) =
   else if k == "trimStart" or k == "trimLeft" then fun() -> (let n = str_len(s) in (let rec(i) = if i >= n then "" else (let c = str_ref(s, i) in if c == 32 or c == 9 or c == 10 or c == 13 then rec(i + 1) else str_slice(s, i, n - i)) in rec(0)))
   else if k == "trimEnd" or k == "trimRight" then fun() -> (let rec(j) = if j < 0 then "" else (let c = str_ref(s, j) in if c == 32 or c == 9 or c == 10 or c == 13 then rec(j - 1) else str_slice(s, 0, j + 1)) in rec(str_len(s) - 1))
   else if k == "slice" then _js_rest_fn(fun(args) ->
-    let n = str_len(s) in
+    let n = _js_str_ulen(s) in
     let st = _js_sidx((if len(args) > 0 then _js_to_int(nth(args, 0)) else 0), n) in
     if box_get(_js_exc) != 0 then ""
     else
       (let en = if len(args) > 1 and nth(args, 1) != _js_undefv then _js_sidx(_js_to_int(nth(args, 1)), n) else n in
        if box_get(_js_exc) != 0 then ""
-       else if en <= st then "" else str_slice(s, st, en - st)), 1)
+       else if en <= st then "" else _js_str_uslice(s, st, en - st)), 1)
   else if k == "substring" then _js_rest_fn(fun(args) ->
-    let n = str_len(s) in
+    let n = _js_str_ulen(s) in
     let a = if len(args) > 0 then _js_to_int(nth(args, 0)) else 0 in
     if box_get(_js_exc) != 0 then ""
     else
@@ -1230,9 +1324,9 @@ let _js_str_getp(s, k) =
           (let en = if b < 0 then 0 else if b > n then n else b in
            (let lo = if st < en then st else en in
             (let hi = if st < en then en else st in
-             if hi <= lo then "" else str_slice(s, lo, hi - lo)))))), 1)
+             if hi <= lo then "" else _js_str_uslice(s, lo, hi - lo)))))), 1)
   else if k == "substr" then _js_rest_fn(fun(args) ->
-    let n = str_len(s) in
+    let n = _js_str_ulen(s) in
     let st = _js_sidx((if len(args) > 0 then _js_to_int(nth(args, 0)) else 0), n) in
     if box_get(_js_exc) != 0 then ""
     else
@@ -1240,18 +1334,15 @@ let _js_str_getp(s, k) =
        if box_get(_js_exc) != 0 then ""
        else
          (let ln = if l <= 0 then 0 else if st + l > n then n - st else l in
-          str_slice(s, st, ln))), 1)
+          _js_str_uslice(s, st, ln))), 1)
   else if k == "indexOf" then _js_rest_fn(fun(args) ->
     let a = _js_arg_str(if len(args) > 0 then nth(args, 0) else _js_undefv) in
     if box_get(_js_exc) != 0 then 0 - 1
     else
-      (let n = str_len(s) in
+      (let n = _js_str_ulen(s) in
        (let p = if len(args) > 1 then _js_to_int(nth(args, 1)) else 0 in
         if box_get(_js_exc) != 0 then 0 - 1
-        else
-          (let st = if p < 0 then 0 else if p > n then n else p in
-           (let f = find(str_slice(s, st, n - st), a) in
-            if f < 0 then 0 - 1 else st + f)))), 1)
+        else _js_str_uindex(s, a, (if p < 0 then 0 else if p > n then n else p)))), 1)
   else if k == "lastIndexOf" then fun(a0) ->
     (let a = _js_arg_str(a0) in
      if box_get(_js_exc) != 0 then 0 - 1 else _js_str_lastfind(s, a))
@@ -1259,33 +1350,34 @@ let _js_str_getp(s, k) =
     let a = _js_arg_str(if len(args) > 0 then nth(args, 0) else _js_undefv) in
     if box_get(_js_exc) != 0 then _js_boolv(false)
     else
-      (let n = str_len(s) in
+      (let n = _js_str_ulen(s) in
        (let p = if len(args) > 1 then _js_to_int(nth(args, 1)) else 0 in
         if box_get(_js_exc) != 0 then _js_boolv(false)
         else
           (let st = if p < 0 then 0 else if p > n then n else p in
-           _js_boolv(find(str_slice(s, st, n - st), a) >= 0)))), 1)
+           _js_boolv(_js_str_uindex(s, a, st) >= 0)))), 1)
   else if k == "startsWith" then _js_rest_fn(fun(args) ->
     let a = _js_arg_str(if len(args) > 0 then nth(args, 0) else _js_undefv) in
     if box_get(_js_exc) != 0 then _js_boolv(false)
     else
-      (let n = str_len(s) in
+      (let n = _js_str_ulen(s) in
        (let p = if len(args) > 1 then _js_to_int(nth(args, 1)) else 0 in
         if box_get(_js_exc) != 0 then _js_boolv(false)
         else
           (let st = if p < 0 then 0 else if p > n then n else p in
-           _js_boolv(st + str_len(a) <= n and str_slice(s, st, str_len(a)) == a)))), 1)
+           (let m = _js_str_ulen(a) in
+            _js_boolv(st + m <= n and _js_str_uslice(s, st, m) == a))))), 1)
   else if k == "endsWith" then _js_rest_fn(fun(args) ->
     let a = _js_arg_str(if len(args) > 0 then nth(args, 0) else _js_undefv) in
     if box_get(_js_exc) != 0 then _js_boolv(false)
     else
-      (let n = str_len(s) in
+      (let n = _js_str_ulen(s) in
        (let e = if len(args) > 1 then _js_to_int(nth(args, 1)) else n in
         if box_get(_js_exc) != 0 then _js_boolv(false)
         else
           (let e = if e < 0 then 0 else if e > n then n else e in
-           (let m = str_len(a) in
-            _js_boolv(e - m >= 0 and str_slice(s, e - m, m) == a))))), 1)
+           (let m = _js_str_ulen(a) in
+            _js_boolv(e - m >= 0 and _js_str_uslice(s, e - m, m) == a))))), 1)
   else if k == "search" then fun(a) -> find(s, _js_str(a))
   else if k == "repeat" then fun(n) -> _js_repeat(s, _js_int(n))
   else if k == "concat" then fun(a) -> str_cat(s, a)
@@ -1534,7 +1626,7 @@ let _js_getp(o, self, k0) =
      if v != 0 then v
      else (let p = _js_proto_get("Number", k) in if p != 0 then p else _js_undefv))
   else if _js_is_boxed(o) then
-    (if k == "length" and _js_boxed_tag(o) == "String" then str_len(_js_boxed_get(o))
+    (if k == "length" and _js_boxed_tag(o) == "String" then _js_str_ulen(_js_boxed_get(o))
      else _js_obj_getp(o, self, k))
   else if nth(o, 0) == "$proxy" then (let h = nth(o, 2) in (let g = fmap_get(nth(h, 1), "get") in (if g == 0 then _js_getp(nth(o, 1), self, k) else _js_apply(_js_chk(g, "proxy.get"), [nth(o, 1), k]))))
   else if kind(o) == 2 and len(o) > 0 and nth(o, 0) == "$p" then
@@ -1783,7 +1875,8 @@ let _js_idx_get(o, k0) =
   let k = _js_int(k0) in
   let kk = _js_idx_num(k) in
   if kk < 0 then _js_getp(o, o, k)
-  else if kind(o) == 3 then str_chr(str_ref(o, kk))
+  else if kind(o) == 3 then
+    (let u = _js_cu_at(o, kk) in if u < 0 then _js_undefv else _js_cu_str(u))
   else if kind(o) == 6 then _js_getp(o, o, k)
   else if kind(o) == 2 and len(o) > 0 and (nth(o, 0) == "$o" or nth(o, 0) == "$proxy") then _js_getp(o, o, k)
   else _js_arr_read(o, kk)

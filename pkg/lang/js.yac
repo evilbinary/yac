@@ -138,6 +138,25 @@ let js_lex_str(src, i, n, q) =
     else
       let ck = str_ref(src, k) in
       if ck == q or ck == 92 then k else run_end(k + 1) in
+  let hv(c) =
+    if c >= 48 and c <= 57 then c - 48
+    else if c >= 97 and c <= 102 then c - 87
+    else if c >= 65 and c <= 70 then c - 55
+    else 0 in
+  let put(cp) =
+    if cp < 128 then bytes_append(buf, cp)
+    else if cp < 2048 then
+      (let _ = bytes_append(buf, 192 + bshr(cp, 6)) in
+       bytes_append(buf, 128 + band(cp, 63)))
+    else if cp < 65536 then
+      (let _ = bytes_append(buf, 224 + bshr(cp, 12)) in
+       (let _ = bytes_append(buf, 128 + band(bshr(cp, 6), 63)) in
+        bytes_append(buf, 128 + band(cp, 63))))
+    else
+      (let _ = bytes_append(buf, 240 + bshr(cp, 18)) in
+       (let _ = bytes_append(buf, 128 + band(bshr(cp, 12), 63)) in
+        (let _ = bytes_append(buf, 128 + band(bshr(cp, 6), 63)) in
+         bytes_append(buf, 128 + band(cp, 63))))) in
   let rec(j) =
     if j >= n then [bytes_to_str(buf), j]
     else
@@ -147,14 +166,26 @@ let js_lex_str(src, i, n, q) =
         if j + 1 >= n then [bytes_to_str(buf), j]
         else
           let e = str_ref(src, j + 1) in
-          let code =
-            if e == 110 then 10
-            else if e == 116 then 9
-            else if e == 114 then 13
-            else if e == 48 then 0
-            else e in
-          let _ = bytes_append(buf, code) in
-          rec(j + 2)
+          if e == 117 and j + 5 < n then
+            (let cp = bor(bshl(hv(str_ref(src, j + 2)), 12),
+                          bor(bshl(hv(str_ref(src, j + 3)), 8),
+                              bor(bshl(hv(str_ref(src, j + 4)), 4), hv(str_ref(src, j + 5))))) in
+             (let _ = put(cp) in rec(j + 6)))
+          else if e == 120 and j + 3 < n then
+            (let cp = bor(bshl(hv(str_ref(src, j + 2)), 4), hv(str_ref(src, j + 3))) in
+             (let _ = put(cp) in rec(j + 4)))
+          else
+            let code =
+              if e == 110 then 10
+              else if e == 116 then 9
+              else if e == 114 then 13
+              else if e == 98 then 8
+              else if e == 102 then 12
+              else if e == 118 then 11
+              else if e == 48 then 0
+              else e in
+            let _ = bytes_append(buf, code) in
+            rec(j + 2)
       else
         let end = run_end(j + 1) in
         let _ = bytes_cat_str(buf, str_slice(src, j, end - j)) in
@@ -3429,7 +3460,7 @@ let js_emit_expr(e, ctx, st) =
         if js_str_lit(obj) then true
         else if nth(obj, 0) == "id" then js_in(nth(ctx, 4), nth(obj, 1))
         else false in
-      if isstr then js_cat(["str_len(", js_emit_expr(obj, ctx, st), ")"])
+      if isstr then js_cat(["_js_str_ulen(", js_emit_expr(obj, ctx, st), ")"])
       else js_cat(["_js_len(", js_emit_expr(obj, ctx, st), ")"])
     else if nm == "prototype" then
       let isfn = js_static_name_q(obj, ctx, st) in
@@ -5217,7 +5248,7 @@ let js_to_yac(src) =
  * everything else len(). */
 let _js_len(v) =
   let w = if kind(v) == 2 and len(v) > 0 and nth(v, 0) == \"$proxy\" then nth(v, 1) else v in
-  if kind(w) == 3 then str_len(w)
+  if kind(w) == 3 then _js_str_ulen(w)
   else if kind(w) == 6 then _js_fn_getp(w, \"length\")
   else if kind(w) == 2 and len(w) > 0 and nth(w, 0) == \"$o\" then _js_get(w, \"length\")
   else len(w)
@@ -5271,7 +5302,7 @@ let _js_len(v) =
               else js_cat(["import ", p, " { ", names, " }\n"]) in
             rec(i + 1, js_cat([acc, line])) in
       rec(0, "") in
-    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_number, _js_eq, _js_seq, _js_fn_len, _js_int, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_split_lim, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_Array_ctor, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_construct, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, _js_delv, _js_hasown, _js_obj_tostr, _js_isproto, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, js_promise_proto_set }\n" in
+    let hjsrt = "import lang.jsrt { _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_number, _js_eq, _js_seq, _js_fn_len, _js_int, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_split_lim, _js_band, _js_bor, _js_bxor, _js_bshl, _js_bshr, _js_lt, _js_le, _js_gt, _js_ge, _js_str, _js_str_ulen, _js_bool, _js_typeof, _js_truth, _js_char_at, _js_upper, _js_lower, _js_repeat, _js_arr_slice, _js_arr_index, _js_arr_index_from, _js_arr_map, _js_arr_filter, _js_arr_each, _js_arr_every, _js_arr_some, _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find, _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_str_replace, _js_isnan, _js_iter, _js_arr_lastindex, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_Array_ctor, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_ctor_proto, _js_construct, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, _js_delv, _js_hasown, _js_obj_tostr, _js_isproto, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, js_promise_proto_set }\n" in
     let habi = "import lang.jsabi { _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_boolv }\n" in
     let hinst = if box_get(uobj) == 1 and box_get(ujslib) == 1 then "let _ = js_install(_js_this, _js_proto) in " else "" in
     let hp =
