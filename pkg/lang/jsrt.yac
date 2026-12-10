@@ -14,7 +14,7 @@ export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_seq, _js_int, _js_band, _j
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter, _js_hasown,
   _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_delv, _js_obj_tostr, _js_isproto,
-  _js_arr_lastindex, _js_arr_custom_set, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set, js_dbg_null_set
+  _js_arr_lastindex, _js_arr_custom_set, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set, js_dbg_null_set, _js_Array_ctor
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
@@ -621,12 +621,22 @@ let _js_arr_reduce0(a, f) = let a = _js_box_receiver(_js_unwrap(a)) in
   if box_get(_js_exc) != 0 or st >= n then 0
   else _js_arr_reduce_from(a, f, st + 1, _js_aread(a, st), n)
 
-let _js_arr_join(a, sep) = let a = _js_box_receiver(_js_unwrap(a)) in
+let _js_arr_join(a, sep0) = let a = _js_box_receiver(_js_unwrap(a)) in
+  /* join() and join(undefined) use ","; never pass a number/marker to
+   * str_cat (it crashes natively). */
+  let sep =
+    if sep0 == 0 or sep0 == _js_undefv then ","
+    else if kind(sep0) == 3 then sep0
+    else _js_str(sep0) in
   let n = _js_alen(a) in
   let rec(i, acc) =
     if i >= n then acc
     else
-      let s = if not (_js_ahas(a, i)) then "" else _js_str(_js_aread(a, i)) in
+      let s =
+        if not (_js_ahas(a, i)) then ""
+        else
+          let v = _js_aread(a, i) in
+          if _js_is_hole(v) or v == _js_undefv or v == _js_nullv then "" else _js_str(v) in
       let acc2 = if i == 0 then s else str_cat(acc, str_cat(sep, s)) in
       rec(i + 1, acc2) in
   rec(0, "")
@@ -1264,6 +1274,11 @@ let _js_instanceof_regexp(o) =
   _js_boolv(kind(o) == 2 and len(o) > 1 and fmap_has(nth(o, 1), "source"))
 let _js_isproto(p, v) =
   if p == _js_objproto and (kind(v) == 2 or kind(v) == 5 or kind(v) == 6) then true
+  else if p == _js_proto("Array") and _js_is_arrlist(v) then true
+  else if p == _js_proto("Function") and kind(v) == 6 then true
+  else if p == _js_proto("String") and _js_is_boxed(v) and _js_boxed_tag(v) == "String" then true
+  else if p == _js_proto("Boolean") and _js_is_boxed(v) and _js_boxed_tag(v) == "Boolean" then true
+  else if p == _js_proto("Number") and _js_is_boxed(v) and _js_boxed_tag(v) == "Number" then true
   else
     let rec(w, n) =
       if w == 0 or n > 64 then false
@@ -1287,8 +1302,12 @@ let _js_arrmake(a) =
     (let x = nth(a, 0) in
      (if is_int(x) then _js_nzeros(x)
       else if kind(x) == 7 and ftoi(x) == x and x >= 0.0 then _js_nzeros(ftoi(x))
-      else x))
+      else (let r = list_new() in (let _ = list_push(r, x) in r))))
   else a
+/* The global `Array` value (bare identifier / aliases / typeof). `new Array`
+ * is lowered directly to _js_arrmake; this covers `Array(...)` and
+ * `Array.isArray`-style uses through the global box. */
+let _js_Array_ctor = _js_rest_fn(fun(args) -> _js_arrmake(args), 1)
 let _js_errobj(m) =
   let o = _js_obj(0) in
   let _ = fmap_put(nth(o, 1), "message", m) in
@@ -1391,14 +1410,20 @@ let _js_getp(o, self, k0) =
       (if f == 0 then _js_arr_getp(o, k) else f)))
   else if kind(o) == 5 then
     (if k == "length" then len(o)
-     else if k == "toString" then fun(sep) -> _js_arr_tostr(o)
-     else if k == "join" then fun(sep) -> _js_arr_join(o, sep)
-     else (let v = _js_arr_getp(o, k) in if v != 0 then v else _js_proto_get("Array", k)))
+     else
+       (let pv = _js_proto_get("Array", k) in
+        if pv != 0 then pv
+        else if k == "toString" then fun(sep) -> _js_arr_tostr(o)
+        else if k == "join" then fun(sep) -> _js_arr_join(o, sep)
+        else _js_arr_getp(o, k)))
   else if kind(o) == 2 and nth(o, 0) != "$o" and nth(o, 0) != "$acc" then
     (if k == "length" then len(o)
-     else if k == "toString" then fun(sep) -> _js_arr_tostr(o)
-     else if k == "join" then fun(sep) -> _js_arr_join(o, sep)
-     else (let v = _js_arr_getp(o, k) in if v != 0 then v else _js_proto_get("Array", k)))
+     else
+       (let own = _js_obj_getp0(o, o, k, _js_this) in
+        if _js_obj_has(o, k) then own
+        else if k == "toString" then fun(sep) -> _js_arr_tostr(o)
+        else if k == "join" then fun(sep) -> _js_arr_join(o, sep)
+        else (let v = _js_arr_getp(o, k) in if v != 0 then v else _js_proto_get("Array", k))))
   else
     (let v = _js_obj_getp(o, self, k) in
      if (not _js_obj_has(o, k)) and _js_proto_is_arr(o) then _js_proto_get("Array", k) else v)
@@ -1541,6 +1566,19 @@ let _ = _js_proto_put("String", _js_bproto_string)
 let _ = _js_proto_put("Boolean", _js_bproto_boolean)
 let _ = _js_proto_put("Number", _js_bproto_number)
 let _ = _js_proto_put("Object", _js_objproto)
+/* Every builtin prototype inherits Object.prototype (isPrototypeOf,
+ * hasOwnProperty, Object.prototype.toString). */
+let _ = fmap_put(nth(_js_bproto_array, 1), "__proto__", _js_objproto)
+let _ = fmap_put(nth(_js_bproto_string, 1), "__proto__", _js_objproto)
+let _ = fmap_put(nth(_js_bproto_boolean, 1), "__proto__", _js_objproto)
+let _ = fmap_put(nth(_js_bproto_number, 1), "__proto__", _js_objproto)
+let _ = fmap_put(nth(_js_proto("Function"), 1), "__proto__", _js_objproto)
+/* Array.prototype.toString/join must be real properties: tests (and apps)
+ * override them, and list receivers have no ordinary property map. */
+let _ = _js_set(_js_bproto_array, "constructor", _js_Array_ctor)
+let _ = fmap_put(nth(_js_objproto, 1), "constructor", _js_Object0)
+let _ = _js_set(_js_bproto_array, "toString", _js_fn_len(fun() -> _js_arr_join(box_get(_js_this), ","), 0))
+let _ = _js_set(_js_bproto_array, "join", _js_fn_len(fun(sep) -> _js_arr_join(box_get(_js_this), sep), 1))
 let _ = _js_set(_js_bproto_array, "map", _js_fn_len(fun(a, b) -> _js_arr_map(box_get(_js_this), a, b), 1))
 let _ = _js_set(_js_bproto_array, "filter", _js_fn_len(fun(a, b) -> _js_arr_filter(box_get(_js_this), a, b), 1))
 let _ = _js_set(_js_bproto_array, "forEach", _js_fn_len(fun(a, b) -> _js_arr_each(box_get(_js_this), a, b), 1))
