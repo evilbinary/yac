@@ -1515,8 +1515,8 @@ let _js_proto_get(name, k) =
   if p == 0 then 0 else _js_obj_getp0(p, p, k, _js_this)
 let _js_obj_getp(o, self, k) =
   if _js_is_boxed(o) then
-    (let v = _js_obj_getp0(o, self, k, _js_this) in
-     if _js_obj_has(o, k) then v
+    (let m = nth(o, 1) in
+     if fmap_has(m, k) and fmap_get(m, k) != _js_gone then _js_obj_getp0(o, self, k, _js_this)
      else
        (let pv = _js_proto_get(_js_boxed_tag(o), k) in
         if pv != 0 then pv
@@ -1765,15 +1765,20 @@ let _js_get(o, k) = _js_getp(o, o, k)
  * Objects try valueOf, then toString; arrays stringify with commas. Built-in
  * valueOf/toString live on the prototype chain, so _js_getp is enough. */
 let _js_is_objval(x) = kind(x) == 2 or kind(x) == 5 or kind(x) == 6
+let _js_call_with_this(f, x) =
+  let s = box_get(_js_this) in
+  let _ = box_set(_js_this, x) in
+  let r = _js_apply(f, []) in
+  let _ = box_set(_js_this, s) in r
 let _js_prim_tostr(x) =
   let tf = _js_getp(x, x, "toString") in
   if _js_undef(tf) then _js_str(x)
-  else (let t = _js_apply(tf, []) in if _js_is_objval(t) then _js_type_error("Cannot convert object to primitive value") else t)
+  else (let t = _js_call_with_this(tf, x) in if _js_is_objval(t) then _js_type_error("Cannot convert object to primitive value") else t)
 let _js_prim_default(x) =
   let vf = _js_getp(x, x, "valueOf") in
   if _js_undef(vf) then _js_prim_tostr(x)
   else
-    let v = _js_apply(vf, []) in
+    let v = _js_call_with_this(vf, x) in
     if _js_is_objval(v) then _js_prim_tostr(x) else v
 /* String.prototype methods coerce their receiver, but null/undefined must
  * throw TypeError instead of becoming "0"/"undefined". */
@@ -1903,6 +1908,13 @@ let _ = _js_set(_js_bproto_string, "constructor", _js_String_ctor)
 let _js_string_val(_) =
   let t = box_get(_js_this) in
   if _js_is_boxed(t) then _js_boxed_get(t) else t
+let _js_boxed_str_method(_) = _js_str(_js_string_val(0))
+let _ = _js_set(_js_bproto_boolean, "toString", fun() -> _js_boxed_str_method(0))
+let _ = _js_set(_js_bproto_boolean, "valueOf", fun() -> _js_string_val(0))
+let _ = _js_set(_js_bproto_number, "toString", fun(radix) ->
+  if radix == 0 or radix == _js_undefv then _js_boxed_str_method(0)
+  else _js_int_base(_js_int(_js_string_val(0)), _js_int(radix)))
+let _ = _js_set(_js_bproto_number, "valueOf", fun() -> _js_string_val(0))
 let _ = _js_set(_js_bproto_string, "toString", _js_fn_len(fun() -> _js_str(_js_string_val(0)), 0))
 let _ = _js_set(_js_bproto_string, "valueOf", _js_fn_len(fun() -> _js_string_val(0), 0))
 let _ = _js_proto_put("Boolean", _js_bproto_boolean)
@@ -1959,8 +1971,6 @@ let _ = _js_set(_js_bproto_string, "toUpperCase", _js_str_proto("toUpperCase", 0
 let _ = _js_set(_js_bproto_string, "toLowerCase", _js_str_proto("toLowerCase", 0))
 let _ = _js_set(_js_bproto_boolean, "valueOf", _js_fn_len(fun() -> (if _js_is_boxed(box_get(_js_this)) then _js_boxed_get(box_get(_js_this)) else box_get(_js_this)), 0))
 let _ = _js_set(_js_bproto_boolean, "toString", _js_fn_len(fun() -> _js_str(if _js_is_boxed(box_get(_js_this)) then _js_boxed_get(box_get(_js_this)) else box_get(_js_this)), 0))
-let _ = _js_set(_js_bproto_number, "valueOf", _js_fn_len(fun() -> (if _js_is_boxed(box_get(_js_this)) then _js_boxed_get(box_get(_js_this)) else box_get(_js_this)), 0))
-let _ = _js_set(_js_bproto_number, "toString", _js_fn_len(fun() -> _js_str(if _js_is_boxed(box_get(_js_this)) then _js_boxed_get(box_get(_js_this)) else box_get(_js_this)), 0))
 let _js_error_ctor_make(nm) =
   let proto = _js_obj(_js_objproto) in
   let cb = box_new() in
