@@ -14,7 +14,7 @@ export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_seq, _js_int, _js_band, _j
   _js_arr_reduce, _js_arr_reduce0, _js_arr_join, _js_arr_concat, _js_arr_sort, _js_arr_find,
   _js_arr_findindex, _js_arr_fill, _js_arr_includes, _js_arr_setfrom, _js_add, _js_sub, _js_mul, _js_mod, _js_str_split, _js_str_replace, _js_isnan, _js_iter, _js_hasown,
   _js_TypeError, _js_Error, _js_ReferenceError, _js_RangeError, _js_SyntaxError, _js_EvalError, _js_URIError, _js_tagobj, _js_date_new, _js_instanceof_date, _js_wrap_bool, _js_wrap_num, _js_wrap_str, _js_wrap_any, _js_instanceof_boolean, _js_instanceof_number, _js_instanceof_string, _js_instanceof_error, _js_instanceof_regexp, _js_delv, _js_obj_tostr, _js_isproto,
-  _js_arr_lastindex, _js_arr_custom_set, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set
+  _js_arr_lastindex, _js_arr_custom_set, _js_arr_copywithin, _js_sym, _js_str_lower, _js_str_upper, _js_arr_tostr, _js_arr_push, _js_arr_getp, _js_str_getp, _js_fn_getp, _js_fn_noop, _js_fnprops_m, _js_obj_getp, _js_obj_setp, _js_acc_get, _js_acc_set, _js_idx_get, _js_idx_set, _js_noop, _js_unkobj, _js_objproto, _js_Object0, _js_nzeros, _js_arrmake, _js_errobj, _js_dvnew, _js_rest1, _js_bindf, _js_getp, _js_get, _js_setp, _js_set, _js_unkfn, _js_ctorfn2, _js_construct, _js_ctor_proto, _js_is_array, _js_instanceof_object, _js_instanceof_function, _js_instanceof, _js_ires, _js_gen, _js_proto_alias, _js_pending_add, _js_dynfn, _js_arrow, js_promise_proto_set, js_dbg_null_set
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
@@ -61,6 +61,14 @@ let _js_type_error(m) =
   let _ = fmap_put(nth(o, 1), "name", "TypeError") in
   let _ = fmap_put(nth(o, 1), "constructor", box_get(_js_typeerror_ctor)) in
   let _ = box_set(_js_exc, o) in 0
+/* Opt-in diagnostics: a read through null/undefined is otherwise only
+ * observable as a pending `_js_exc`, which makes host-stub failures hard to
+ * trace. The key names the member and is enough to find the call site. */
+let _js_dbg_null = box_new()
+let _ = box_set(_js_dbg_null, 0)
+let _js_dbg_nulln = box_new()
+let _ = box_set(_js_dbg_nulln, 0)
+let js_dbg_null_set(v) = box_set(_js_dbg_null, v)
 let _js_ck(f, t) = if kind(f) == 6 then f else _js_type_error(t)
 
 /* Float -> decimal string (up to 6 fractional digits, trailing zeros trimmed).
@@ -1248,7 +1256,12 @@ let _js_proto_is_arr(o) =
 let _js_getp(o, self, k0) =
   let k = _js_key(k0) in
   if o == _js_nullv or o == _js_undefv then
-    _js_type_error("Cannot read properties of null or undefined")
+    (let _ =
+       if box_get(_js_dbg_null) != 0 and box_get(_js_dbg_nulln) < 20 then
+         (let _ = box_set(_js_dbg_nulln, box_get(_js_dbg_nulln) + 1) in
+          print(str_cat("NULL-READ ", _js_str(k0))))
+       else 0 in
+     _js_type_error("Cannot read properties of null or undefined"))
   else if o == 0 then
     (if k == "toString" or k == "toLocaleString" then fun(b) -> (if b == 0 or b == 10 then "0" else _js_int_base(0, b))
      else if k == "valueOf" then fun() -> 0

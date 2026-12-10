@@ -697,7 +697,13 @@ let js_promise_step(mode, q, d, p, f, r, np, v) =
         if kind(v2) == 2 and len(v2) > 0 and nth(v2, 0) == "$p" then
           js_promise_step(2, q, d, v2, fun(x) -> js_promise_step(3, q, d, np, 0, 0, 0, x), fun(e) -> js_promise_step(4, q, d, np, 0, 0, 0, e), 0, 0)
         else js_promise_step(3, q, d, np, 0, 0, 0, v2)
-    else if r == 0 then js_promise_step(4, q, d, np, 0, 0, 0, box_get(nth(p, 2)))
+    else if r == 0 then
+      (let _ =
+         if box_get(_js_dbgp) != 0 and box_get(_js_dbg_rej) < 40 then
+           (let _ = box_set(_js_dbg_rej, box_get(_js_dbg_rej) + 1) in
+            print(str_cat("PROMISE-UNHANDLED ", _js_str(box_get(nth(p, 2))))))
+         else 0 in
+       js_promise_step(4, q, d, np, 0, 0, 0, box_get(nth(p, 2))))
     else
       let v2 = (_jl_ck(r, "promise.catch"))(box_get(nth(p, 2))) in
       if kind(v2) == 2 and len(v2) > 0 and nth(v2, 0) == "$p" then

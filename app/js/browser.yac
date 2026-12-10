@@ -30,12 +30,14 @@ import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge
 import os.env { get as env_get }
 import text.str { trim, find }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
-import lang.jsrt { _js_ctor_proto, _js_set }
-import lang.object { obj_this as _js_this }
+import lang.jsrt { _js_ctor_proto, _js_set, _js_get, _js_typeof, _js_str, js_dbg_null_set }
+import lang.object { obj_this as _js_this, obj_exc as _js_excbox }
+import lang.jsabi { _js_undefv }
 import lang.jslib { js_debug_set }
 /* YAC_DEBUG_JS turns on promise rejection / pending-await diagnostics in the
  * JS runtime. Kept opt-in: normal runs stay silent. */
 let _ = js_debug_set(if env_get("YAC_DEBUG_JS") != 0 then 1 else 0)
+let _ = js_dbg_null_set(if env_get("YAC_DEBUG_JS") != 0 then 1 else 0)
 
 /* Name table: JS global identifier -> stub singleton exported above.
  * Returns "" for names that are not stubbed (lang.js keeps box(0) for those).
@@ -1342,6 +1344,20 @@ let _browser_color(s) =
 
 let _browser_i(v) = if is_int(v) then v else ftoi(v)
 
+/* Opt-in Canvas2D call trace (YAC_DEBUG_GL). Used to find the last drawing
+ * operation before a synchronous hang or exception in a translated app. */
+let _browser_trace(nm, a, b) =
+  if env_get("YAC_DEBUG_GL") != 0 then
+    print(str_cat("CTX ", str_cat(nm, str_cat(" ", str_cat(_js_str(a),
+      str_cat(" ", _js_str(b)))))))
+  else 0
+let _browser_trace4(nm, a, b, c, d) =
+  if env_get("YAC_DEBUG_GL") != 0 then
+    print(str_cat("CTX ", str_cat(nm, str_cat(" ", str_cat(_js_str(a),
+      str_cat(" ", str_cat(_js_str(b), str_cat(" ", str_cat(_js_str(c),
+      str_cat(" ", _js_str(d)))))))))))
+  else 0
+
 let _browser_arga(c, ga) =
   let a0 = band(bshr(c, 24), 255) in
   let a1 =
@@ -1388,6 +1404,7 @@ let _browser_bbox(m, x, y, w, h) =
    max(max(x0, x1), max(x2, x3)), max(max(y0, y1), max(y2, y3))]
 
 let _browser_fill_rect_cid(cid, m, x, y, w, h, color) =
+  let _ = _browser_trace4("fillRect", x, y, w, h) in
   let b = _browser_bbox(m, x, y, w, h) in
   let x0 = _browser_i(nth(b, 0)) in
   let y0 = _browser_i(nth(b, 1)) in
@@ -1396,6 +1413,7 @@ let _browser_fill_rect_cid(cid, m, x, y, w, h, color) =
   yui_canvas_fill_rect(cid, x0, y0, x1 - x0, y1 - y0, color)
 
 let _browser_clear_rect_cid(cid, m, x, y, w, h) =
+  let _ = _browser_trace4("clearRect", x, y, w, h) in
   let b = _browser_bbox(m, x, y, w, h) in
   let x0 = _browser_i(nth(b, 0)) in
   let y0 = _browser_i(nth(b, 1)) in
@@ -1404,6 +1422,7 @@ let _browser_clear_rect_cid(cid, m, x, y, w, h) =
   yui_canvas_clear_rect(cid, x0, y0, x1 - x0, y1 - y0)
 
 let _browser_fill_text_cid(cid, m, t, x, y, fs, color, ali, bli) =
+  let _ = _browser_trace4("fillText", x, y, fs, str_len(t)) in
   let sc = abs(nth(m, 3)) in
   let sz = _browser_i(fs * sc) in
   let px = _browser_i(_browser_mx(m, x, y)) in
@@ -1456,7 +1475,9 @@ let _browser_restore(o, mb, sb) =
 
 let _browser_fill_obj(cid, m, p, color) =
   if p == 0 then 0
-  else _browser_fill_rect_cid(cid, m, nth(p, 0), nth(p, 1), nth(p, 2), nth(p, 3), color)
+  else
+    (let _ = _browser_trace4("fillObj", nth(p, 0), nth(p, 1), nth(p, 2), nth(p, 3)) in
+     _browser_fill_rect_cid(cid, m, nth(p, 0), nth(p, 1), nth(p, 2), nth(p, 3), color))
 
 /* Even-odd polygon fill for Canvas2D paths. Pixi's Graphics calls
  * beginPath/moveTo/lineTo/fill; the old bridge only handled rect()'s
@@ -1521,10 +1542,15 @@ let _browser_fill_poly(cid, m, pts, color) =
   else
     let y0 = _browser_poly_miny(m, pts, n, 0, 0) in
     let y1 = _browser_poly_maxy(m, pts, n, 0, 0) in
-    _browser_poly_y(m, pts, n, y0, y1, cid, color)
+    let _ = _browser_trace4("fillPoly", n, y0, y1, 0) in
+    /* A bad transform can turn one edge into an enormous scanline range;
+     * cap it so a stray coordinate cannot lock the whole frame. */
+    if y1 < y0 or y1 - y0 > 20000 then 0
+    else _browser_poly_y(m, pts, n, y0, y1, cid, color)
 
 let _browser_stroke_pts(cid, m, pts, lw, color) =
   let n = len(pts) in
+  let _ = _browser_trace("stroke", n, lw) in
   let go(i) =
     if i + 1 >= n then 0
     else
@@ -1537,41 +1563,46 @@ let _browser_stroke_pts(cid, m, pts, lw, color) =
          go(i + 1)))) in
   go(0)
 
-let _browser_draw_image(cid, m, img, dx, dy, dw, dh) =
+/* Canvas.drawImage has three shapes: (img,dx,dy), (img,dx,dy,dw,dh) and the
+ * nine-argument atlas form (img,sx,sy,sw,sh,dx,dy,dw,dh). Pixi's canvas
+ * batcher always uses nine, so ignoring the source rectangle shifted every
+ * atlas frame. */
+let _browser_draw_image(cid, m, img, sx, sy, sw, sh, dx, dy, dw, dh) =
+  let _ = _browser_trace4("drawImage", sx, sy, dx, dy) in
   let sid = fmap_get(nth(img, 1), "$cvid") in
   if sid == 0 then 0
   else
-    (let sw = fmap_get(nth(img, 1), "$cw") in
-     (let sh = fmap_get(nth(img, 1), "$ch") in
-      (let dw2 = if dw == 0 then sw else dw in
-       (let dh2 = if dh == 0 then sh else dh in
-        (let b = _browser_bbox(m, dx, dy, dw2, dh2) in
-         (let x0 = _browser_i(nth(b, 0)) in
-          (let y0 = _browser_i(nth(b, 1)) in
-           (let x1 = _browser_i(nth(b, 2)) in
-            (let y1 = _browser_i(nth(b, 3)) in
-             yui_canvas_draw_canvas(cid, sid, 0, 0, sw, sh, x0, y0, x1 - x0, y1 - y0))))))))))
+    (let iw = fmap_get(nth(img, 1), "$cw") in
+     (let ih = fmap_get(nth(img, 1), "$ch") in
+      (let b = _browser_bbox(m, dx, dy, dw, dh) in
+       (let x0 = _browser_i(nth(b, 0)) in
+        (let y0 = _browser_i(nth(b, 1)) in
+         (let x1 = _browser_i(nth(b, 2)) in
+          (let y1 = _browser_i(nth(b, 3)) in
+           yui_canvas_draw_canvas(cid, sid, sx, sy, sw, sh, x0, y0, x1 - x0, y1 - y0))))))))
+
+/* Arity normalisation lives outside _browser_ctx: the stub builder is one
+ * long `let ... in` chain and a few extra nested lets push the parser over
+ * its recursion limit. */
+let _browser_draw_image_args(cid, m, img, a1, a2, a3, a4, a5, a6, a7, a8) =
+  let iw = fmap_get(nth(img, 1), "$cw") in
+  let ih = fmap_get(nth(img, 1), "$ch") in
+  let src = if a8 != _js_undefv then [a1, a2, a3, a4] else [0, 0, iw, ih] in
+  let d = if a8 != _js_undefv then [a5, a6, a7, a8]
+          else if a4 != _js_undefv then [a1, a2, a3, a4]
+          else [a1, a2, iw, ih] in
+  _browser_draw_image(cid, m, img, nth(src, 0), nth(src, 1),
+    nth(src, 2), nth(src, 3), nth(d, 0), nth(d, 1), nth(d, 2), nth(d, 3))
 
 let _browser_grad_obj(_) =
   let r = ["$o", fmap_new(0)] in
   let _ = fmap_put(nth(r, 1), "addColorStop", fun(p, col) -> 0) in
   r
 
-let _browser_ctx(cv) =
-  let o = ["$o", fmap_new(0)] in
-  let cid = fmap_get(nth(cv, 1), "$cvid") in
-  let mb = box_new() in
-  let _ = box_set(mb, _browser_mat(0)) in
-  let pb = box_new() in
-  let _ = box_set(pb, 0) in
-  let pp = box_new() in
-  let _ = box_set(pp, []) in
-  let sb = box_new() in
-  let _ = box_set(sb, []) in
-  let _ = fmap_put(nth(o, 1), "$mb", mb) in
-  let _ = fmap_put(nth(o, 1), "$pb", pb) in
-  let _ = fmap_put(nth(o, 1), "$pp", pp) in
-  let _ = fmap_put(nth(o, 1), "$sb", sb) in
+/* The stub builder is split into small groups. One ~100-binding `let` chain
+ * overflows the compiler's parser depth; these helpers each stay well under
+ * the limit. They share the renderer's mutable boxes (mb/pb/pp/sb). */
+let _browser_ctx_base(o, cv, cid, mb) =
   let _ = fmap_put(nth(o, 1), "canvas", cv) in
   let _ = fmap_put(nth(o, 1), "fillStyle", "#000000") in
   let _ = fmap_put(nth(o, 1), "strokeStyle", "#000000") in
@@ -1591,6 +1622,9 @@ let _browser_ctx(cv) =
     _browser_stroke_rect_cid(cid, box_get(mb), x, y, w, h,
       _browser_i(fmap_get(nth(o, 1), "lineWidth")),
       _browser_arga(_browser_color(fmap_get(nth(o, 1), "strokeStyle")), fmap_get(nth(o, 1), "globalAlpha")))) in
+  o
+
+let _browser_ctx_text(o, cid, mb, sb) =
   let _ = fmap_put(nth(o, 1), "fillText", fun(t, x, y) ->
     (let fs = _browser_font_size(fmap_get(nth(o, 1), "font")) in
     let al = fmap_get(nth(o, 1), "textAlign") in
@@ -1605,6 +1639,9 @@ let _browser_ctx(cv) =
     _browser_measure_obj(_browser_font_size(fmap_get(nth(o, 1), "font")), abs(nth(box_get(mb), 3)), t)) in
   let _ = fmap_put(nth(o, 1), "save", fun(_) -> _browser_save(o, mb, sb)) in
   let _ = fmap_put(nth(o, 1), "restore", fun(_) -> _browser_restore(o, mb, sb)) in
+  o
+
+let _browser_ctx_xform(o, mb) =
   let _ = fmap_put(nth(o, 1), "translate", fun(x, y) ->
     (let m = box_get(mb) in
      box_set(mb, [nth(m, 0), nth(m, 1), nth(m, 2), nth(m, 3),
@@ -1628,6 +1665,9 @@ let _browser_ctx(cv) =
                   nth(m, 1) * e + nth(m, 3) * f + nth(m, 5)]))) in
   let _ = fmap_put(nth(o, 1), "setTransform", fun(a, b, c, d, e, f) -> box_set(mb, [a, b, c, d, e, f])) in
   let _ = fmap_put(nth(o, 1), "resetTransform", fun(_) -> box_set(mb, _browser_mat(0))) in
+  o
+
+let _browser_ctx_path(o, cid, mb, pb, pp) =
   let _ = fmap_put(nth(o, 1), "beginPath", fun(_) -> (let _ = box_set(pb, 0) in box_set(pp, []))) in
   let _ = fmap_put(nth(o, 1), "closePath", fun(_) -> 0) in
   let _ = fmap_put(nth(o, 1), "moveTo", fun(x, y) -> (let _ = box_set(pb, 0) in box_set(pp, [[x, y]]))) in
@@ -1648,8 +1688,11 @@ let _browser_ctx(cv) =
      _browser_stroke_pts(cid, box_get(mb), box_get(pp), (if lw < 1 then 1 else lw),
        _browser_arga(_browser_color(fmap_get(nth(o, 1), "strokeStyle")), fmap_get(nth(o, 1), "globalAlpha"))))) in
   let _ = fmap_put(nth(o, 1), "clip", fun(_) -> 0) in
-  let _ = fmap_put(nth(o, 1), "drawImage", fun(img, dx, dy, dw, dh) ->
-    _browser_draw_image(cid, box_get(mb), img, dx, dy, dw, dh)) in
+  o
+
+let _browser_ctx_misc(o, cid, mb) =
+  let _ = fmap_put(nth(o, 1), "drawImage", fun(img, a1, a2, a3, a4, a5, a6, a7, a8) ->
+    _browser_draw_image_args(cid, box_get(mb), img, a1, a2, a3, a4, a5, a6, a7, a8)) in
   let _ = fmap_put(nth(o, 1), "getImageData", fun(x, y, w, h) ->
     (let r = ["$o", fmap_new(0)] in
      (let _ = fmap_put(nth(r, 1), "width", w) in
@@ -1666,8 +1709,50 @@ let _browser_ctx(cv) =
   let _ = fmap_put(nth(o, 1), "createPattern", fun(a, b) -> 0) in
   o
 
+let _browser_ctx(cv) =
+  let o = ["$o", fmap_new(0)] in
+  let cid = fmap_get(nth(cv, 1), "$cvid") in
+  let mb = box_new() in
+  let _ = box_set(mb, _browser_mat(0)) in
+  let pb = box_new() in
+  let _ = box_set(pb, 0) in
+  let pp = box_new() in
+  let _ = box_set(pp, []) in
+  let sb = box_new() in
+  let _ = box_set(sb, []) in
+  let _ = fmap_put(nth(o, 1), "$mb", mb) in
+  let _ = fmap_put(nth(o, 1), "$pb", pb) in
+  let _ = fmap_put(nth(o, 1), "$pp", pp) in
+  let _ = fmap_put(nth(o, 1), "$sb", sb) in
+  let o = _browser_ctx_base(o, cv, cid, mb) in
+  let o = _browser_ctx_text(o, cid, mb, sb) in
+  let o = _browser_ctx_xform(o, mb) in
+  let o = _browser_ctx_path(o, cid, mb, pb, pp) in
+  _browser_ctx_misc(o, cid, mb)
+
+let _browser_ctx_kind(kind) =
+  if kind == "2d" then "2d"
+  else if kind == "webgl" then "webgl"
+  else if kind == "webgl2" then "webgl2"
+  else "other"
+
+let _browser_get_context(o, kind) =
+  let _ =
+    if env_get("YAC_DEBUG_GL") != 0 then
+      print(str_cat("GETCTX ", _browser_ctx_kind(kind)))
+    else 0 in
+  if kind == "2d" then
+    (let c = fmap_get(nth(o, 1), "$ctx") in
+     if c != 0 then c
+     else (let c2 = _browser_ctx(o) in
+           (let _ = fmap_put(nth(o, 1), "$ctx", c2) in c2)))
+  else 0
+
 let _browser_canvas(w0, h0) =
   let id = yui_canvas_new(w0, h0) in
+  let _ = if env_get("YAC_DEBUG_GL") != 0 then
+    print(str_cat("CANVASNEW ", str_cat(int_to_str(w0),
+      str_cat("x", int_to_str(h0))))) else 0 in
   let o = ["$o", fmap_new(0)] in
   /* Pixi's CanvasSource.test uses `resource instanceof HTMLCanvasElement`;
    * without the prototype it rejected our canvas and created a second one
@@ -1689,18 +1774,7 @@ let _browser_canvas(w0, h0) =
     fun(v) -> (let _ = fmap_put(nth(o, 1), "$ch", v) in
       (let _ = yui_canvas_resize(id, fmap_get(nth(o, 1), "$cw"), v) in 0))]) in
   let _ = fmap_put(nth(o, 1), "getContext", fun(kind) ->
-    (let _ =
-       if env_get("YAC_DEBUG_GL") != 0 then
-         print(str_cat("GETCTX ", if kind == "2d" then "2d"
-                       else if kind == "webgl" then "webgl"
-                       else if kind == "webgl2" then "webgl2"
-                       else "other"))
-       else 0 in
-    if kind == "2d" then
-      (let c = fmap_get(nth(o, 1), "$ctx") in
-       if c != 0 then c
-       else (let c2 = _browser_ctx(o) in (let _ = fmap_put(nth(o, 1), "$ctx", c2) in c2)))
-    else 0) in
+    _browser_get_context(o, kind)) in
   let _ = fmap_put(nth(o, 1), "getBoundingClientRect", fun(_) ->
     (let r = ["$o", fmap_new(0)] in
     let _ = fmap_put(nth(r, 1), "left", 0) in
@@ -1806,7 +1880,8 @@ let _browser_dispatch(t, ev) =
   let rec(i) =
     if i >= n then 0
     else (let f = nth(xs, i) in (let _ = if kind(f) == 6 then f(ev) else 0 in rec(i + 1))) in
-  rec(0)
+  let _ = rec(0) in
+  if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("EVDONE ", t)) else 0
 
 let _browser_raf(cb) = (let _ = list_push(box_get(_browser_rafq), cb) in 0)
 
@@ -1894,6 +1969,36 @@ let _browser_yui_shot(_) =
 let _btrace(tag) =
   if env_get("YAC_TRACE") == 0 then 0
   else (let _ = write_file(str_cat("build/test_tmp/btrace_", tag), "1") in 0)
+/* Debug/CI: report the live Pixi application the page stored on `window`.
+ * Reveals whether Application.init finished and whether it has a renderer. */
+let _browser_pixi_probe(_) =
+  let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
+  let ex = box_get(_js_excbox) in
+  let nc = len(_browser_cvlist) in
+  let _ = print(str_cat("PIXIAPP app=", str_cat(_js_typeof(app),
+            str_cat(" exc=", _js_str(ex))))) in
+  let _ = if app == 0 or kind(app) != 2 then 0
+    else
+      (let f = nth(app, 1) in
+       (let r = fmap_get(f, "renderer") in
+        (let st = fmap_get(f, "stage") in
+         (let tk = fmap_get(f, "ticker") in
+          print(str_cat("PIXIAPP r=", str_cat(_js_typeof(r),
+            str_cat(" rname=", str_cat(if kind(r) == 2 then _dom_strval(fmap_get(nth(r, 1), "name")) else "-",
+            str_cat(" stage=", str_cat(_js_typeof(st),
+            str_cat(" ticker=", _js_typeof(tk))))))))))))) in
+  let rec(i) =
+    if i >= nc then 0
+    else
+      (let c = nth(_browser_cvlist, i) in
+       (let cc = nth(c, 1) in
+        (let _ = print(str_cat("PIXIAPP cv", str_cat(int_to_str(i),
+          str_cat(" ", str_cat(int_to_str(fmap_get(cc, "$cw")),
+          str_cat("x", str_cat(int_to_str(fmap_get(cc, "$ch")),
+          str_cat(" at=", int_to_str(fmap_get(cc, "$attached")))))))))) in
+         rec(i + 1)))) in
+  rec(0)
+
 let _browser_frame(_) =
   let fn0 = box_get(_browser_fn) + 1 in
   let _ = _btrace(str_cat("frame", int_to_str(fn0))) in
@@ -1917,6 +2022,7 @@ let _browser_frame(_) =
      (let _ = box_set(_browser_fire, fn0 + 30) in
       (let _ = box_set(_browser_keyleft, box_get(_browser_keyleft) + 1) in
        _browser_dispatch("keydown", _browser_key_event("keydown", env_get("YAC_AUTO_KEY"), env_get("YAC_AUTO_KEY"), _browser_key_code_of(env_get("YAC_AUTO_KEY"))))))) else 0 in
+  let _ = if env_get("YAC_DEBUG_GL") != 0 and fn0 % 50 == 0 then _browser_pixi_probe(0) else 0 in
   let quit = yui_bridge_tick_quit(0) in
   let _ = _browser_present(0) in
   if quit != 0 then

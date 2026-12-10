@@ -274,6 +274,13 @@ let obj_reg(fn, proto) =
   let m = box_get(obj_ctors) in
   let m2 = if m == 0 then list_new() else m in
   let _ = box_set(obj_ctors, m2) in
+  /* JS: `Ctor.prototype.constructor === Ctor`. Host libraries read
+   * `instance.constructor.defaultOptions` (Pixi systems do), so the link
+   * must exist on the prototype object. */
+  let _ =
+    if kind(proto) == 2 and len(proto) > 0 and nth(proto, 0) == obj_tag then
+      fmap_put(nth(proto, 1), "constructor", fn)
+    else 0 in
   let _ = list_push(m2, [fn, proto]) in 0
 let obj_find_proto(xs, c, i) =
   if xs == 0 or xs == [] then 0
