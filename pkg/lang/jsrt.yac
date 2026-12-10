@@ -713,21 +713,40 @@ let _js_repl_call(b, m, off, s) =
 let _js_str_split_regex(s, pat, fl) =
   let n = str_len(s) in
   let out = list_new() in
+  if pat == "(?:)" or pat == "" then
+    (let rec_ch(i) =
+       if i >= n then out
+       else (let _ = list_push(out, str_chr(str_ref(s, i))) in rec_ch(i + 1)) in
+     rec_ch(0))
+  else
   let rec(i, start) =
-    if i > n then (let _ = list_push(out, str_slice(s, start, n - start)) in out)
+    if i > n then out
     else
       let rest = str_slice(s, i, n - i) in
       let m = re_exec(pat, fl, rest) in
-      if m == 0 then (let _ = list_push(out, str_slice(s, start, n - start)) in out)
+      if m == 0 then
+        (if start <= n then (let _ = list_push(out, str_slice(s, start, n - start)) in out) else out)
       else
         let matched = nth(m, 0) in
         let ml = str_len(matched) in
         let mi = find(rest, matched) in
         let mi2 = if mi < 0 then 0 else mi in
-        let _ = list_push(out, str_slice(s, start, i + mi2 - start)) in
-        if ml > 0 then rec(i + mi2 + ml, i + mi2 + ml)
-        else if i + mi2 >= n then (let _ = list_push(out, "") in out)
-        else rec(i + mi2 + 1, i + mi2 + 1) in
+        let p = i + mi2 in
+        if ml == 0 then
+          /* Empty match: emit the piece before it, but no leading/trailing
+           * empty string ("abc".split(/(?:)/) is ["a","b","c"]). */
+          (let _ = if p > start then list_push(out, str_slice(s, start, p - start)) else 0 in
+           if p >= n then out else rec(p + 1, p + 1))
+        else
+          (let _ = list_push(out, str_slice(s, start, p - start)) in
+           /* Capturing groups become extra entries ("a1b".split(/(\\d)/)
+            * is ["a","1","b"]). */
+           (let ng = len(m) in
+            (let rec_g(g) =
+               if g >= ng then 0
+               else (let _ = list_push(out, nth(m, g)) in rec_g(g + 1)) in
+             (let _ = rec_g(1) in
+              rec(p + ml, p + ml))))) in
   rec(0, 0)
 
 let _js_str_split_string(s, sep) =
@@ -752,6 +771,12 @@ let _js_str_split(s, sep) =
   else if kind(sep) == 3 then _js_str_split_string(s, sep)
   else if _js_undef(sep) then (let r = list_new() in (let _ = list_push(r, s) in r))
   else _js_str_split_string(s, _js_str(sep))
+
+let _js_str_split_lim(s, sep, lim0) =
+  let r = _js_str_split(s, sep) in
+  let lim = _js_to_int(lim0) in
+  let lim = if lim < 0 then 0 else lim in
+  if len(r) > lim then (let _ = list_trunc(r, lim) in r) else r
 
 let _js_str_replace(s, a, b) =
   let src = if kind(a) == 2 and len(a) > 1 then fmap_get(nth(a, 1), "source") else 0 in
