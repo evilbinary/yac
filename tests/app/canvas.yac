@@ -1,0 +1,60 @@
+/* Fast Canvas2D smoke test: exercises the same subset Pixi's CanvasRenderer
+ * uses (transforms, paths, 9-arg drawImage, text, snapshot) without compiling
+ * main.js. Run with `make test-app` or:
+ *   ./yc.exe --pkg src-self,app tests/app/canvas.yac -o build/test_tmp/app_canvas.exe
+ */
+import js.browser { js_browser_canvas }
+import lang.jsrt { _js_get, _js_set }
+import lang.jsabi { _js_apply }
+import gui.yui { yui_canvas_snapshot }
+import fs.io { exists }
+
+let call(o, m, xs) = _js_apply(_js_get(o, m), xs)
+
+let cv = js_browser_canvas(64, 48)
+let ctx = call(cv, "getContext", ["2d"])
+
+/* fillRect with a CSS colour */
+let _ = _js_set(ctx, "fillStyle", "#ff0000")
+let _ = call(ctx, "fillRect", [0, 0, 64, 48])
+
+/* 9-argument drawImage from a source canvas: the atlas form Pixi uses. */
+let src = js_browser_canvas(8, 8)
+let sctx = call(src, "getContext", ["2d"])
+let _ = _js_set(sctx, "fillStyle", "#00ff00")
+let _ = call(sctx, "fillRect", [0, 0, 8, 8])
+let sid = _js_get(src, "$cvid")
+let _ = yui_canvas_snapshot(sid, "build/test_tmp/canvas_src.bmp")
+let _ = call(ctx, "drawImage", [src, 0, 0])
+let _ = call(ctx, "drawImage", [src, 0, 0, 8, 8, 8, 8, 16, 16])
+let _ = call(ctx, "drawImage", [src, 0, 0, 8, 8, 40, 32, 8, 8])
+
+/* save/restore, translate/scale, path stroke and fill */
+let _ = call(ctx, "save", [])
+let _ = call(ctx, "translate", [2, 2])
+let _ = call(ctx, "scale", [1.5, 1.5])
+let _ = call(ctx, "beginPath", [])
+let _ = call(ctx, "moveTo", [0, 0])
+let _ = call(ctx, "lineTo", [20, 0])
+let _ = call(ctx, "lineTo", [20, 20])
+let _ = call(ctx, "closePath", [])
+let _ = call(ctx, "stroke", [])
+let _ = call(ctx, "restore", [])
+
+let _ = call(ctx, "beginPath", [])
+let _ = call(ctx, "rect", [2, 2, 30, 20])
+let _ = call(ctx, "fill", [])
+
+/* text and measurement */
+let _ = _js_set(ctx, "font", "12px sans-serif")
+let _ = _js_set(ctx, "fillStyle", "#000000")
+let _ = call(ctx, "fillText", ["abc", 4, 40])
+let m = call(ctx, "measureText", ["abc"])
+let mw = _js_get(m, "width")
+
+let cid = _js_get(cv, "$cvid")
+let p = "build/test_tmp/canvas_unit.bmp"
+let _ = yui_canvas_snapshot(cid, p)
+
+let ok = ctx != 0 and mw > 0 and cid != 0 and exists(p)
+if ok then 42 else 0
