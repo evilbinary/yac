@@ -1618,10 +1618,19 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   `AUTO_AT=100 AUTO_N=3` 下 `GETCTX webgl` → `CanvasRenderer` →
   `cv4 800x600 at=1`，第 150 帧抓到真实棋盘
   `build/test_tmp/r150_canvas.png`。资源加载不再阻塞。
-- 剩余视觉问题：棋盘上出现大三角形/斜线。根因已定位：Canvas2D stub
-  把路径里的 `NaN` 坐标经 `_browser_i` 转成 0，stroke 就从 `(0,0)` 连到
-  棋盘点；`_browser_fill_poly` 遇到 `y0/y1=NaN` 时扫描线循环也不会结束。
-  已加非有限坐标保护：`moveTo/lineTo/quadraticCurveTo/bezierCurveTo`
-  忽略 NaN，stroke 跳过非有限端点，`fill_poly` 对 `y0/y1` 做 finite 检查，
-  `fillRect/clearRect/strokeRect/fillText/drawImage` 对 bbox/坐标做
-  finite 检查。正在重编验证大三角形是否消失。
+- 剩余视觉问题：棋盘上出现大三角形/斜线。根因有两层：
+  1. Canvas2D stub 把路径里的 `NaN` 坐标经 `_browser_i` 转成 0，stroke
+     就从 `(0,0)` 连到棋盘点；`fill_poly` 遇到 `y0/y1=NaN` 时扫描线
+     循环也不会结束。已加非有限坐标保护（moveTo/lineTo/curve/stroke/
+     fill_poly/fillRect/clearRect/strokeRect/fillText/drawImage）。
+  2. 方法调用 ABI 的 32 槽参数在 `_js_pre32` 里把**合法的尾随 0** 当成
+     padding 丢掉：`Graphics.moveTo(R, 0)` 丢了 y，Pixi 读到 NaN，竖线
+     因此消失/变斜。修复：
+     - `_js_apply` 把真实参数个数写入 `_js_arity`，`_js_pre16/32` 按它
+       取参数，只裁掉真正的 `_js_undefv` padding；
+     - 方法 rest 的 dummy padding 从字面 `0` 改为 `_js_undefv`；
+     - 直接调用箭头 wrapper（Array.reduce 等）时先重置 arity，避免继承
+       外层调用的参数个数（否则回调只收到 accumulator）。
+     回归：`rest_method_named`、`rest_trailing_zero_method`、
+     `reduce_callback_args`；`make test-pkg CASE=lang_js_switch` PASS。
+  正在用新翻译器重编 main197 验证竖线/边框。

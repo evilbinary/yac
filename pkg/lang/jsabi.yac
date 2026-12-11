@@ -6,7 +6,7 @@
 
 package lang.jsabi
 import lang.object { obj_rest_put, obj_rest_get, obj_keys as _js_dbg_keys, obj_new as _js_obj }
-export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_boolv, _js_watch_add, js_dbg_call_set
+export _js_chk, _js_chk2, _js_apply, _js_rest_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_boolv, _js_watch_add, js_dbg_call_set, js_arity_get, js_arity_set
 
 /* Unique value for an absent object property. yac boxes coerce `false` to
  * integer 0, so a plain 0 is indistinguishable from `false`; strict checks
@@ -28,6 +28,13 @@ let _js_boolv(b) = if b then _js_true else _js_false
  * Used to find the last Pixi render-pipeline stage before a synchronous hang. */
 let _js_dbg_call = box_new()
 let _ = box_set(_js_dbg_call, 0)
+/* Actual JS argument count for the call currently being applied. Rest
+ * wrappers use it to distinguish explicit trailing zeros from padding:
+ * `moveTo(x, 0)` must keep y=0, while `f(7,8,9)` must not see pad zeros. */
+let _js_arity = box_new()
+let _ = box_set(_js_arity, 0 - 1)
+let js_arity_get(_) = box_get(_js_arity)
+let js_arity_set(v) = box_set(_js_arity, v)
 let js_dbg_call_set(v) = box_set(_js_dbg_call, v)
 let _js_watch_names =
   ["execute", "build", "buildStart", "buildEnd", "begin", "addToBatch",
@@ -110,14 +117,18 @@ let _js_apply(f0, xs) =
              print(str_cat("CALL ", nm))))
     else 0 in
   let ra = obj_rest_get(f) in
-  if ra == 0 then _js_apply_pos(f, xs)
-  else
-    let nf = ra - 1 in
-    let r = list_new() in
-    let rec(i) =
-      if i >= nf then (let _ = list_push(r, _js_slice_from(xs, nf)) in r)
-      else (let _ = list_push(r, _js_arg(xs, i)) in rec(i + 1)) in
-    _js_apply_pos(f, rec(0))
+  let old = box_get(_js_arity) in
+  let res =
+    if ra == 0 then
+      (let _ = box_set(_js_arity, len(xs)) in _js_apply_pos(f, xs))
+    else
+      let nf = ra - 1 in
+      let r = list_new() in
+      let rec(i) =
+        if i >= nf then (let _ = list_push(r, _js_slice_from(xs, nf)) in r)
+        else (let _ = list_push(r, _js_arg(xs, i)) in rec(i + 1)) in
+      (let _ = box_set(_js_arity, nf + 1) in _js_apply_pos(f, rec(0))) in
+  let _ = box_set(_js_arity, old) in res
 
 let _js_pre4(p0, p1, p2, p3) =
   /* Only the undefined sentinel means "not passed". Numeric 0 is a real
@@ -130,7 +141,9 @@ let _js_pre4(p0, p1, p2, p3) =
 let _js_pre16(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15) =
   let all = [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15] in
   let rec(n) = if n <= 0 then 0 else (let v = nth(all, n - 1) in if v != 0 and v != _js_undefv then n else rec(n - 1)) in
-  let k = rec(16) in
+  let recu(n) = if n <= 0 then 0 else (let v = nth(all, n - 1) in if v == _js_undefv then recu(n - 1) else n) in
+  let ar = box_get(_js_arity) in
+  let k = if ar >= 0 then recu(if ar > 16 then 16 else ar) else rec(16) in
   let r = list_new() in
   let rec2(i) = if i >= k then r else (let _ = list_push(r, nth(all, i)) in rec2(i + 1)) in
   rec2(0)
@@ -139,7 +152,9 @@ let _js_pre32(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p
   let all = [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15,
              p16, p17, p18, p19, p20, p21, p22, p23, p24, p25, p26, p27, p28, p29, p30, p31] in
   let rec(n) = if n <= 0 then 0 else (let v = nth(all, n - 1) in if v != 0 and v != _js_undefv then n else rec(n - 1)) in
-  let k = rec(32) in
+  let recu(n) = if n <= 0 then 0 else (let v = nth(all, n - 1) in if v == _js_undefv then recu(n - 1) else n) in
+  let ar = box_get(_js_arity) in
+  let k = if ar >= 0 then recu(if ar > 32 then 32 else ar) else rec(32) in
   let r = list_new() in
   let rec2(i) = if i >= k then r else (let _ = list_push(r, nth(all, i)) in rec2(i + 1)) in
   rec2(0)

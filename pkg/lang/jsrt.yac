@@ -19,7 +19,7 @@ import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_has }
 import lang.object { obj_exc as _js_exc, obj_gone as _js_gone, obj_del as _js_del0, obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc as _js_acc, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown }
-import lang.jsabi { _js_chk, _js_apply, _js_rest_fn, _js_pre4, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_boolv, _js_watch_add }
+import lang.jsabi { _js_chk, _js_apply, _js_rest_fn, _js_pre4, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_boolv, _js_watch_add, js_arity_get, js_arity_set }
 import num.math { ftoi, log, powf }
 
 /* `_js_undefv` (the absent-property sentinel) lives in lang.jsabi so the call
@@ -2170,8 +2170,15 @@ let _js_arrow(fn) =
       a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31) ->
     let s = box_get(_js_this) in
     let _ = box_set(_js_this, th) in
-    let r = _js_apply(fn, _js_pre32(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15,
-                                    a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31)) in
+    /* A direct yac call to an arrow wrapper has no _js_apply arity frame;
+     * the inherited arity would trim a real second argument (Array.reduce's
+     * callback saw only the accumulator). */
+    let ar0 = js_arity_get(0) in
+    let _ = js_arity_set(0 - 1) in
+    let args = _js_pre32(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15,
+                         a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31) in
+    let r = _js_apply(fn, args) in
+    let _ = js_arity_set(ar0) in
     let _ = box_set(_js_this, s) in r in
   _js_dbg_note_arrow(w)
 let _js_unkfn(...a) = _js_unkobj(0)

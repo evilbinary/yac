@@ -86,6 +86,12 @@ let _ = check("compound_mul_sub", "function f(c){c*=2;return c;}function g(c){c-
 let _ = check("arrow_obj_prop_this", "var o={v:7,make:function(){return{g:()=>this.v};}};console.log(o.make().g());", "7")
 let _ = check("arrow_obj_prop_new", "function C(){this.n=9;this.h={get:()=>this.n};}console.log(new C().h.get());", "9")
 let _ = check("rest_method_named", "var t={h:function(first,...rest){console.log(first,rest.length,rest[0],rest[1]);}};t.h(7,8,9);", "7 2 8 9")
+/* The 32-slot method ABI must keep an explicit trailing 0 (Graphics.moveTo)
+ * without counting the padding slots as rest arguments. */
+let _ = check("rest_trailing_zero_method", "var o={m:function(...a){console.log(a.length,a.join(','));}};o.m(5,0);", "2 5,0")
+/* Arrow wrappers called directly (Array.reduce) must not inherit a stale
+ * _js_apply arity; the callback needs both accumulator and value. */
+let _ = check("reduce_callback_args", "var m='a: f32 b: vec3'.match(/\\w+\\s*:\\s*\\w+/g);var o=m.reduce((t,q)=>{const [u,y]=q.split(':');t[u.trim()]=y.trim();return t;},{});console.log(o.a,o.b);", "f32 vec3")
 let _ = check("rest_method_only", "var e={add:function(...xs){console.log(xs.length,xs[0],xs[1]);}};e.add(1,2);", "2 1 2")
 let _ = check("missing_not_false", "var q={};console.log(q.x===false,q.x===undefined,q.x==null,q.x,typeof q.x);", "false true true undefined undefined")
 let _ = check("var_uninitialized_undefined", "var x; let y; console.log(String(x),x===undefined,typeof x,String(y),y===undefined);", "undefined true undefined undefined true")
@@ -195,4 +201,5 @@ let _ = check("typedarray_copy", "var g=new Float32Array([1,2,3,4]);var u=new Ui
 /* Math.random() used to return the constant 0. A 7-bag draw loop then never
  * found a second distinct piece and spun forever on game start. */
 let _ = check("math_random_bag", "var a=Math.random(),b=Math.random(),out=[],tries=0;while(out.length<7&&tries<1000){tries=tries+1;var p=Math.floor(Math.random()*7);if(out.indexOf(p)<0)out.push(p);}console.log(a>=0&&a<1,b>=0&&b<1,a!==b,out.length,tries<1000);", "true true true 7 true")
+
 let _ = print("SWITCH_OK")

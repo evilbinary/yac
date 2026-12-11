@@ -1721,8 +1721,13 @@ let _browser_ctx_path(o, cid, mb, pb, pp) =
   let _ = fmap_put(nth(o, 1), "closePath", fun(_) -> 0) in
   let _ = fmap_put(nth(o, 1), "moveTo", fun(x, y) ->
     (let _ = _browser_trace("moveTo", x, y) in
-     if _browser_finite2(x, y) then (let _ = box_set(pb, 0) in box_set(pp, [[x, y]]))
-     else (let _ = box_set(pb, 0) in box_set(pp, [])))) in
+     (let _ = if not (_browser_finite2(x, y)) and env_get("YAC_DEBUG_GL") != 0 then
+        print(str_cat("MOVETO-BAD xk=", str_cat(int_to_str(kind(x)),
+          str_cat(" yk=", str_cat(int_to_str(kind(y)),
+            str_cat(" x=", str_cat(_js_str(x), str_cat(" y=", _js_str(y)))))))))
+      else 0 in
+      if _browser_finite2(x, y) then (let _ = box_set(pb, 0) in box_set(pp, [[x, y]]))
+      else (let _ = box_set(pb, 0) in box_set(pp, []))))) in
   let _ = fmap_put(nth(o, 1), "lineTo", fun(x, y) ->
     (let _ = _browser_trace("lineTo", x, y) in
      if not (_browser_finite2(x, y)) then 0
