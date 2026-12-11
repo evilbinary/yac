@@ -2061,6 +2061,12 @@ let _browser_frame(_) =
       (let _ = box_set(_browser_keyleft, box_get(_browser_keyleft) + 1) in
        _browser_dispatch("keydown", _browser_key_event("keydown", env_get("YAC_AUTO_KEY"), env_get("YAC_AUTO_KEY"), _browser_key_code_of(env_get("YAC_AUTO_KEY"))))))) else 0 in
   let _ = if env_get("YAC_DEBUG_GL") != 0 and fn0 % 50 == 0 then _browser_pixi_probe(0) else 0 in
+  /* YAC_SHOT_AT=<frame> captures the current canvas + YUI tree mid-run. The
+   * game loop can be much slower than boot, so waiting for the final frame to
+   * screenshot is not practical. */
+  let shotat = _browser_env_int("YAC_SHOT_AT", 0 - 1) in
+  let _ = if shotat >= 0 and fn0 == shotat then
+    (let _ = _browser_shot(0) in _browser_yui_shot(0)) else 0 in
   let quit = yui_bridge_tick_quit(0) in
   let _ = _browser_present(0) in
   if quit != 0 then

@@ -1599,3 +1599,16 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   `chunk_kd.js`、`map_min.js` 在 Node 和 js.exe 下都正常结束
   （`RESULT 4 3 1,3,5` 等），不是 `ArrayChunk/ChunkedCons` 的
   `count/nth/rest` 本身死循环。
+- **游戏画面已出现（诊断构建）**：正确的自动按键序列是
+  `YAC_AUTO_N=3`（第三次 Enter 才真正开始游戏）。在跳过
+  `go()`/`tm()`/音效播放的临时 YAC 上，`AUTO_AT=100` 时：
+  `MT` → `GETCTX webgl` → `CanvasRenderer` → `cv4 800x600 at=1`，
+  并且在第 150 帧截图得到真实游戏棋盘：
+  `build/test_tmp/shot150_canvas.png`（800×600，灰色网格/边框）。
+  说明 Canvas 渲染管线本身可工作。
+- 真实构建剩余阻塞：
+  1. `go("b11")` 的资源加载路径仍会在 `Assets.load` 里阻塞；
+  2. `tm(...)` 音频预加载会留下异常/中断 `Ut`；
+  3. 截图中的棋盘是斜的（平行四边形），还需查 Canvas 变换/舞台缩放。
+- 新增通用调试钩子 `YAC_SHOT_AT=<frame>`：运行中直接抓
+  Canvas/YUI 截图，不必等到进程退出（游戏循环很慢）。
