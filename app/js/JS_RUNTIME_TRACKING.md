@@ -1612,3 +1612,11 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   3. 截图中的棋盘是斜的（平行四边形），还需查 Canvas 变换/舞台缩放。
 - 新增通用调试钩子 `YAC_SHOT_AT=<frame>`：运行中直接抓
   Canvas/YUI 截图，不必等到进程退出（游戏循环很慢）。
+- **图像 stub 修复后真实路径打通（2026-12-11）**：`Image`/`HTMLImageElement`
+  现在带 `HTMLImageElement` 原型、1×1 尺寸、`src` setter 同步触发
+  `onload`、`decode`；用干净 YAC（没有 go/tm/lp 补丁）重编 main191，
+  `AUTO_AT=100 AUTO_N=3` 下 `GETCTX webgl` → `CanvasRenderer` →
+  `cv4 800x600 at=1`，第 150 帧抓到真实棋盘
+  `build/test_tmp/r150_canvas.png`。资源加载不再阻塞。
+- 剩余视觉问题：棋盘是平行四边形（存在剪切/NaN 路径），需要继续查
+  `setTransform` 的 c 分量和 Graphics 路径的 NaN 坐标。

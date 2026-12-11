@@ -63,7 +63,7 @@ let js_browser_stub(nm) =
   else if nm == "cancelAnimationFrame" then "_js_st_caf"
   else if nm == "HTMLCanvasElement" or nm == "OffscreenCanvas" then "_js_st_canvasC"
   else if nm == "CanvasRenderingContext2D" then "_js_st_ctx2dC"
-  else if nm == "Image" then "_js_st_imageC"
+  else if nm == "Image" or nm == "HTMLImageElement" then "_js_st_imageC"
   else if nm == "ImageData" then "_js_st_imagedataC"
   else if nm == "DOMParser" then "_js_st_parserC"
   else if nm == "Worker" then "_js_st_workerC"
@@ -441,6 +441,7 @@ let _ = fmap_put(nth(_js_st_win0, 1), "HTMLCanvasElement", _js_st_canvasC)
 let _ = fmap_put(nth(_js_st_win0, 1), "OffscreenCanvas", _js_st_canvasC)
 let _ = fmap_put(nth(_js_st_win0, 1), "CanvasRenderingContext2D", _js_st_ctx2dC)
 let _ = fmap_put(nth(_js_st_win0, 1), "Image", _js_st_imageC)
+let _ = fmap_put(nth(_js_st_win0, 1), "HTMLImageElement", _js_st_imageC)
 let _ = fmap_put(nth(_js_st_win0, 1), "ImageData", _js_st_imagedataC)
 let _ = fmap_put(nth(_js_st_win0, 1), "addEventListener", _js_st_noop)
 let _ = fmap_put(nth(_js_st_win0, 1), "removeEventListener", _js_st_noop)
@@ -1833,15 +1834,38 @@ let _browser_canvas(w0, h0) =
   let _ = list_push(_browser_cvlist, o) in
   o
 
+/* Image: Pixi's ImageSource.test requires `resource instanceof
+ * HTMLImageElement`; the loader also waits for `onload` after setting `src`.
+ * Serve a 1x1 placeholder (canvas-less) and fire `onload` synchronously so
+ * asset loading settles instead of leaving a pending promise. */
 let _browser_image(_) =
   let o = ["$o", fmap_new(0)] in
-  let _ = fmap_put(nth(o, 1), "src", "") in
-  let _ = fmap_put(nth(o, 1), "width", 0) in
-  let _ = fmap_put(nth(o, 1), "height", 0) in
+  let _ = fmap_put(nth(o, 1), "__proto__", _js_ctor_proto(_js_st_imageC)) in
+  let _ = fmap_put(nth(o, 1), "$tag", "image") in
+  let _ = fmap_put(nth(o, 1), "$src", "") in
+  let _ = fmap_put(nth(o, 1), "$cw", 1) in
+  let _ = fmap_put(nth(o, 1), "$ch", 1) in
+  let _ = fmap_put(nth(o, 1), "$cvid", 0) in
+  let _ = fmap_put(nth(o, 1), "width", ["$acc",
+    fun(_) -> fmap_get(nth(o, 1), "$cw"),
+    fun(v) -> fmap_put(nth(o, 1), "$cw", v)]) in
+  let _ = fmap_put(nth(o, 1), "height", ["$acc",
+    fun(_) -> fmap_get(nth(o, 1), "$ch"),
+    fun(v) -> fmap_put(nth(o, 1), "$ch", v)]) in
+  let _ = fmap_put(nth(o, 1), "naturalWidth", 1) in
+  let _ = fmap_put(nth(o, 1), "naturalHeight", 1) in
   let _ = fmap_put(nth(o, 1), "complete", true) in
+  let _ = fmap_put(nth(o, 1), "crossOrigin", "") in
   let _ = fmap_put(nth(o, 1), "onload", 0) in
   let _ = fmap_put(nth(o, 1), "onerror", 0) in
-  let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "src", ["$acc",
+    fun(_) -> fmap_get(nth(o, 1), "$src"),
+    fun(v) -> (let _ = fmap_put(nth(o, 1), "$src", v) in
+      (let f = fmap_get(nth(o, 1), "onload") in
+       (if kind(f) == 6 then f(0) else 0)))]) in
+  let _ = fmap_put(nth(o, 1), "decode", fun(_) -> 0) in
+  let _ = fmap_put(nth(o, 1), "addEventListener", fun(t, f) ->
+    (if t == "load" and kind(f) == 6 then f(0) else 0)) in
   let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
   o
 
