@@ -1618,5 +1618,10 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   `AUTO_AT=100 AUTO_N=3` 下 `GETCTX webgl` → `CanvasRenderer` →
   `cv4 800x600 at=1`，第 150 帧抓到真实棋盘
   `build/test_tmp/r150_canvas.png`。资源加载不再阻塞。
-- 剩余视觉问题：棋盘是平行四边形（存在剪切/NaN 路径），需要继续查
-  `setTransform` 的 c 分量和 Graphics 路径的 NaN 坐标。
+- 剩余视觉问题：棋盘上出现大三角形/斜线。根因已定位：Canvas2D stub
+  把路径里的 `NaN` 坐标经 `_browser_i` 转成 0，stroke 就从 `(0,0)` 连到
+  棋盘点；`_browser_fill_poly` 遇到 `y0/y1=NaN` 时扫描线循环也不会结束。
+  已加非有限坐标保护：`moveTo/lineTo/quadraticCurveTo/bezierCurveTo`
+  忽略 NaN，stroke 跳过非有限端点，`fill_poly` 对 `y0/y1` 做 finite 检查，
+  `fillRect/clearRect/strokeRect/fillText/drawImage` 对 bbox/坐标做
+  finite 检查。正在重编验证大三角形是否消失。

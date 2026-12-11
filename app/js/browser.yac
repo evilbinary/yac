@@ -1407,6 +1407,10 @@ let _browser_mat(_) = [1, 0, 0, 1, 0, 0]
 
 let _browser_mx(m, x, y) = nth(m, 0) * x + nth(m, 2) * y + nth(m, 4)
 let _browser_my(m, x, y) = nth(m, 1) * x + nth(m, 3) * y + nth(m, 5)
+/* Canvas2D ignores non-finite coordinates.  Treating NaN as 0 drew a huge
+ * line from the canvas origin (the big triangle over the Tetris board). */
+let _browser_finite(v) = v == v and abs(v) < (1.0 / 0.0)
+let _browser_finite2(x, y) = _browser_finite(x) and _browser_finite(y)
 
 let _browser_bbox(m, x, y, w, h) =
   let x0 = _browser_mx(m, x, y) in
@@ -1419,32 +1423,43 @@ let _browser_bbox(m, x, y, w, h) =
   let y3 = _browser_my(m, x + w, y + h) in
   [min(min(x0, x1), min(x2, x3)), min(min(y0, y1), min(y2, y3)),
    max(max(x0, x1), max(x2, x3)), max(max(y0, y1), max(y2, y3))]
+let _browser_bbox_ok(b) =
+  _browser_finite(nth(b, 0)) and _browser_finite(nth(b, 1))
+  and _browser_finite(nth(b, 2)) and _browser_finite(nth(b, 3))
 
 let _browser_fill_rect_cid(cid, m, x, y, w, h, color) =
   let _ = _browser_trace4("fillRect", x, y, w, h) in
   let b = _browser_bbox(m, x, y, w, h) in
-  let x0 = _browser_i(nth(b, 0)) in
-  let y0 = _browser_i(nth(b, 1)) in
-  let x1 = _browser_i(nth(b, 2)) in
-  let y1 = _browser_i(nth(b, 3)) in
-  yui_canvas_fill_rect(cid, x0, y0, x1 - x0, y1 - y0, color)
+  if not (_browser_bbox_ok(b)) then 0
+  else
+    let x0 = _browser_i(nth(b, 0)) in
+    let y0 = _browser_i(nth(b, 1)) in
+    let x1 = _browser_i(nth(b, 2)) in
+    let y1 = _browser_i(nth(b, 3)) in
+    yui_canvas_fill_rect(cid, x0, y0, x1 - x0, y1 - y0, color)
 
 let _browser_clear_rect_cid(cid, m, x, y, w, h) =
   let _ = _browser_trace4("clearRect", x, y, w, h) in
   let b = _browser_bbox(m, x, y, w, h) in
-  let x0 = _browser_i(nth(b, 0)) in
-  let y0 = _browser_i(nth(b, 1)) in
-  let x1 = _browser_i(nth(b, 2)) in
-  let y1 = _browser_i(nth(b, 3)) in
-  yui_canvas_clear_rect(cid, x0, y0, x1 - x0, y1 - y0)
+  if not (_browser_bbox_ok(b)) then 0
+  else
+    let x0 = _browser_i(nth(b, 0)) in
+    let y0 = _browser_i(nth(b, 1)) in
+    let x1 = _browser_i(nth(b, 2)) in
+    let y1 = _browser_i(nth(b, 3)) in
+    yui_canvas_clear_rect(cid, x0, y0, x1 - x0, y1 - y0)
 
 let _browser_fill_text_cid(cid, m, t, x, y, fs, color, ali, bli) =
   let _ = _browser_trace4("fillText", x, y, fs, str_len(t)) in
-  let sc = abs(nth(m, 3)) in
-  let sz = _browser_i(fs * sc) in
-  let px = _browser_i(_browser_mx(m, x, y)) in
-  let py = _browser_i(_browser_my(m, x, y)) in
-  yui_canvas_text(cid, t, px, py, (if sz < 1 then 1 else sz), color, ali, bli)
+  let px0 = _browser_mx(m, x, y) in
+  let py0 = _browser_my(m, x, y) in
+  if not (_browser_finite2(px0, py0) and _browser_finite(fs)) then 0
+  else
+    let sc = abs(nth(m, 3)) in
+    let sz = _browser_i(fs * sc) in
+    let px = _browser_i(px0) in
+    let py = _browser_i(py0) in
+    yui_canvas_text(cid, t, px, py, (if sz < 1 then 1 else sz), color, ali, bli)
 
 let _browser_measure_obj(fs, sc, t) =
   let w = _browser_i(yui_canvas_measure(t, fs) * sc) + 1 in
@@ -1458,15 +1473,17 @@ let _browser_measure_obj(fs, sc, t) =
 
 let _browser_stroke_rect_cid(cid, m, x, y, w, h, lw0, color) =
   let b = _browser_bbox(m, x, y, w, h) in
-  let x0 = _browser_i(nth(b, 0)) in
-  let y0 = _browser_i(nth(b, 1)) in
-  let x1 = _browser_i(nth(b, 2)) in
-  let y1 = _browser_i(nth(b, 3)) in
-  let lw = if lw0 < 1 then 1 else lw0 in
-  let _ = yui_canvas_fill_rect(cid, x0, y0, x1 - x0, lw, color) in
-  let _ = yui_canvas_fill_rect(cid, x0, y1 - lw, x1 - x0, lw, color) in
-  let _ = yui_canvas_fill_rect(cid, x0, y0, lw, y1 - y0, color) in
-  yui_canvas_fill_rect(cid, x1 - lw, y0, lw, y1 - y0, color)
+  if not (_browser_bbox_ok(b)) then 0
+  else
+    let x0 = _browser_i(nth(b, 0)) in
+    let y0 = _browser_i(nth(b, 1)) in
+    let x1 = _browser_i(nth(b, 2)) in
+    let y1 = _browser_i(nth(b, 3)) in
+    let lw = if lw0 < 1 then 1 else lw0 in
+    let _ = yui_canvas_fill_rect(cid, x0, y0, x1 - x0, lw, color) in
+    let _ = yui_canvas_fill_rect(cid, x0, y1 - lw, x1 - x0, lw, color) in
+    let _ = yui_canvas_fill_rect(cid, x0, y0, lw, y1 - y0, color) in
+    yui_canvas_fill_rect(cid, x1 - lw, y0, lw, y1 - y0, color)
 
 let _browser_save(o, mb, sb) =
   let s = [box_get(mb), fmap_get(nth(o, 1), "fillStyle"), fmap_get(nth(o, 1), "strokeStyle"),
@@ -1548,7 +1565,8 @@ let _browser_poly_maxy(m, pts, n, i, best) =
   if i >= n then best
   else (let y = _browser_pty(m, pts, i) in _browser_poly_maxy(m, pts, n, i + 1, if i == 0 or y > best then y else best))
 let _browser_poly_y(m, pts, n, y, maxy, cid, color) =
-  if y > maxy then 0
+  if not (_browser_finite(y) and _browser_finite(maxy)) then 0
+  else if y > maxy then 0
   else
     let xs = _browser_poly_sort(_browser_poly_pass(m, pts, n, y, 0, list_new())) in
     let _ = _browser_poly_spans(cid, xs, y, color, 0) in
@@ -1562,7 +1580,8 @@ let _browser_fill_poly(cid, m, pts, color) =
     let _ = _browser_trace4("fillPoly", n, y0, y1, 0) in
     /* A bad transform can turn one edge into an enormous scanline range;
      * cap it so a stray coordinate cannot lock the whole frame. */
-    if y1 < y0 or y1 - y0 > 20000 then 0
+    if not (_browser_finite(y0) and _browser_finite(y1)) then 0
+    else if y1 < y0 or y1 - y0 > 20000 then 0
     else _browser_poly_y(m, pts, n, y0, y1, cid, color)
 
 let _browser_stroke_pts(cid, m, pts, lw, color) =
@@ -1573,11 +1592,15 @@ let _browser_stroke_pts(cid, m, pts, lw, color) =
     else
       (let a = nth(pts, i) in
        (let b = nth(pts, i + 1) in
-        (let _ = yui_canvas_line(cid, _browser_i(_browser_mx(m, nth(a, 0), nth(a, 1))),
-           _browser_i(_browser_my(m, nth(a, 0), nth(a, 1))),
-           _browser_i(_browser_mx(m, nth(b, 0), nth(b, 1))),
-           _browser_i(_browser_my(m, nth(b, 0), nth(b, 1))), lw, color) in
-         go(i + 1)))) in
+        (let x0 = _browser_mx(m, nth(a, 0), nth(a, 1)) in
+         (let y0 = _browser_my(m, nth(a, 0), nth(a, 1)) in
+          (let x1 = _browser_mx(m, nth(b, 0), nth(b, 1)) in
+           (let y1 = _browser_my(m, nth(b, 0), nth(b, 1)) in
+            (let _ =
+               if _browser_finite2(x0, y0) and _browser_finite2(x1, y1) then
+                 yui_canvas_line(cid, _browser_i(x0), _browser_i(y0), _browser_i(x1), _browser_i(y1), lw, color)
+               else 0 in
+             go(i + 1)))))))) in
   go(0)
 
 /* Canvas.drawImage has three shapes: (img,dx,dy), (img,dx,dy,dw,dh) and the
@@ -1592,11 +1615,13 @@ let _browser_draw_image(cid, m, img, sx, sy, sw, sh, dx, dy, dw, dh) =
     (let iw = fmap_get(nth(img, 1), "$cw") in
      (let ih = fmap_get(nth(img, 1), "$ch") in
       (let b = _browser_bbox(m, dx, dy, dw, dh) in
-       (let x0 = _browser_i(nth(b, 0)) in
-        (let y0 = _browser_i(nth(b, 1)) in
-         (let x1 = _browser_i(nth(b, 2)) in
-          (let y1 = _browser_i(nth(b, 3)) in
-           yui_canvas_draw_canvas(cid, sid, sx, sy, sw, sh, x0, y0, x1 - x0, y1 - y0))))))))
+       (if not (_browser_bbox_ok(b)) then 0
+        else
+         (let x0 = _browser_i(nth(b, 0)) in
+          (let y0 = _browser_i(nth(b, 1)) in
+           (let x1 = _browser_i(nth(b, 2)) in
+            (let y1 = _browser_i(nth(b, 3)) in
+             yui_canvas_draw_canvas(cid, sid, sx, sy, sw, sh, x0, y0, x1 - x0, y1 - y0)))))))))
 
 /* Arity normalisation lives outside _browser_ctx: the stub builder is one
  * long `let ... in` chain and a few extra nested lets push the parser over
@@ -1695,9 +1720,15 @@ let _browser_ctx_path(o, cid, mb, pb, pp) =
     (let _ = _browser_trace("beginPath", 0, 0) in (let _ = box_set(pb, 0) in box_set(pp, [])))) in
   let _ = fmap_put(nth(o, 1), "closePath", fun(_) -> 0) in
   let _ = fmap_put(nth(o, 1), "moveTo", fun(x, y) ->
-    (let _ = _browser_trace("moveTo", x, y) in (let _ = box_set(pb, 0) in box_set(pp, [[x, y]])))) in
+    (let _ = _browser_trace("moveTo", x, y) in
+     if _browser_finite2(x, y) then (let _ = box_set(pb, 0) in box_set(pp, [[x, y]]))
+     else (let _ = box_set(pb, 0) in box_set(pp, [])))) in
   let _ = fmap_put(nth(o, 1), "lineTo", fun(x, y) ->
-    (let _ = _browser_trace("lineTo", x, y) in box_set(pp, append(box_get(pp), [[x, y]])))) in
+    (let _ = _browser_trace("lineTo", x, y) in
+     if not (_browser_finite2(x, y)) then 0
+     else if box_get(pb) != 0 or len(box_get(pp)) == 0 then
+       (let _ = box_set(pb, 0) in box_set(pp, [[x, y]]))
+     else box_set(pp, append(box_get(pp), [[x, y]])))) in
   let _ = fmap_put(nth(o, 1), "rect", fun(x, y, w, h) ->
     (let _ = _browser_trace4("rect", x, y, w, h) in box_set(pb, [x, y, w, h]))) in
   let _ = fmap_put(nth(o, 1), "roundRect", fun(x, y, w, h, r) ->
@@ -1706,8 +1737,10 @@ let _browser_ctx_path(o, cid, mb, pb, pp) =
     (let _ = _browser_trace4("arc", x, y, r, 0) in 0)) in
   let _ = fmap_put(nth(o, 1), "arcTo", fun(x1, y1, x2, y2, r) -> 0) in
   let _ = fmap_put(nth(o, 1), "quadraticCurveTo", fun(cx, cy, x, y) ->
-    (let _ = _browser_trace4("quadTo", cx, cy, x, y) in box_set(pp, append(box_get(pp), [[x, y]])))) in
-  let _ = fmap_put(nth(o, 1), "bezierCurveTo", fun(c1x, c1y, c2x, c2y, x, y) -> box_set(pp, append(box_get(pp), [[x, y]]))) in
+    (let _ = _browser_trace4("quadTo", cx, cy, x, y) in
+     if _browser_finite2(x, y) then box_set(pp, append(box_get(pp), [[x, y]])) else 0)) in
+  let _ = fmap_put(nth(o, 1), "bezierCurveTo", fun(c1x, c1y, c2x, c2y, x, y) ->
+    if _browser_finite2(x, y) then box_set(pp, append(box_get(pp), [[x, y]])) else 0) in
   let _ = fmap_put(nth(o, 1), "fill", fun(_) ->
     (let color = _browser_arga(_browser_color(fmap_get(nth(o, 1), "fillStyle")), fmap_get(nth(o, 1), "globalAlpha")) in
      (let p = box_get(pb) in
