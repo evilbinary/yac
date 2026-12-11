@@ -1588,3 +1588,14 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
   修复它后 `Ut` 才能继续到 `mt()`。下一步需要从 main.js 抽出
   `F/I/Qe/cd/dd`（seq/next/chunked-seq?/chunked-first/chunked-rest）
   做最小 JS 复现，而不是继续改 Pixi。
+- **重要修正（2026-12-11）**：`YAC_AUTO_AT=20` 的按键发生在菜单挂载
+  之前，后续“游戏启动卡死”的结论不适用于真实启动路径。用默认
+  `YAC_AUTO_AT=200` 重跑后：`tm` 只进入一次且**没有进入 `d<c` 循环**
+  （TMLOOP=0），`tm` 正常返回；但 `Ut` 在 `co()` 之后、`mt()` 之前
+  提前结束，仍无 `GETCTX webgl`/游戏 canvas。下一步应打印
+  `js_await(co())` 之后的 `_js_exc` 和 `UT-*` 标记，确认是异常短路还是
+  promise 语义。
+- 最小复现已排除基本 chunk/map 遍历：`build/test_tmp/chunk_min.js`、
+  `chunk_kd.js`、`map_min.js` 在 Node 和 js.exe 下都正常结束
+  （`RESULT 4 3 1,3,5` 等），不是 `ArrayChunk/ChunkedCons` 的
+  `count/nth/rest` 本身死循环。
