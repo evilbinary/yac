@@ -1017,6 +1017,10 @@ let js_parse_expr(toks, i, min, st) =
         let base =
           if js_t(js_at(toks, jn)) == "this" then [["this"], jn + 1]
           else if js_k(js_at(toks, jn)) == "id" then [["id", js_t(js_at(toks, jn))], jn + 1]
+          else if js_is(toks, jn, "(") then
+            /* `new (expr).Ctor(args)` — newer bundles parenthesize the
+             * constructor expression (e.g. `new ((0,x.default)(p).PointerEvent)`). */
+            (let r = js_parse_expr(toks, jn, 0, st) in [nth(r, 0), nth(r, 1)])
           else [js_bad(st, "expected identifier after 'new'"), jn] in
         let memb(jj, cur) =
           if js_is(toks, jj, ".") then memb(jj + 2, ["mem", cur, js_t(js_at(toks, jj + 1))])
@@ -4283,6 +4287,13 @@ let js_emit_expr(e, ctx, st) =
     else if ctag == "mem" then mcall(callee, args)
     else if ctag == "id" and nth(callee, 1) == "String" then
       if len(args) == 0 then "\"\"" else js_str_of(nth(args, 0), ctx, st)
+    else if ctag == "id" and nth(callee, 1) == "Object" then
+      /* `Object(x)` must return objects unchanged (bundler interop does
+       * `Object(n) !== n`); the bare identifier resolves to the Object
+       * constructor object, which is not callable. */
+      (let _ = box_set(st_obj(st), 1) in
+       if len(args) == 0 then "_js_obj(0)"
+       else js_cat(["_js_wrap_any(", js_emit_expr(nth(args, 0), ctx, st), ")"]))
     else if ctag == "id" and nth(callee, 1) == "Boolean" then
       (if len(args) == 0 then "_js_false" else js_cat(["_js_boolv(", js_truth(js_emit_expr(nth(args, 0), ctx, st), st), ")"]))
     else if ctag == "id" and nth(callee, 1) == "Symbol" then

@@ -1886,3 +1886,26 @@ YAC_CANVAS_SHOT=build/test_tmp/m244_canvas.bmp \
   只派发一个按键（队列逐帧排空），真实 `ArrowDown` 的 down/up 均稳定。
   这条路径同时防住 `_js_exc` 残留：派发前清异常，事件为 0 时不派发。
   `YAC_KEY_AT` + `YAC_KEY_CODE` 可在无头环境回归原生按键队列。
+
+## 2026-12-12：切换到新版 main.js（React 19 构建）
+
+把 `http://47.104.104.232/dist/js/main.js`（2.02MB，含真实
+`menu-overlay` 的 `onClick/onMouseOver`）替换到仓库根目录，旧版
+（10 月 9 日）保留在 `build/test_tmp/main_old_oct9.js`。新版需要的
+通用修复：
+
+- **`new ((expr).Ctor)(...)`**：新版 @base-ui 用括号表达式做构造器，
+  `pkg/lang/js.yac` 的 `new` 解析现在接受 `(` 开头的 base。
+- **`Object(x)` 调用语义**：裸 `Object` 被翻成不可调用的
+  `_js_Object0`，`Object(n) !== n` 让 React 19 的
+  `_interopRequireWildcard` 只复制 `default`，`createContext`/
+  `forwardRef` 全部丢失。现在 `Object(x)` 直接 `_js_wrap_any(x)`，
+  `Object(obj) === obj`。
+- **`$jscomp.getGlobal`**：要求 `window.Math == Math`。`_js_tagobj`
+  改为按 tag 单例，并在 `window` 上暴露 `Math/JSON/Reflect/Atomics`。
+- **鼠标菜单双触发**：新版菜单有 React `onClick`；桥接层检测
+  `__reactProps$...` 上的 `onClick`，有则只派发 click，不再叠加
+  `ArrowDown+Enter` 模拟。
+- 新版渲染仍走 CanvasRenderer；`_browser_sync_pixi` 把
+  `renderer.canvasContext.rootContext/activeContext` 的画布合成回
+  attached view canvas 再 present，修复真实窗口黑屏。

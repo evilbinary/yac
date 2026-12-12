@@ -1601,9 +1601,19 @@ let _js_obj_tostr(o) =
   else if o == _js_true or o == _js_false then "[object Boolean]"
   else if kind(o) == 0 or kind(o) == 7 then "[object Number]"
   else "[object Object]"
+/* One object per tag: `$jscomp.getGlobal` (and ordinary identity checks)
+ * require `window.Math == Math`; a fresh object per call can never satisfy
+ * that. Cache the tag objects so globals are singletons. */
+let _js_tagobjs = box_new()
+let _ = box_set(_js_tagobjs, fmap_new(0))
 let _js_tagobj(t) =
-  let o = _js_obj(0) in
-  let _ = fmap_put(nth(o, 1), "@@toStringTag", t) in o
+  let m = box_get(_js_tagobjs) in
+  let o = fmap_get(m, t) in
+  if o != 0 then o
+  else
+    (let o = _js_obj(0) in
+     (let _ = fmap_put(nth(o, 1), "@@toStringTag", t) in
+      (let _ = fmap_put(m, t, o) in o)))
 let _js_date_new(x) =
   let o = _js_tagobj("Date") in
   let _ = fmap_put(nth(o, 1), "$date", x) in o
