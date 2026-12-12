@@ -34,6 +34,93 @@ static char g_click[YUI_LAYER_ID_MAX];
 static int g_have_click;
 static int g_auto_left = -1;
 
+/* Native key queue: the yui key listener runs before layer/focus handling.
+ * Browser apps read keys through DOM listeners, so the bridge polls this
+ * queue and dispatches DOM keydown/keyup. A single last-key global loses
+ * events when a frame runs slower than typing. */
+#define YAC_KEYQ 256
+static int g_keyq_code[YAC_KEYQ];
+static int g_keyq_type[YAC_KEYQ];
+static int g_keyq_head, g_keyq_tail;
+static int g_key_last_code, g_key_last_type;
+
+static void yac_on_key(const KeyEvent* ev) {
+    int next;
+    if (!ev || (ev->type != KEY_EVENT_DOWN && ev->type != KEY_EVENT_UP)) return;
+    /* SDL repeats a held key every frame; the DOM app treats each keydown as
+     * a fresh transition, so repeats would start/navigate repeatedly. */
+    if (ev->type == KEY_EVENT_DOWN && ev->data.key.repeat) return;
+    next = (g_keyq_tail + 1) % YAC_KEYQ;
+    if (next == g_keyq_head) return; /* drop on overflow, keep the loop alive */
+    g_keyq_code[g_keyq_tail] = ev->data.key.key_code;
+    g_keyq_type[g_keyq_tail] = (int)ev->type;
+    g_keyq_tail = next;
+}
+
+/* Deepest layer under (x,y), front-most child first. The DOM bridge ids
+ * every attached node, so this is the node the mouse actually hit. */
+static Layer* yac_layer_at(Layer* l, int x, int y) {
+    int i;
+    if (!l || !l->visible) return NULL;
+    if (x < l->rect.x || y < l->rect.y ||
+        x >= l->rect.x + l->rect.w || y >= l->rect.y + l->rect.h) return NULL;
+    for (i = l->child_count - 1; i >= 0; i--) {
+        Layer* h = yac_layer_at(l->children[i], x, y);
+        if (h) return h;
+    }
+    if (l->sub) {
+        Layer* h = yac_layer_at(l->sub, x, y);
+        if (h) return h;
+    }
+    return l;
+}
+
+/* YUI's named "yac_click" event is registered but never invoked by the
+ * backend, so real mouse clicks never reached the bridge. A global pointer
+ * listener plus a root hit-test is independent of component click handlers. */
+static void yac_on_pointer(const PointerEvent* ev) {
+    Layer *root, *hit;
+    if (!ev) return;
+    if (getenv("YAC_DEBUG_CLICK") && ev->device == POINTER_DEVICE_MOUSE &&
+        (ev->phase == POINTER_DOWN || ev->phase == POINTER_UP)) {
+        fprintf(stderr, "PTR phase=%d %d,%d button=%d\n", (int)ev->phase,
+                ev->x, ev->y, ev->button);
+    }
+    if (ev->phase != POINTER_UP || ev->button != SDL_BUTTON_LEFT) return;
+    root = yui_get_root();
+    hit = yac_layer_at(root, ev->x, ev->y);
+    if (getenv("YAC_DEBUG_CLICK")) {
+        fprintf(stderr, "PTR up %d,%d root=%p hit=%p id=%s\n", ev->x, ev->y,
+                (void*)root, (void*)hit, hit ? hit->id : "-");
+    }
+    while (hit && hit->id[0] == '\0') hit = hit->parent;
+    if (!hit) return;
+    if (getenv("YAC_DEBUG_CLICK")) {
+        fprintf(stderr, "PTR click id=%s\n", hit->id);
+    }
+    strncpy(g_click, hit->id, sizeof(g_click) - 1);
+    g_click[sizeof(g_click) - 1] = '\0';
+    g_have_click = 1;
+}
+
+int yui_yac_key_poll(void) { return g_keyq_head != g_keyq_tail; }
+int yui_yac_key_pop(void) {
+    if (g_keyq_head == g_keyq_tail) return 0;
+    g_key_last_code = g_keyq_code[g_keyq_head];
+    g_key_last_type = g_keyq_type[g_keyq_head];
+    g_keyq_head = (g_keyq_head + 1) % YAC_KEYQ;
+    return g_key_last_code;
+}
+int yui_yac_key_pop_type(void) { return g_key_last_type; }
+/* CI: enqueue the same record the yui key listener produces. */
+void yui_yac_key_set(int code, int type) {
+    int next = (g_keyq_tail + 1) % YAC_KEYQ;
+    if (next == g_keyq_head) return;
+    g_keyq_code[g_keyq_tail] = code;
+    g_keyq_type[g_keyq_tail] = type;
+    g_keyq_tail = next;
+}
+
 static void* yac_on_click(void* data) {
     Layer* layer = (Layer*)data;
     if (!layer || layer->id[0] == '\0') {
@@ -61,6 +148,11 @@ int yui_yac_init(const char* json_path, const char* assets_dir) {
     af = getenv("YUI_AUTO_FRAMES");
     g_auto_left = (af && af[0]) ? atoi(af) : -1;
     register_event_handler("yac_click", yac_on_click);
+    register_pointer_event_listener(yac_on_pointer);
+    register_key_event_listener(yac_on_key);
+    if (getenv("YAC_DEBUG_CLICK")) {
+        fprintf(stderr, "YUI input hooks registered\n");
+    }
     if (assets && assets[0] == '\0') {
         assets = NULL;
     }
@@ -597,6 +689,13 @@ int yui_yac_click_is(const char* id) {
     g_have_click = 0;
     g_click[0] = '\0';
     return 1;
+}
+
+void yui_yac_click_set(const char* id) {
+    if (!id) return;
+    strncpy(g_click, id, sizeof(g_click) - 1);
+    g_click[sizeof(g_click) - 1] = '\0';
+    g_have_click = 1;
 }
 
 void yui_yac_shutdown(void) {

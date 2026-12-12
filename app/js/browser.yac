@@ -25,8 +25,8 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_urlC, _js_st_cib, js_browser_stub, js_browser_boot,
   js_browser_canvas
 import data.fmap { fmap_new, fmap_get, fmap_put }
-import fs.io { write_file }
-import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_image, yui_canvas_size, yui_canvas_set_draw, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_screenshot, yui_window_size, yui_update }
+import fs.io { write_file, exists }
+import gui.yui { yui_bridge_open, yui_bridge_open_default, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_image, yui_canvas_size, yui_canvas_set_draw, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_click_is, yui_click_set, yui_key_poll, yui_key_set, yui_key_pop, yui_key_pop_type, yui_screenshot, yui_window_size, yui_update }
 import os.env { get as env_get }
 import text.str { trim, find }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
@@ -484,18 +484,30 @@ let _dom_ok(_) = box_get(_dom_lib) != 0
  * fonts into app/. */
 let _dom_assets(_) =
   let v = env_get("YUI_ASSETS") in
-  if v == 0 then "" else v
+  if v != 0 then v
+  else if exists("../yui/app/assets") then "../yui/app/assets"
+  else if exists("../../yui/app/assets") then "../../yui/app/assets"
+  else if exists("../../../yui/app/assets") then "../../../yui/app/assets"
+  else ""
+
+let _dom_json(_) =
+  let v = env_get("YAC_APP_JSON") in
+  if v != 0 then v
+  else if exists("app/js/yac-app.json") then "app/js/yac-app.json"
+  else if exists("../../app/js/yac-app.json") then "../../app/js/yac-app.json"
+  else if exists("../app/js/yac-app.json") then "../app/js/yac-app.json"
+  else "app/js/yac-app.json"
 
 let _dom_ensure(_) =
   if box_get(_dom_tried) != 0 then box_get(_dom_root)
   else
     let _ = box_set(_dom_tried, 1) in
-    let lib = yui_bridge_open("app/native/libyui_yac.so") in
+    let lib = yui_bridge_open_default(0) in
     let _ = box_set(_dom_lib, lib) in
-    let _ = if lib == 0 then print("yui: dlopen app/native/libyui_yac.so failed (build: make -C app so)") else 0 in
+    let _ = if lib == 0 then print("yui: dlopen libyui_yac.so failed (build: make -C app so)") else 0 in
     if lib == 0 then 0
     else
-      let r = yui_bridge_boot("app/js/yac-app.json", _dom_assets(0)) in
+      let r = yui_bridge_boot(_dom_json(0), _dom_assets(0)) in
       let _ = if r != 0 then print(str_cat("yui: boot failed rc=", int_to_str(r))) else 0 in
       let _ = box_set(_dom_root, r) in
       r
@@ -2016,6 +2028,21 @@ let _browser_image_path(src) =
   else if n2 >= 2 and str_slice(s, 1, 1) == ":" then s
   else str_cat(root, str_cat("/", s))
 
+/* Load an image, trying the cwd-relative path first. Launching the exe from
+ * build/ or Explorer leaves the repo root a few directories up; the parent
+ * spellings keep game textures working there too. */
+let _browser_image_try(path) =
+  let id = yui_canvas_image(0, path, 0, 0, 0, 0) in
+  if id > 0 then id
+  else
+    (let p2 = str_cat("../../", path) in
+     (let id2 = yui_canvas_image(0, p2, 0, 0, 0, 0) in
+      (if id2 > 0 then id2
+       else (let p3 = str_cat("../", path) in
+             (let id3 = yui_canvas_image(0, p3, 0, 0, 0, 0) in
+              (if id3 > 0 then id3
+               else yui_canvas_image(0, str_cat("../../../", path), 0, 0, 0, 0)))))))
+
 let _browser_image_load(o, src) =
   /* Pixi probes AVIF/WebP support with data: URIs. They are not game assets;
    * keep the placeholder without reporting a missing file. */
@@ -2023,7 +2050,7 @@ let _browser_image_load(o, src) =
     (let _ = fmap_put(nth(o, 1), "complete", true) in 1)
   else
     let path = _browser_image_path(src) in
-    let id = yui_canvas_image(0, path, 0, 0, 0, 0) in
+    let id = _browser_image_try(path) in
     if id <= 0 then
       (let _ = fmap_put(nth(o, 1), "complete", false) in
        (let _ = print(str_cat("image: cannot load ", path)) in 0))
@@ -2151,6 +2178,61 @@ let _browser_key_event(t, code, key, kc) =
   let _ = fmap_put(nth(o, 1), "stopPropagation", _js_st_noop) in
   o
 
+/* SDL key codes -> DOM KeyboardEvent.code/key/keyCode. The app matches
+ * `event.code` (ArrowDown, Enter, Space, KeyZ...), so real hardware keys must
+ * be translated rather than forwarded as raw SDL values. */
+let _browser_sdl_left(_) = 1073741904
+let _browser_sdl_right(_) = 1073741903
+let _browser_sdl_up(_) = 1073741905
+let _browser_sdl_down(_) = 1073741906
+let _browser_key_dom_code(kc) =
+  if kc == 13 then "Enter"
+  else if kc == 27 then "Escape"
+  else if kc == 32 then "Space"
+  else if kc == 8 then "Backspace"
+  else if kc == 9 then "Tab"
+  else if kc == 46 or kc == 127 then "Delete"
+  else if kc >= 97 and kc <= 122 then str_cat("Key", str_chr(kc - 32))
+  else if kc >= 65 and kc <= 90 then str_cat("Key", str_chr(kc))
+  else if kc >= 48 and kc <= 57 then str_cat("Digit", str_chr(kc))
+  else if kc == 1073741904 then "ArrowLeft"
+  else if kc == 1073741906 then "ArrowUp"
+  else if kc == 1073741903 then "ArrowRight"
+  else if kc == 1073741905 then "ArrowDown"
+  else if kc == 1073741898 then "Home"
+  else if kc == 1073741901 then "End"
+  else if kc == 1073741899 then "PageUp"
+  else if kc == 1073741900 then "PageDown"
+  else "Unidentified"
+
+let _browser_key_dom_name(kc) =
+  if kc == 13 then "Enter"
+  else if kc == 27 then "Escape"
+  else if kc == 32 then " "
+  else if kc == 8 then "Backspace"
+  else if kc == 9 then "Tab"
+  else if kc >= 97 and kc <= 122 then str_chr(kc - 32)
+  else if kc >= 65 and kc <= 90 then str_chr(kc)
+  else if kc >= 48 and kc <= 57 then str_chr(kc)
+  else if kc == 1073741904 then "ArrowLeft"
+  else if kc == 1073741906 then "ArrowUp"
+  else if kc == 1073741903 then "ArrowRight"
+  else if kc == 1073741905 then "ArrowDown"
+  else "Unidentified"
+
+let _browser_key_dom_num(kc) =
+  if kc == 13 then 13
+  else if kc == 27 then 27
+  else if kc == 32 then 32
+  else if kc == 8 then 8
+  else if kc == 9 then 9
+  else if kc == 1073741904 then 37
+  else if kc == 1073741906 then 38
+  else if kc == 1073741903 then 39
+  else if kc == 1073741905 then 40
+  else if kc >= 97 and kc <= 122 then kc - 32
+  else kc
+
 let _browser_dispatch(t, ev) =
   let xs = fmap_get(box_get(_browser_ev), t) in
   let n = if xs == 0 then 0 else len(xs) in
@@ -2160,6 +2242,177 @@ let _browser_dispatch(t, ev) =
     else (let f = nth(xs, i) in (let _ = if kind(f) == 6 then f(ev) else 0 in rec(i + 1))) in
   let _ = rec(0) in
   if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("EVDONE ", t)) else 0
+
+/* Hardware keyboard: the native yui key listener queues SDL key records.
+ * Poll them and dispatch DOM keydown/keyup with translated code/key/keyCode,
+ * so real typing reaches both the app's window handlers and React. */
+let _browser_poll_keys(_) =
+  if yui_key_poll(0) == 1 then
+    (let kc = yui_key_pop(0) in
+     (let ty = yui_key_pop_type(0) in
+      (let t = if ty == 1 then "keyup" else "keydown" in
+       (let _ = if env_get("YAC_DEBUG_DOM") != 0 then
+          print(str_cat("KEYDOM ", str_cat(_browser_key_dom_code(kc), str_cat(" ", t)))) else 0 in
+       (let _ = box_set(_js_excbox, 0) in
+        (let ev = _browser_key_event(t,
+           _browser_key_dom_code(kc), _browser_key_dom_name(kc), _browser_key_dom_num(kc)) in
+         (if ev != 0 then _browser_dispatch(t, ev) else 0)))))))
+  else 0
+
+/* Mouse bridge: the yui layer callback records the clicked layer id. Poll it
+ * once per frame and dispatch a DOM click on the node with that id; React's
+ * delegated listener on the root then runs the component's onClick. There was
+ * no polling at all before, so keyboard worked but the mouse never did. */
+let _browser_click_event(node) =
+  let ne = ["$o", fmap_new(0)] in
+  let _ = fmap_put(nth(ne, 1), "type", "click") in
+  let _ = fmap_put(nth(ne, 1), "target", node) in
+  let _ = fmap_put(nth(ne, 1), "srcElement", node) in
+  let _ = fmap_put(nth(ne, 1), "button", 0) in
+  let _ = fmap_put(nth(ne, 1), "buttons", 0) in
+  let _ = fmap_put(nth(ne, 1), "clientX", 0) in
+  let _ = fmap_put(nth(ne, 1), "clientY", 0) in
+  let _ = fmap_put(nth(ne, 1), "isTrusted", true) in
+  let _ = fmap_put(nth(ne, 1), "preventDefault", _js_st_noop) in
+  let _ = fmap_put(nth(ne, 1), "stopPropagation", _js_st_noop) in
+  let o = ["$o", fmap_new(0)] in
+  let _ = fmap_put(nth(o, 1), "type", "click") in
+  let _ = fmap_put(nth(o, 1), "target", node) in
+  let _ = fmap_put(nth(o, 1), "srcElement", node) in
+  let _ = fmap_put(nth(o, 1), "currentTarget", node) in
+  let _ = fmap_put(nth(o, 1), "nativeEvent", ne) in
+  let _ = fmap_put(nth(o, 1), "view", box_get(_js_st_win0)) in
+  let _ = fmap_put(nth(o, 1), "bubbles", true) in
+  let _ = fmap_put(nth(o, 1), "cancelable", true) in
+  let _ = fmap_put(nth(o, 1), "defaultPrevented", false) in
+  let _ = fmap_put(nth(o, 1), "eventPhase", 2) in
+  let _ = fmap_put(nth(o, 1), "isTrusted", true) in
+  let _ = fmap_put(nth(o, 1), "timeStamp", 0) in
+  let _ = fmap_put(nth(o, 1), "detail", 1) in
+  let _ = fmap_put(nth(o, 1), "button", 0) in
+  let _ = fmap_put(nth(o, 1), "buttons", 0) in
+  let _ = fmap_put(nth(o, 1), "clientX", 0) in
+  let _ = fmap_put(nth(o, 1), "clientY", 0) in
+  let _ = fmap_put(nth(o, 1), "pageX", 0) in
+  let _ = fmap_put(nth(o, 1), "pageY", 0) in
+  let _ = fmap_put(nth(o, 1), "screenX", 0) in
+  let _ = fmap_put(nth(o, 1), "screenY", 0) in
+  let _ = fmap_put(nth(o, 1), "ctrlKey", false) in
+  let _ = fmap_put(nth(o, 1), "shiftKey", false) in
+  let _ = fmap_put(nth(o, 1), "altKey", false) in
+  let _ = fmap_put(nth(o, 1), "metaKey", false) in
+  let _ = fmap_put(nth(o, 1), "relatedTarget", 0) in
+  let _ = fmap_put(nth(o, 1), "preventDefault", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "stopPropagation", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "isDefaultPrevented", fun(_) -> false) in
+  let _ = fmap_put(nth(o, 1), "isPropagationStopped", fun(_) -> false) in
+  let _ = fmap_put(nth(o, 1), "persist", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "getModifierState", fun(_) -> false) in
+  o
+
+/* Mouse menu fallback: the DOM app is keyboard-driven (no onClick props), so
+ * a click on a row is translated to ArrowDown*index + Enter. Rows are
+ * detected by the conventional "menu-item" class, which the shared menu
+ * component emits for every screen. Set YAC_MOUSE_MENU=0 to disable. */
+let _browser_str_has(s, sub) =
+  let n = str_len(s) in
+  let m = str_len(sub) in
+  if m == 0 or m > n then false
+  else
+    (let rec(i) =
+       if i + m > n then false
+       else if str_slice(s, i, m) == sub then true
+       else rec(i + 1) in
+     rec(0))
+
+let _browser_node_class(n) =
+  if n == 0 or kind(n) != 2 then "" else _dom_strval(fmap_get(nth(n, 1), "class"))
+
+let _browser_menu_row(n, d) =
+  if n == 0 or kind(n) != 2 or d > 4 then 0
+  else if _browser_str_has(_browser_node_class(n), "menu-item") then n
+  else _browser_menu_row(fmap_get(nth(n, 1), "$parent"), d + 1)
+
+let _browser_row_index(row) =
+  let p = if row == 0 then 0 else fmap_get(nth(row, 1), "$parent") in
+  if p == 0 then 0 - 1
+  else
+    (let ks = fmap_get(nth(p, 1), "$kids") in
+     (let n = if ks == 0 then 0 else len(ks) in
+      (let go(i, idx, rowi, cnt) =
+         if i >= n then (if cnt < 2 then 0 - 1 else rowi)
+         else
+           (let c = nth(ks, i) in
+            (if _browser_str_has(_browser_node_class(c), "menu-item") then
+               (if c == row then go(i + 1, idx, idx, cnt + 1)
+                else go(i + 1, idx + 1, rowi, cnt + 1))
+             else go(i + 1, idx, rowi, cnt))) in
+       go(0, 0, 0 - 1, 0))))
+
+let _browser_tap_key(kc) =
+  (let _ = box_set(_js_excbox, 0) in
+   (let ev = _browser_key_event("keydown",
+      _browser_key_dom_code(kc), _browser_key_dom_name(kc), _browser_key_dom_num(kc)) in
+    (let _ = if ev != 0 then _browser_dispatch("keydown", ev) else 0 in
+     (let ev2 = _browser_key_event("keyup",
+        _browser_key_dom_code(kc), _browser_key_dom_name(kc), _browser_key_dom_num(kc)) in
+      if ev2 != 0 then _browser_dispatch("keyup", ev2) else 0))))
+
+let _browser_menu_pick(idx) =
+  let go(i) =
+    if i >= idx then _browser_tap_key(13)
+    else (let _ = _browser_tap_key(1073741905) in go(i + 1)) in
+  go(0)
+
+let _browser_click_walk(n) =
+  if n == 0 or kind(n) != 2 then 0
+  else
+    (let f = nth(n, 1) in
+     (let id = fmap_get(f, "$id") in
+      (let hit = if kind(id) == 3 and id != "" and yui_click_is(id) == 1 then 1 else 0 in
+       (let _ = if hit != 0 then
+          (let _ = box_set(_js_excbox, 0) in
+           (let ev = _browser_click_event(n) in
+            (let _ = if ev != 0 then _browser_dispatch("click", ev) else 0 in
+             (let row = _browser_menu_row(n, 0) in
+              (let idx = if row == 0 then 0 - 1 else _browser_row_index(row) in
+               (if idx >= 0 and env_get("YAC_MOUSE_MENU") != "0" then _browser_menu_pick(idx) else 0))))))
+        else 0 in
+        (let ks = fmap_get(f, "$kids") in
+         (let nk = if ks == 0 then 0 else len(ks) in
+          (let go(i) =
+             if i >= nk then 0
+             else (let _ = _browser_click_walk(nth(ks, i)) in go(i + 1)) in
+           go(0))))))))
+
+let _browser_poll_click(_) =
+  if _dom_ok(0) then _browser_click_walk(_dom_document(0)) else 0
+
+/* CI: seed a click on the node whose text matches YAC_CLICK_TEXT, using the
+ * same native state the layer callback writes. */
+let _browser_find_text(n, s) =
+  if n == 0 or kind(n) != 2 then 0
+  else
+    (let f = nth(n, 1) in
+     (let t = fmap_get(f, "$text") in
+      (let hit = if kind(t) == 3 and t == s then n else 0 in
+       (if hit != 0 then hit
+        else
+          (let ks = fmap_get(f, "$kids") in
+           (let nk = if ks == 0 then 0 else len(ks) in
+            (let go(i) =
+               if i >= nk then 0
+               else (let r = _browser_find_text(nth(ks, i), s) in if r != 0 then r else go(i + 1)) in
+             go(0))))))))
+
+let _browser_click_text(s) =
+  let n = _browser_find_text(_dom_document(0), s) in
+  if n == 0 then 0
+  else
+    (let f = nth(n, 1) in
+     (let p = if fmap_get(f, "$tag") == "#text" then fmap_get(f, "$parent") else n in
+      (let id = if p == 0 then 0 else fmap_get(nth(p, 1), "$id") in
+       (if kind(id) == 3 then yui_click_set(id) else 0))))
 
 let _browser_raf(cb) = (let _ = list_push(box_get(_browser_rafq), cb) in 0)
 
@@ -2380,6 +2633,16 @@ let _browser_frame(_) =
   let _ = _js_st_run_msgs(0) in
   let _ = _js_st_run_timers(0) in
   let _ = _browser_run_raf(0) in
+  /* Mouse: dispatch any layer click recorded by the previous native tick.
+   * YAC_CLICK_TEXT is a deterministic CI substitute for a real mouse. */
+  let ck = _browser_env_int("YAC_CLICK_AT", 0 - 1) in
+  let ckt = env_get("YAC_CLICK_TEXT") in
+  let _ = if ck >= 0 and fn0 == ck and ckt != 0 then _browser_click_text(ckt) else 0 in
+  let _ = _browser_poll_click(0) in
+  let kk = _browser_env_int("YAC_KEY_AT", 0 - 1) in
+  let kc = _browser_env_int("YAC_KEY_CODE", 0) in
+  let _ = if kk >= 0 and fn0 == kk and kc != 0 then yui_key_set(kc, 0) else 0 in
+  let _ = _browser_poll_keys(0) in
   /* Headless automation: dispatch one keydown after the app has mounted.
    * Generic (any event.code); used by CI to open the main menu / start a game. */
   let an = env_get("YAC_AUTO_N") in

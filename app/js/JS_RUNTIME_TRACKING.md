@@ -1845,3 +1845,44 @@ YAC_AUTO_PRE=ArrowDown YAC_AUTO_N=3 YAC_SHOT_AT=300 \
 YAC_CANVAS_SHOT=build/test_tmp/m244_canvas.bmp \
 ./build/test_tmp/main_gen244.exe
 ```
+
+## 2026-12-12：真实鼠标 / 键盘输入接入
+
+### B 类：原生事件从未进入 DOM
+
+- **鼠标**：`yui_yac.c` 里注册的 `"yac_click"` 命名事件在 yui 中
+  **只注册、从未被触发**，所以真实鼠标点击永远到不了 DOM/React。
+  改为 `register_pointer_event_listener(yac_on_pointer)`：在
+  `POINTER_UP`（左键）时从 `yui_get_root()` 递归 hit-test，取最深的
+  非空 layer id（找不到就向父层回溯），写入 `g_click`。浏览器侧每帧
+  `yui_click_is(id)` → 对应 DOM 节点 → 派发带
+  `target/nativeEvent/button` 的 `click`，React 的委托监听器即可执行
+  `onClick`。
+- **键盘**：SDL 后端本来就调用 `handle_key_event`，但浏览器从未读取。
+  现在在 `libyui_yac.so` 里用 `register_key_event_listener` 写入
+  `yui_yac_key_set/poll/pop` 队列（不再只保留最后一个 key），浏览器
+  每帧取队列并映射 SDL keycode → DOM `code/key/keyCode`
+  （`ArrowDown`、`Enter`、`Space`、`KeyZ`…）后派发
+  `keydown`/`keyup`。同时：
+  - 过滤 SDL 长按 repeat，避免菜单/游戏重复触发；
+  - 修正 `SDLK_UP=1073741906`、`SDLK_DOWN=1073741905` 的映射（之前反了）。
+- **CI 钩子**：`YAC_CLICK_AT`+`YAC_CLICK_TEXT`（模拟原生点击状态）、
+  `YAC_KEY_AT`+`YAC_KEY_CODE`（写入同一按键队列），
+  `YAC_DEBUG_DOM=1` 打印 `EVDISP click`/`KEYDOM <code> <down|up>`。
+- **直接启动路径**：`yui_lib_default` 依次尝试
+  `app/native`、`../../app/native`、`../app/native`、`native`、
+  `../native`、裸文件名（支持 `YAC_YUI_LIB` 覆盖）；`yac-app.json`
+  和游戏图片同样有父目录回退。从 `build/test_tmp` 启动不再报
+  `symbol missing in libyui_yac.so`。
+- **菜单鼠标**：该游戏的 DOM 菜单是纯键盘设计（没有 React `onClick`），
+  单纯派发 click 不会选中。桥接层在点击命中 class 含 `menu-item` 的行时，
+  按该行在同级菜单项中的序号换算成 `ArrowDown × index + Enter`
+  （同时派发 click 供普通组件使用）。`YAC_MOUSE_MENU=0` 可关闭这个
+  回退。无鼠标环境下用 `YAC_CLICK_AT` + `YAC_CLICK_TEXT` 回归同一条路径。
+- **按键轮询的局部递归闭包（2026-12-12，A 类代码生成）**：真实按键
+  进入 `_browser_poll_keys` 后在 `go` 里 SIGSEGV（`r13=0`，读
+  `0x20(%r13)`）；自动按键直接派发则正常。原因是该局部递归闭包在深层
+  嵌套下被错误生成（首个参数被当成对象解引用）。改为顶层函数、每帧
+  只派发一个按键（队列逐帧排空），真实 `ArrowDown` 的 down/up 均稳定。
+  这条路径同时防住 `_js_exc` 残留：派发前清异常，事件为 0 时不派发。
+  `YAC_KEY_AT` + `YAC_KEY_CODE` 可在无头环境回归原生按键队列。

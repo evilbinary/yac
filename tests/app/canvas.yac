@@ -6,7 +6,7 @@
 import js.browser { js_browser_canvas }
 import lang.jsrt { _js_get, _js_set }
 import lang.jsabi { _js_apply }
-import gui.yui { yui_canvas_snapshot, yui_canvas_pixel, yui_canvas_image, yui_canvas_draw_canvas }
+import gui.yui { yui_canvas_snapshot, yui_canvas_pixel, yui_canvas_image, yui_canvas_draw_canvas, yui_click_set, yui_click_is }
 import fs.io { exists }
 import data.fmap { fmap_new }
 
@@ -91,6 +91,10 @@ let symok(i) =
   else if lh == 0 or ccall("GetProcAddress", lh, nth(syms, i)) == 0 then 0
   else symok(i + 1)
 
+/* The mouse bridge consumes one layer click: seed and poll twice. */
+let _ = yui_click_set("nclick")
+let clickok = yui_click_is("nclick") == 1 and yui_click_is("nclick") == 0
+
 /* text and measurement */
 let _ = _js_set(ctx, "font", "12px sans-serif")
 let _ = _js_set(ctx, "fillStyle", "#000000")
@@ -116,4 +120,5 @@ let ok = ctx != 0 and mw > 0 and cid != 0 and exists(p)
          and band(pxt, 65280) != 0 and band(pxt, 16711680) == 0
          and band(bshr(pxb, 24), 255) == 255
          and symok(0) == 1
+         and clickok
 if ok then 42 else 0
