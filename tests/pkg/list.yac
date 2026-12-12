@@ -1,22 +1,29 @@
 import data.list
 
-/* A cons chain may end in a list buffer. len/nth used to read the buffer's
- * raw length field as a cons car (length 3 became the value 3), which crashed
- * kind/identity checks in the browser listener table. */
+/* A cons chain may end in a list buffer. `nth` used to read the buffer's raw
+ * length field as a cons car here, so nth(mx, 1) returned the bare value 3
+ * and the first comparison below dereferenced it as a pointer (SIGSEGV).
+ * The nth calls are eagerly bound and checked before the len gate so the old
+ * bug hits the crash path, not just a wrong count. */
 let mb = list_new()
 let _ = list_push(mb, 10)
 let _ = list_push(mb, 20)
 let _ = list_push(mb, 30)
 let mx = cons(0, mb)
 let mx2 = cons(-1, cons(0, mb))
+let n0 = nth(mx, 0)
+let n1 = nth(mx, 1)
+let n2 = nth(mx, 2)
+let n3 = nth(mx, 3)
+let n4 = nth(mx2, 4)
 
-if len(mx) == 4 then
-  if nth(mx, 0) == 0 then
-    if nth(mx, 1) == 10 then
-      if nth(mx, 2) == 20 then
-        if nth(mx, 3) == 30 then
-          if len(mx2) == 5 then
-            if nth(mx2, 4) == 30 then
+if n0 == 0 then
+  if n1 == 10 then
+    if n2 == 20 then
+      if n3 == 30 then
+        if n4 == 30 then
+          if len(mx) == 4 then
+            if len(mx2) == 5 then
               if last([1, 2, 3]) == 3 then
                 if contains([1, 2, 3], 2) then
                   if contains([1, 2, 3], 9) == false then
