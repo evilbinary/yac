@@ -1977,7 +1977,7 @@ SIGSEGV。gdb 停在 `_browser_list_del` 的本地递归里，比较操作的操
 - 复现/回归：`build/test_tmp/mixprobe3b.exe` 输出
   `len=4`、`i=1..3 kind=3`、`len2=5`，EXIT=0。
 - `make test-pkg CASE=list` PASS。
-- 新版 `main.js` 构建：`build/test_tmp/main_tetris_new10.exe`（见下一节
+- 新版 `main.js` 构建：`build/test_tmp/main_tetris_new14.exe`（见下一节
   的运行/截图结果）。
 
 ### C 类：帧循环与 CanvasRenderer 呈现（2026-12-13）
