@@ -2021,3 +2021,16 @@ SIGSEGV。gdb 停在 `_browser_list_del` 的本地递归里，比较操作的操
   菜单 YUI 截图都正确；这是 YUI 后端的窗口层叠/呈现问题，不是新版
   main.js 的语义/渲染回归。真实原生鼠标/键盘事件桥接仍按
   `YAC_CLICK_AT`/`YAC_KEY_AT` 同一路径工作。
+
+### 自动化回归用例
+
+- `tests/pkg/list.yac`：cons→listbuf 混合列表的 `len`/`nth`（旧的
+  “length=3 当元素”崩溃路径）。
+- `tests/pkg/lang_js_switch.yac`：`hasOwnProperty.call` 的 this 重绑定、
+  `Object.getPrototypeOf({})` / `Object.create(null)`。
+- `tests/app/browser_events.yac`：监听表 add/remove 多轮后的
+  cons/listbuf 混合崩溃、去重与计数。
+- `tests/app/canvas_sync.yac`：`activeContext` 优先合成，以及
+  `rootContext` 回退；用像素断言两条路径都拷到 attached view。
+- `tests/compiler/cases/tco.yac`（已有）：顶层自尾调用 10 万次，
+  覆盖 `_browser_frame_loop` 使用的 TCO 形态。

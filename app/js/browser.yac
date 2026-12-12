@@ -23,7 +23,7 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_false, _js_st_empty, _js_st_id, _js_st_spin,
   _js_st_raf, _js_st_caf, _js_st_timeout, _js_st_clear_timeout, _js_st_canvasC, _js_st_ctx2dC, _js_st_imageC,
   _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_urlC, _js_st_cib, js_browser_stub, js_browser_boot,
-  js_browser_canvas
+  js_browser_canvas, js_browser_listener_count, js_browser_sync_pixi
 import data.fmap { fmap_new, fmap_get, fmap_put }
 import fs.io { write_file, exists }
 import gui.yui { yui_bridge_open, yui_bridge_open_default, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_image, yui_canvas_size, yui_canvas_set_draw, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_click_is, yui_click_set, yui_key_poll, yui_key_set, yui_key_pop, yui_key_pop_type, yui_screenshot, yui_window_size, yui_update }
@@ -2193,6 +2193,9 @@ let _browser_unlisten(t, cb) =
   let _ = _browser_dbg_ls(str_cat("EVREM ", t), xs) in
   fmap_put(m, t, _browser_list_del(xs, cb))
 
+/* Test hook: number of live listeners for one event type. */
+let js_browser_listener_count(t) = len(fmap_get(box_get(_browser_ev), t))
+
 let _browser_key_code_of(k) =
   if k == "Enter" then 13
   else if k == "Escape" then 27
@@ -2545,6 +2548,9 @@ let _browser_sync_pixi(_) =
         (let _ = if dbg then print(str_cat("SYNC copy ", str_cat(int_to_str(a), str_cat(" <- ", int_to_str(b))))) else 0 in
          yui_canvas_draw_canvas(a, b, 0, 0, w, h, 0, 0, w, h))))
     else 0
+
+/* Test hook: run one renderer->view composition pass. */
+let js_browser_sync_pixi(_) = _browser_sync_pixi(0)
 
 let _browser_present(_) =
   /* Headless CI only needs the CPU canvas buffer for snapshots; uploading

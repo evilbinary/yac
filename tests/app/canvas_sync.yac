@@ -1,0 +1,51 @@
+/* Canvas present regression: Pixi's CanvasRenderer can draw into
+ * canvasContext.activeContext.canvas while renderer.canvas is the attached
+ * view canvas. The compositor must prefer activeContext (and still fall back
+ * to rootContext). The old order read rootContext first, produced a == b and
+ * skipped the copy, leaving the attached canvas blank. */
+import js.browser { js_browser_canvas, js_browser_sync_pixi, _js_st_win0 }
+import lang.jsrt { _js_get, _js_set }
+import lang.jsabi { _js_apply }
+import gui.yui { yui_canvas_pixel }
+import data.fmap { fmap_new, fmap_put }
+
+let call(o, m, xs) = _js_apply(_js_get(o, m), xs)
+
+let dst = js_browser_canvas(32, 32)
+let src = js_browser_canvas(32, 32)
+let dctx = call(dst, "getContext", ["2d"])
+let sctx = call(src, "getContext", ["2d"])
+let _ = call(dctx, "fillRect", [0, 0, 32, 32])
+let _ = _js_set(sctx, "fillStyle", "#ff0000")
+let _ = call(sctx, "fillRect", [0, 0, 32, 32])
+
+let sys = ["$o", fmap_new(0)]
+let _ = fmap_put(nth(sys, 1), "rootContext", dctx)
+let _ = fmap_put(nth(sys, 1), "activeContext", sctx)
+let r = ["$o", fmap_new(0)]
+let _ = fmap_put(nth(r, 1), "canvas", dst)
+let _ = fmap_put(nth(r, 1), "canvasContext", sys)
+let app = ["$o", fmap_new(0)]
+let _ = fmap_put(nth(app, 1), "renderer", r)
+let _ = fmap_put(nth(_js_st_win0, 1), "__PIXI_APP__", app)
+
+let dstid = _js_get(dst, "$cvid")
+let _ = js_browser_sync_pixi(0)
+let px_active = yui_canvas_pixel(dstid, 4, 4)
+
+/* Fallback path: no activeContext, rootContext must be used. Paint dst back
+ * to blue first so the check cannot pass on the previous copy. */
+let _ = _js_set(dctx, "fillStyle", "#0000ff")
+let _ = call(dctx, "fillRect", [0, 0, 32, 32])
+let _ = fmap_put(nth(sys, 1), "activeContext", 0)
+let _ = fmap_put(nth(sys, 1), "rootContext", sctx)
+let _ = js_browser_sync_pixi(0)
+let px_root = yui_canvas_pixel(dstid, 4, 4)
+
+let is_red(px) =
+  band(bshr(px, 24), 255) == 255
+  and band(bshr(px, 16), 255) == 255
+  and band(bshr(px, 8), 255) == 0
+  and band(px, 255) == 0
+
+if is_red(px_active) and is_red(px_root) then 42 else 0
