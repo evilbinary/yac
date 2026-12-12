@@ -125,6 +125,18 @@ let rt_len_ins(_) =
    ["icmp", "==", 3, 10, 2],
    ["cmpjmp", 3, "l_done", "l_more"],
    ["label", "l_more"],
+   /* A cons chain may end in a list buffer: add the buffer's remaining
+    * length instead of counting the buffer object as one element. */
+   ["kind", 13, 10],
+   ["mov_imm", 12, 5 + 5],
+   ["icmp", "==", 3, 13, 12],
+   ["cmpjmp", 3, "l_buf_tail", "l_step"],
+   ["label", "l_buf_tail"],
+   ["mref", 13, 10, rt_field(3)],
+   ["tag", 13, 13],
+   ["add", 11, 11, 13],
+   ["ret", 11],
+   ["label", "l_step"],
    ["mref", 10, 10, rt_field(4)],
    ["mov_imm", 12, 1 + 1],
    ["add", 11, 11, 12],
@@ -182,7 +194,20 @@ let rt_nth_ins(_) =
    ["cmpjmp", 11, "n_nil", "n_ccel"],
    ["label", "n_ccel"],
    ["is_int", 11, 8],
-   ["cmpjmp", 11, "n_nil", "n_cz"],
+   ["cmpjmp", 11, "n_nil", "n_ckind"],
+   /* Mixed list: once the cons walk reaches a list buffer, continue with the
+    * buffer fast path using the remaining index. Without this the loop read
+    * the buffer's raw length field (+24) as a cons car: length 3 surfaced as
+    * the bogus listener value 3 and crashed identity comparison. */
+   ["label", "n_ckind"],
+   ["kind", 11, 8],
+   ["mov_imm", 12, 5 + 5],
+   ["icmp", "==", 13, 11, 12],
+   ["cmpjmp", 13, "n_tobuf", "n_cz"],
+   ["label", "n_tobuf"],
+   ["mov", 1, 8],
+   ["mov", 2, 9],
+   ["jmp", "n_buf"],
    ["label", "n_cz"],
    ["mov_imm", 10, 0 + 0],
    ["icmp", "==", 11, 9, 10],

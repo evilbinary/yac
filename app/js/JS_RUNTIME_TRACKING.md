@@ -1903,9 +1903,121 @@ YAC_CANVAS_SHOT=build/test_tmp/m244_canvas.bmp \
   `Object(obj) === obj`。
 - **`$jscomp.getGlobal`**：要求 `window.Math == Math`。`_js_tagobj`
   改为按 tag 单例，并在 `window` 上暴露 `Math/JSON/Reflect/Atomics`。
-- **鼠标菜单双触发**：新版菜单有 React `onClick`；桥接层检测
-  `__reactProps$...` 上的 `onClick`，有则只派发 click，不再叠加
-  `ArrowDown+Enter` 模拟。
+- **鼠标菜单双触发**：新版菜单有 React `onClick`；最初桥接层检测
+  `__reactProps$...` 上的 `onClick`，有则只派发 click。后来发现
+  @base-ui 的菜单项是从 pointerdown/up 链路激活的，合成 click 不稳定；
+  现在菜单行统一走菜单自身的键盘语义（`ArrowDown × index + Enter`），
+  不再派发合成 click，避免双触发/进入 React 指针处理器。
 - 新版渲染仍走 CanvasRenderer；`_browser_sync_pixi` 把
   `renderer.canvasContext.rootContext/activeContext` 的画布合成回
   attached view canvas 再 present，修复真实窗口黑屏。
+
+## 2026-12-13：新版 main.js 事件监听表崩溃（cons/listbuf 混合）
+
+新版启动到菜单后能正常渲染，点击“单人”并 Enter 进游戏时在第 200 帧
+SIGSEGV。gdb 停在 `_browser_list_del` 的本地递归里，比较操作的操作数是
+一个裸值 `3`。定位后发现这不是 GC 或指针失效，而是 **混合列表** 的
+`nth`/`len` 语义错误被监听表放大。
+
+### A 类：`nth`/`len` 在 cons→listbuf 混合列表上读 header
+
+- 最小复现（`build/test_tmp/mixprobe3.yac`，不依赖浏览器/React）：
+
+  ```yac
+  let b = list_new()
+  let _ = list_push(b, "b")
+  let _ = list_push(b, "c")
+  let _ = list_push(b, "d")
+  let xs = cons(cb, b)
+  len(xs)      /* 旧: 2，应为 4 */
+  nth(xs, 1)   /* 旧: listbuf 的原始长度 3，应为 "b" */
+  ```
+
+  对旧 `nth(xs, 1)` 的结果调用 `kind` 或 `==` 会直接 SIGSEGV，因为 3
+  是一个奇数伪指针（真实堆对象不会在低地址）。
+
+- 根因：
+  - `rt_nth_ins` 的 cons 循环把任意非 int 的 tail 都当作 cons cell；
+    走到 listbuf 且剩余索引为 0 时，读 `field3` 作为 car，而 listbuf 的
+    `field3` 是 **原始长度**（这里正好是 3）。
+  - `rt_len_ins` 的 cons 遍历把 listbuf tail 计为 1 个元素，而不是
+    1 + buffer 长度，导致 `len` 偏小，循环索引与真实元素错位。
+- 修复（通用运行时）：
+  - `rt_nth_ins`：cons 循环检测 tail 的 `kind == 5` 后，把当前 tail 和
+    剩余索引交给 listbuf 快路径（`n_tobuf` → `n_buf`）。
+  - `rt_len_ins`：cons 循环遇到 listbuf tail 时，读取其 raw length，
+    `tag` 后累加，然后结束。
+- 回归：`tests/pkg/list.yac` 新增 `cons(0, listbuf)` 与
+  `cons(-1, cons(0, listbuf))`，断言 `len` 为 4/5 且每个 `nth` 元素正确；
+  `make test-pkg CASE=list` PASS。
+
+### B 类：浏览器监听表混用 cons/listbuf
+
+- `_browser_listen` 之前用 `cons(cb, cur)` 前置插入，而
+  `_browser_list_del` 返回 `list_new()` 的 listbuf。第一次
+  add→remove→add 之后就形成混合表；`nth` 返回 listbuf 的 length=3，
+  `removeEventListener`/`kind`/`==` 在帧 200 崩溃。
+- 修复（宿主 stub）：`_browser_list_prepend` 统一重建 listbuf，
+  不再产生 cons+listbuf 混合结构；去重逻辑不变。
+- 同时保留的通用兜底：
+  - 普通对象/数组/函数缺 `addEventListener`/`removeEventListener` 时
+    返回 no-op，缺 `dispatchEvent` 时返回 `true`（@base-ui 会手动派发
+    `PointerEvent`）。
+  - 合成键盘事件的 `target` 补成 `{tagName:"BODY", nodeName:"BODY"}`，
+    满足 `menu-overlay` 的键盘处理器检查。
+  - 菜单行统一走 `ArrowDown × index + Enter` 键盘模拟（@base-ui 的
+    pointerdown/up 链路在 stub 里不完整，合成 click 会不稳定）。
+  - `Object.getPrototypeOf({})` 返回 `Object.prototype`，修复 Closure
+    `XhrIo` 的 headers 类型判断。
+  - `_browser_frame` 的首帧入口用 box 延迟绑定，避免包初始化顺序拿到 0
+    闭包；帧循环本身改为顶层自尾调用（见下）。
+
+### 验证
+
+- 复现/回归：`build/test_tmp/mixprobe3b.exe` 输出
+  `len=4`、`i=1..3 kind=3`、`len2=5`，EXIT=0。
+- `make test-pkg CASE=list` PASS。
+- 新版 `main.js` 构建：`build/test_tmp/main_tetris_new10.exe`（见下一节
+  的运行/截图结果）。
+
+### C 类：帧循环与 CanvasRenderer 呈现（2026-12-13）
+
+- **帧循环不能每帧递归**：`_browser_frame` 之前用
+  `(box_get(_browser_frame_ref))(0)` 自调用，绕过 TCO，每帧增长约 300
+  字节宿主栈；真实游玩几千帧后会栈溢出。现在拆成
+  `_browser_frame_once`（一帧）+ `_browser_frame_loop`（顶层自尾调用
+  `else _browser_frame_loop(0)`，后端生成 `tloop`），入口仍经 box 只取
+  一次闭包，避开包初始化顺序的 0 闭包。
+- **局部 `rec` 驱动不可用**：先用 `let rec(i) = ... rec(0)` 做驱动时，
+  这个热点局部递归闭包再次触发已知的捕获错误（`r13=0`，读
+  `0x20(%r13)` 崩溃）；顶层自尾调用没有这个问题。
+- **CanvasRenderer 的绘制目标是 activeContext**：新版 Pixi 的
+  `renderer.canvas`（attached view，cid 5）和
+  `renderer.canvasContext.activeContext.canvas`（真正画游戏内容的
+  render-target，cid 6）可能不同。旧同步逻辑优先 `rootContext`，在
+  `sys.rootContext.canvas` 仍是 cid 5 时得到 `a == b`，直接跳过了
+  cid6→cid5 的合成，窗口黑屏而离屏 canvas 有画面。现在优先
+  `activeContext`，并保留 `rootContext` 回退；`YAC_DEBUG_GL=1` 会打印
+  `SYNC ids a= b=` 和 `SYNC copy a <- b`。
+- **无头截图先合成再取图**：`_browser_shot` 在 headless 下也会调用一次
+  `_browser_sync_pixi`，所以 `YAC_CANVAS_SHOT_ATTACHED=1` 能直接验证
+  attached view canvas，而不是只验证离屏 render target。
+
+### 新版 main.js 的最终验证（2026-12-13）
+
+- 构建：`build/test_tmp/main_tetris_new14.exe`。
+- 菜单（`YAC_SHOT_AT=200 YAC_YUI_SHOT=build/test_tmp/menu12.png`）：
+  1024x768 PNG，显示“点击登录 / 在线 / 单人 / 多人 / 选项 / Enter 选择”。
+- 游戏：`YAC_CLICK_AT=140 YAC_CLICK_TEXT=单人` +
+  `YAC_AUTO_AT=190 YAC_AUTO_KEY=Enter`，帧 250 截图
+  `build/test_tmp/new14_att.png`（attached canvas）与
+  `build/test_tmp/new12_scratch.png`（render target）均显示完整棋盘、
+  当前方块、NEXT 预览和 SPEED/LINES/SCORE。运行无
+  `UNCAUGHT`/`addEventListener` 错误，退出码 0。
+- 事件监听表在 add/remove 多轮后不再崩溃；菜单、点击、Enter 进游戏
+  路径全部通过。
+- 真实窗口：本机的 YUI/SDL 窗口合成仍显示黑底（旧版
+  `main_gen252.exe` 同样如此），但同一构建的 attached canvas 截图和
+  菜单 YUI 截图都正确；这是 YUI 后端的窗口层叠/呈现问题，不是新版
+  main.js 的语义/渲染回归。真实原生鼠标/键盘事件桥接仍按
+  `YAC_CLICK_AT`/`YAC_KEY_AT` 同一路径工作。

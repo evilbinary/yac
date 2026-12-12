@@ -2145,6 +2145,35 @@ let _browser_list_del(xs, x) =
     else (let _ = if nth(xs, i) == x then 0 else list_push(out, nth(xs, i)) in rec(i + 1)) in
   let _ = rec(0) in out
 
+/* YAC_DEBUG_DOM=2: dump listener tables to locate non-callable entries.
+ * int_to_str prints heap values as pointer>>1, which is enough to see a raw
+ * small integer (the crash value 3) without any kind() dereference. */
+let _browser_dbg_ls(tag, xs) =
+  if env_get("YAC_DEBUG_DOM") < 2 then 0
+  else
+    let n = if xs == 0 then 0 else len(xs) in
+    let b = box_new() in
+    let _ = box_set(b, tag) in
+    let rec(i) =
+      if i >= n then 0
+      else
+        (let _ = box_set(b, str_cat(box_get(b), str_cat(" ", int_to_str(nth(xs, i))))) in
+         rec(i + 1)) in
+    (let _ = rec(0) in print(box_get(b)))
+
+/* Listener tables must not mix cons cells with list buffers: `nth` and `len`
+ * on a cons whose cdr is a buffer read the buffer's raw header (length 3 was
+ * returned as a listener), which then crashes identity comparison. Keep the
+ * table a single list buffer and rebuild it on prepend. */
+let _browser_list_prepend(cur, cb) =
+  let out = list_new() in
+  let _ = list_push(out, cb) in
+  let n = if cur == 0 then 0 else len(cur) in
+  let rec(i) =
+    if i >= n then 0
+    else (let _ = list_push(out, nth(cur, i)) in rec(i + 1)) in
+  let _ = rec(0) in out
+
 /* addEventListener must ignore a duplicate callback; the app removes and
  * re-adds `qs` after its async boot, and removeEventListener used to be a
  * no-op, so one keydown ran the menu handler two or three times. */
@@ -2155,11 +2184,14 @@ let _browser_listen(t, cb) =
     (let m = box_get(_browser_ev) in
      (let cur = fmap_get(m, t) in
       (let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("EVLISTEN ", t)) else 0 in
-      (let _ = if _browser_mem(cur, cb) then 0 else fmap_put(m, t, cons(cb, if cur == 0 then list_new() else cur)) in 0))))
+      (let _ = if _browser_mem(cur, cb) then 0 else fmap_put(m, t, _browser_list_prepend(cur, cb)) in
+       _browser_dbg_ls(str_cat("EVADD ", t), fmap_get(m, t))))))
 
 let _browser_unlisten(t, cb) =
   let m = box_get(_browser_ev) in
-  fmap_put(m, t, _browser_list_del(fmap_get(m, t), cb))
+  let xs = fmap_get(m, t) in
+  let _ = _browser_dbg_ls(str_cat("EVREM ", t), xs) in
+  fmap_put(m, t, _browser_list_del(xs, cb))
 
 let _browser_key_code_of(k) =
   if k == "Enter" then 13
@@ -2171,6 +2203,13 @@ let _browser_key_code_of(k) =
   else if k == "ArrowDown" then 40
   else 0
 
+/* menu-overlay's keyboard handler only acts when event.target.tagName is
+ * "BODY"; synthetic events need a body-like target. */
+let _browser_body_target = ["$o", fmap_new(0)]
+let _ = fmap_put(nth(_browser_body_target, 1), "tagName", "BODY")
+let _ = fmap_put(nth(_browser_body_target, 1), "nodeName", "BODY")
+let _ = fmap_put(nth(_browser_body_target, 1), "nodeType", 1)
+
 let _browser_key_event(t, code, key, kc) =
   let o = ["$o", fmap_new(0)] in
   let _ = fmap_put(nth(o, 1), "type", t) in
@@ -2178,6 +2217,8 @@ let _browser_key_event(t, code, key, kc) =
   let _ = fmap_put(nth(o, 1), "key", key) in
   let _ = fmap_put(nth(o, 1), "keyCode", kc) in
   let _ = fmap_put(nth(o, 1), "which", kc) in
+  let _ = fmap_put(nth(o, 1), "target", _browser_body_target) in
+  let _ = fmap_put(nth(o, 1), "srcElement", _browser_body_target) in
   let _ = fmap_put(nth(o, 1), "repeat", false) in
   let _ = fmap_put(nth(o, 1), "defaultPrevented", false) in
   let _ = fmap_put(nth(o, 1), "preventDefault", _js_st_noop) in
@@ -2370,9 +2411,10 @@ let _browser_menu_pick(idx) =
     else (let _ = _browser_tap_key(1073741905) in go(i + 1)) in
   go(0)
 
-/* React stores props under `__reactProps$<random>` on the host node. If the
- * row has a real onClick (newer main.js), the click handler already selects;
- * only the older keyboard-only menu needs the ArrowDown+Enter fallback. */
+/* React stores props under `__reactProps$<random>` on the host node. Kept for
+ * diagnostics: the click bridge drives menu rows through the menu's own
+ * keyboard semantics, because @base-ui activates items from pointerdown/up
+ * handlers that the DOM stub does not synthesize. */
 let _browser_react_click(n) =
   if n == 0 or kind(n) != 2 then false
   else
@@ -2396,14 +2438,14 @@ let _browser_click_walk(n) =
      (let id = fmap_get(f, "$id") in
       (let hit = if kind(id) == 3 and id != "" and yui_click_is(id) == 1 then 1 else 0 in
        (let _ = if hit != 0 then
-          (let _ = box_set(_js_excbox, 0) in
-           (let ev = _browser_click_event(n) in
-            (let _ = if ev != 0 then _browser_dispatch("click", ev) else 0 in
-             (let row = _browser_menu_row(n, 0) in
-              (let idx = if row == 0 then 0 - 1 else _browser_row_index(row) in
-               (if idx >= 0 and not (_browser_react_click(n))
-                   and env_get("YAC_MOUSE_MENU") != "0"
-                 then _browser_menu_pick(idx) else 0))))))
+          (let row = _browser_menu_row(n, 0) in
+           (let idx = if row == 0 then 0 - 1 else _browser_row_index(row) in
+            (if idx >= 0 and env_get("YAC_MOUSE_MENU") != "0" then
+               _browser_menu_pick(idx)
+             else
+               (let _ = box_set(_js_excbox, 0) in
+                (let ev = _browser_click_event(n) in
+                 (if ev != 0 then _browser_dispatch("click", ev) else 0))))))
         else 0 in
         (let ks = fmap_get(f, "$kids") in
          (let nk = if ks == 0 then 0 else len(ks) in
@@ -2470,25 +2512,39 @@ let _browser_run_load(_) =
  * (headless snapshots picked the drawn canvas directly). */
 let _browser_sync_pixi(_) =
   let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
+  let dbg = env_get("YAC_DEBUG_GL") != 0 in
+  let _ = if dbg then print(str_cat("SYNC app=", _js_typeof(app))) else 0 in
   if app == 0 or kind(app) != 2 then 0
   else
-    (let r = fmap_get(nth(app, 1), "renderer") in
-     (let rc = if r == 0 or kind(r) != 2 then 0 else _js_get(r, "canvas") in
-      (let sys = if r == 0 or kind(r) != 2 then 0 else _js_get(r, "canvasContext") in
-       (let ctx0 = if sys == 0 or kind(sys) != 2 then 0 else _js_get(sys, "rootContext") in
-        (let ctx = if ctx0 != 0 then ctx0
-                   else if sys != 0 and kind(sys) == 2 then _js_get(sys, "activeContext")
-                   else 0 in
-         (let cc = if ctx == 0 or kind(ctx) != 2 then 0 else _js_get(ctx, "canvas") in
-          (if rc == 0 or kind(rc) != 2 or cc == 0 or kind(cc) != 2 then 0
-           else
-             (let a = fmap_get(nth(rc, 1), "$cvid") in
-              (let b = fmap_get(nth(cc, 1), "$cvid") in
-               (let w = fmap_get(nth(rc, 1), "$cw") in
-                (let h = fmap_get(nth(rc, 1), "$ch") in
-                 (if a != 0 and b != 0 and a != b then
-                    yui_canvas_draw_canvas(a, b, 0, 0, w, h, 0, 0, w, h)
-                  else 0))))))))))))
+    let r = fmap_get(nth(app, 1), "renderer") in
+    let rc = if r == 0 or kind(r) != 2 then 0 else _js_get(r, "canvas") in
+    let sys = if r == 0 or kind(r) != 2 then 0 else _js_get(r, "canvasContext") in
+    /* Pixi's CanvasRenderer draws into activeContext. rootContext is the
+     * original view canvas (the attached one); when a filter/render-target
+     * pushes a separate canvas, activeContext is the only one with the game
+     * pixels. Prefer activeContext, fall back to rootContext. */
+    let ctxa = if sys == 0 or kind(sys) != 2 then 0 else _js_get(sys, "activeContext") in
+    let ctx0 = if sys == 0 or kind(sys) != 2 then 0 else _js_get(sys, "rootContext") in
+    let ctx = if ctxa != 0 then ctxa
+              else if ctx0 != 0 then ctx0
+              else 0 in
+    let cc = if ctx == 0 or kind(ctx) != 2 then 0 else _js_get(ctx, "canvas") in
+    let a = if rc == 0 or kind(rc) != 2 then 0 - 1 else fmap_get(nth(rc, 1), "$cvid") in
+    let b = if cc == 0 or kind(cc) != 2 then 0 - 1 else fmap_get(nth(cc, 1), "$cvid") in
+    let _ = if dbg then
+      print(str_cat("SYNC ids a=", str_cat(int_to_str(a),
+        str_cat(" b=", str_cat(int_to_str(b),
+        str_cat(" r=", str_cat(_js_typeof(r),
+        str_cat(" sys=", str_cat(_js_typeof(sys),
+        str_cat(" ctxa=", str_cat(_js_typeof(ctxa),
+        str_cat(" ctx0=", str_cat(_js_typeof(ctx0),
+        str_cat(" cc=", _js_typeof(cc))))))))))))))) else 0 in
+    if a > 0 and b > 0 and a != b then
+      (let w = fmap_get(nth(rc, 1), "$cw") in
+       (let h = fmap_get(nth(rc, 1), "$ch") in
+        (let _ = if dbg then print(str_cat("SYNC copy ", str_cat(int_to_str(a), str_cat(" <- ", int_to_str(b))))) else 0 in
+         yui_canvas_draw_canvas(a, b, 0, 0, w, h, 0, 0, w, h))))
+    else 0
 
 let _browser_present(_) =
   /* Headless CI only needs the CPU canvas buffer for snapshots; uploading
@@ -2534,7 +2590,12 @@ let _browser_shot_pick(n, i, best, area, abest, aarea, p) =
 let _browser_shot(_) =
   let p = env_get("YAC_CANVAS_SHOT") in
   if p == 0 then 0
-  else (let n = len(_browser_cvlist) in _browser_shot_pick(n, 0, 0, 0, 0, 0, p))
+  else
+    /* Headless present is a no-op, so compose the renderer's context canvas
+     * into the attached view canvas at snapshot time. Real-window runs do this
+     * every frame in _browser_present instead. */
+    (let _ = _browser_sync_pixi(0) in
+     (let n = len(_browser_cvlist) in _browser_shot_pick(n, 0, 0, 0, 0, 0, p)))
 
 /* Debug/CI: YAC_YUI_SHOT=<path> re-renders the YUI layer tree (the menu/UI
  * that is not a native canvas). Generic headless verification hook. */
@@ -2571,17 +2632,26 @@ let _spaces(n) =
 let _browser_stage_walk(n, d, maxd) =
   if n == 0 or kind(n) != 2 or d > maxd then 0
   else
-    (let f = nth(n, 1) in
-     (let label = _dom_strval(fmap_get(f, "label")) in
-      (let vis = fmap_get(f, "visible") in
-       (let tex = fmap_get(f, "texture") in
-        (let ch = fmap_get(f, "children") in
-         (let nch = if ch == 0 then 0 else len(ch) in
-          (let _ = print(str_cat("STG ", str_cat(_spaces(d), str_cat(label,
-            str_cat(" vis=", str_cat(_js_str(vis),
-            str_cat(" tex=", _js_typeof(tex), str_cat(" n=", int_to_str(nch))))))))) in
-           (let rec(i) = if i >= nch then 0 else (let _ = _browser_stage_walk(nth(ch, i), d + 1, maxd) in rec(i + 1)) in
-            rec(0)))))))))
+    let f = nth(n, 1) in
+    let label = _dom_strval(fmap_get(f, "label")) in
+    let vis = _js_get(n, "visible") in
+    let tex = _js_get(n, "texture") in
+    let tw = if tex == 0 or kind(tex) != 2 then "-" else _js_str(_js_get(tex, "width")) in
+    let tsrc = if tex == 0 or kind(tex) != 2 then 0 else _js_get(tex, "source") in
+    let tres = if tsrc == 0 or kind(tsrc) != 2 then 0 else _js_get(tsrc, "resource") in
+    let rcid = if tres == 0 or kind(tres) != 2 then 0 - 1 else fmap_get(nth(tres, 1), "$cvid") in
+    let ch = fmap_get(f, "children") in
+    let nch = if ch == 0 then 0 else len(ch) in
+    let _ = print(str_cat("STG ", str_cat(_spaces(d), str_cat(label,
+      str_cat(" vis=", str_cat(_js_str(vis),
+      str_cat(" tex=", str_cat(_js_typeof(tex),
+      str_cat(" tw=", str_cat(tw,
+      str_cat(" cid=", str_cat(int_to_str(rcid),
+      str_cat(" n=", int_to_str(nch)))))))))))))) in
+    let rec(i) =
+      if i >= nch then 0
+      else (let _ = _browser_stage_walk(nth(ch, i), d + 1, maxd) in rec(i + 1)) in
+    rec(0)
 let _browser_pixi_probe(_) =
   let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
   let ex = box_get(_js_excbox) in
@@ -2615,11 +2685,13 @@ let _browser_pixi_probe(_) =
         (let cv = if r == 0 or kind(r) != 2 then 0 else _js_get(r, "canvas") in
          (let av = _js_get(box_get(_js_st_win0), "__PIXI_APP__") in
           (let ac = if av == 0 or kind(av) != 2 then 0 else _js_get(av, "canvas") in
-           (let cx = if r == 0 or kind(r) != 2 then 0 else _js_get(r, "context") in
-            (let cc = if cx == 0 or kind(cx) != 2 then 0 else _js_get(cx, "canvas") in
-             print(str_cat("PIXIAPP rcv=", str_cat(int_to_str(if cv == 0 or kind(cv) != 2 then 0 - 1 else fmap_get(nth(cv, 1), "$cvid")),
-               str_cat(" acv=", str_cat(int_to_str(if ac == 0 or kind(ac) != 2 then 0 - 1 else fmap_get(nth(ac, 1), "$cvid")),
-               str_cat(" ccv=", int_to_str(if cc == 0 or kind(cc) != 2 then 0 - 1 else fmap_get(nth(cc, 1), "$cvid"))))))))))))))) in
+           (let sys = if r == 0 or kind(r) != 2 then 0 else _js_get(r, "canvasContext") in
+            (let cx = if sys == 0 or kind(sys) != 2 then 0 else _js_get(sys, "activeContext") in
+             (let cc = if cx == 0 or kind(cx) != 2 then 0 else _js_get(cx, "canvas") in
+              print(str_cat("PIXIAPP rcv=", str_cat(int_to_str(if cv == 0 or kind(cv) != 2 then 0 - 1 else fmap_get(nth(cv, 1), "$cvid")),
+                str_cat(" acv=", str_cat(int_to_str(if ac == 0 or kind(ac) != 2 then 0 - 1 else fmap_get(nth(ac, 1), "$cvid")),
+                str_cat(" ccv=", str_cat(int_to_str(if cc == 0 or kind(cc) != 2 then 0 - 1 else fmap_get(nth(cc, 1), "$cvid")),
+                str_cat(" sys=", _js_typeof(sys))))))))))))))))) in
   let rec(i) =
     if i >= nc then 0
     else
@@ -2649,7 +2721,15 @@ let _browser_sleep(ms) =
   let rec(_) = if yui_ticks(0) - t0 >= ms then 0 else rec(0) in
   rec(0)
 
-let _browser_frame(_) =
+let _browser_frame_ref = box_new()
+let _ = box_set(_browser_frame_ref, 0)
+/* One tick of the browser loop. Kept separate from the driver so the loop is
+ * a top-level self-tail-call (TCO) instead of one host stack frame per frame.
+ * The earlier box-indirected recursion grew the stack ~300 bytes per frame
+ * and would overflow after a few thousand frames of real play. A local `rec`
+ * driver also miscompiled its closure env (r13=0) in this hot path, so the
+ * loop lives in its own top-level proc. */
+let _browser_frame_once(_) =
   let fn0 = box_get(_browser_fn) + 1 in
   let _ = _btrace(str_cat("frame", int_to_str(fn0))) in
   let _ = box_set(_browser_fn, fn0) in
@@ -2725,9 +2805,17 @@ let _browser_frame(_) =
     (let _ = _browser_shot(0) in _browser_yui_shot(0)) else 0 in
   let quit = yui_bridge_tick_quit(0) in
   let _ = _browser_present(0) in
-  if quit != 0 then
+  let _ = if quit != 0 then
     (let _ = _browser_shot(0) in (let _ = _browser_yui_shot(0) in 0))
-  else _browser_frame(0)
+  else 0 in
+  quit
+
+let _browser_frame_loop(_) =
+  if _browser_frame_once(0) != 0 then 0 else _browser_frame_loop(0)
+
+let _browser_frame(_) = _browser_frame_loop(0)
+
+let _ = box_set(_browser_frame_ref, _browser_frame)
 
 let js_browser_canvas(w, h) = _browser_canvas(w, h)
 
@@ -2735,7 +2823,7 @@ let js_browser_boot(_) =
   let _ = _btrace("boot_enter") in
   let _ = _dom_ensure(0) in
   let _ = _btrace("boot_dom") in
-  if not _dom_ok(0) then 0 else _browser_frame(0)
+  if not _dom_ok(0) then 0 else (box_get(_browser_frame_ref))(0)
 
 /* Hooks: installed after every implementation exists. The doc entries are
  * overwritten too: reaching the implementation through a stored closure in the

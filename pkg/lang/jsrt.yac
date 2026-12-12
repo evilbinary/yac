@@ -1298,7 +1298,9 @@ let _js_arr_getp(o, k) =
   else if k == "find" then fun(f) -> _js_arr_find(o, f)
   else if k == "findIndex" then fun(f) -> _js_arr_findindex(o, f)
   else if k == "fill" then fun(v, s, e) -> _js_arr_fill(o, v, s, e)
-  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
+  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown((let _t = box_get(_js_this) in if _t != 0 then _t else o), kk)
+  else if k == "addEventListener" or k == "removeEventListener" then _js_fn_noop
+  else if k == "dispatchEvent" then fun(ev) -> true
   else
     let i = _js_hidx(k) in
     if i >= 0 then _js_arr_read(o, i) else _js_arr_custom_get(o, k)
@@ -1506,7 +1508,7 @@ let _js_str_getp(s, k) =
   else if k == "concat" then fun(a) -> str_cat(s, a)
   else if k == "padStart" then fun(n, p) -> _js_str_pad(s, _js_int(n), p, true)
   else if k == "padEnd" then fun(n, p) -> _js_str_pad(s, _js_int(n), p, false)
-  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(s, kk)
+  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown((let _t = box_get(_js_this) in if _t != 0 then _t else s), kk)
   /* JS strings have no arbitrary properties: `"div".Ta` is undefined, not a
    * callable no-op. Returning a function here made CLJS keyword/protocol
    * identity checks (r === a.jh) compare a sentinel against a function and
@@ -1552,7 +1554,10 @@ let _js_fn_getp(f, k) =
   else if k == "bind" then fun(t, p0, p1, p2, p3) -> (let pre = _js_pre4(p0, p1, p2, p3) in fun(b0, b1, b2, b3) -> _js_apply(f, _js_list_cat4(pre, b0, b1, b2, b3)))
   else if k == "prototype" then _js_fnproto_early(f)
   else if k == "name" then ""
-  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(f, kk)
+  else if k == "hasOwnProperty" then
+    fun(kk) -> _js_hasown((let _t = box_get(_js_this) in if _t != 0 then _t else f), kk)
+  else if k == "addEventListener" or k == "removeEventListener" then _js_fn_noop
+  else if k == "dispatchEvent" then fun(ev) -> true
   else 0
 let _js_proto_get(name, k) =
   let p = _js_proto(name) in
@@ -1568,15 +1573,18 @@ let _js_obj_getp(o, self, k) =
         else if k == "valueOf" then fun() -> o
         else if k == "toString" or k == "toLocaleString" then
           fun() -> str_cat("[object ", str_cat(_js_boxed_tag(o), "]"))
-        else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
+        else if k == "hasOwnProperty" then
+          fun(kk) -> _js_hasown((let _t = box_get(_js_this) in if _t != 0 then _t else o), kk)
         else _js_undefv))
   else let v = _js_obj_getp0(o, self, k, _js_this) in
   let _ = _js_watch_add(v, k) in
   /* Presence, not truthiness: a property whose value is 0 is still present. */
   if _js_obj_has(o, k) then v
-  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown(o, kk)
+  else if k == "hasOwnProperty" then fun(kk) -> _js_hasown((let _t = box_get(_js_this) in if _t != 0 then _t else o), kk)
   else if k == "toString" or k == "toLocaleString" then fun() -> "[object Object]"
   else if k == "toNumber" then fun() -> fmap_get(nth(o, 1), "_int")
+  else if k == "addEventListener" or k == "removeEventListener" then _js_fn_noop
+  else if k == "dispatchEvent" then fun(ev) -> true
   else if obj_unknown(o) then _js_fn_noop
   else _js_undefv
 let _js_obj_setp(o, self, k, x) = _js_obj_setp0(o, self, k, x, _js_this)

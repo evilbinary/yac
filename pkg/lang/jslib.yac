@@ -12,7 +12,7 @@ export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite
   js_obj_values, js_obj_assign2, js_keys_of, js_debug_set
 import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
-import lang.jsrt { _js_iter, _js_str, _js_int, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set, _js_is_array, _js_band, _js_bxor, _js_bshl, _js_bshr, _js_get, _js_set }
+import lang.jsrt { _js_iter, _js_str, _js_int, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set, _js_is_array, _js_band, _js_bxor, _js_bshl, _js_bshr, _js_get, _js_set, _js_objproto }
 import lang.object { obj_this as _js_this }
 import lang.jsabi { _js_boolv, _js_nullv }
 import text.re { re_exec, re_exec_from, re_test, re_has }
@@ -570,7 +570,12 @@ let js_native(obj, m, args) =
      else if m == "getOwnPropertyNames" then js_keys_of(nth(args, 0))
      else if m == "create" then
        (let o = ["$o", fmap_new(0)] in (let _ = fmap_put(nth(o, 1), "__proto__", nth(args, 0)) in o))
-     else if m == "getPrototypeOf" then fmap_get(nth(nth(args, 0), 1), "__proto__")
+     else if m == "getPrototypeOf" then
+       (let o = nth(args, 0) in
+        (let p = if o == 0 or kind(o) != 2 then 0 else fmap_get(nth(o, 1), "__proto__") in
+         (if p != 0 then p
+          else if o != 0 and kind(o) == 2 and len(o) > 0 and nth(o, 0) == "$o" then _js_objproto
+          else 0)))
      else if m == "defineProperty" then js_obj_defprop(nth(args, 0), nth(args, 1), nth(args, 2))
      else if m == "defineProperties" then js_obj_defprops(nth(args, 0), nth(args, 1))
      else if m == "getOwnPropertyDescriptor" then js_obj_gopd(nth(args, 0), nth(args, 1))
