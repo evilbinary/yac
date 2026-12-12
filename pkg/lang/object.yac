@@ -16,6 +16,15 @@ let obj_unk_key = "$unk"
  * data.fmap is a string map, so normalise numeric keys at this boundary. */
 let obj_key(k) = if is_int(k) then int_to_str(k) else k
 
+/* Stable identity key for heap values (non-moving GC). */
+let obj_id_key(v) =
+  let k = kind(v) in
+  if k == 2 then int_to_str(ptr_id(v))
+  else if k == 5 then int_to_str(ptr_id(v))
+  else if k == 6 then int_to_str(ptr_id(v))
+  else if k == 3 then str_cat("s", v)
+  else int_to_str(v)
+
 let obj_this = box_new()
 let obj_exc = box_new()
 let obj_fnprops = box_new()
@@ -33,18 +42,24 @@ let _ = box_set(obj_rest_marks, 0)
 
 /* Mark a function whose last parameter is a rest list. `n` is nfixed+1;
  * 0 means a plain positional function. Used by dynamic call/apply so a
- * rest function receives its tail as one list instead of spread args. */
+ * rest function receives its tail as one list instead of spread args.
+ * Keyed by the closure's code pointer (fnptr@16): all closures of the same
+ * function expression share the arity, so this stays a small fmap instead
+ * of growing one entry per closure instance. */
 let obj_rest_get(fn) =
-  let rec(xs) =
-    if xs == 0 or xs == [] then 0
-    else if nth(nth(xs, 0), 0) == fn then nth(nth(xs, 0), 1)
-    else rec(tail(xs)) in
-  rec(box_get(obj_rest_marks))
+  let m = box_get(obj_rest_marks) in
+  if m == 0 or kind(fn) != 6 then 0
+  else fmap_get(m, int_to_str(funptr(fn)))
 let obj_rest_put(fn, n) =
-  if obj_rest_get(fn) != 0 then 0
+  if kind(fn) != 6 then 0
   else
-    let xs = box_get(obj_rest_marks) in
-    box_set(obj_rest_marks, if xs == 0 then [[fn, n]] else cons([fn, n], xs))
+    let key = int_to_str(funptr(fn)) in
+    let m0 = box_get(obj_rest_marks) in
+    let m =
+      if m0 == 0 then
+        (let x = fmap_new(0) in (let _ = box_set(obj_rest_marks, x) in x))
+      else m0 in
+    if fmap_has(m, key) then 0 else fmap_put(m, key, n)
 
 let obj_new(proto) =
   let m = fmap_new(0) in
@@ -201,18 +216,16 @@ let obj_statics_m(_) =
 let obj_static_binds = box_new()
 let _ = box_set(obj_static_binds, 0)
 let obj_fnprops_put(fn, k, v) =
-  let xs = box_get(obj_fnprops) in
-  let recg(ys) =
-    if ys == 0 or ys == [] then 0
-    else
-      let p = nth(ys, 0) in
-      if nth(p, 0) == fn then (let _ = fmap_put(nth(p, 1), k, v) in 1)
-      else recg(tail(ys)) in
-  if recg(xs) == 1 then 0
-  else
-    let x = fmap_new(0) in
-    let _ = fmap_put(x, k, v) in
-    box_set(obj_fnprops, if xs == 0 then [[fn, x]] else cons([fn, x], xs))
+  let m0 = box_get(obj_fnprops) in
+  let m =
+    if m0 == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_fnprops, x) in x))
+    else m0 in
+  let key = if kind(fn) == 6 then int_to_str(funptr(fn)) else obj_id_key(fn) in
+  let p = fmap_get(m, key) in
+  let p2 =
+    if p != 0 then p
+    else (let x = fmap_new(0) in (let _ = fmap_put(m, key, x) in x)) in
+  fmap_put(p2, k, v)
 let obj_static_bind(nm, fn) =
   let m = box_get(obj_static_binds) in
   let m2 = if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_static_binds, x) in x)) else m in
@@ -272,8 +285,9 @@ let obj_ctor(fn, proto) =
   o
 let obj_reg(fn, proto) =
   let m = box_get(obj_ctors) in
-  let m2 = if m == 0 then list_new() else m in
-  let _ = box_set(obj_ctors, m2) in
+  let m2 =
+    if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_ctors, x) in x))
+    else m in
   /* JS: `Ctor.prototype.constructor === Ctor`. Host libraries read
    * `instance.constructor.defaultOptions` (Pixi systems do), so the link
    * must exist on the prototype object. */
@@ -281,10 +295,9 @@ let obj_reg(fn, proto) =
     if kind(proto) == 2 and len(proto) > 0 and nth(proto, 0) == obj_tag then
       fmap_put(nth(proto, 1), "constructor", fn)
     else 0 in
-  let _ = list_push(m2, [fn, proto]) in 0
+  let _ = fmap_put(m2, obj_id_key(fn), proto) in 0
 let obj_find_proto(xs, c, i) =
-  if xs == 0 or xs == [] then 0
-  else (let e = nth(xs, 0) in if nth(e, 0) == c then nth(e, 1) else obj_find_proto(tail(xs), c, 0))
+  if xs == 0 then 0 else fmap_get(xs, obj_id_key(c))
 let obj_ctor_fn(c) =
   if is_int(c) then c
   else if kind(c) != 2 then c
@@ -292,19 +305,19 @@ let obj_ctor_fn(c) =
   else fmap_get(nth(c, 1), "$ctor")
 let obj_fn_proto(v) =
   let m = box_get(obj_ctors) in
-  let m2 = if m == 0 then (let x = list_new() in (let _ = box_set(obj_ctors, x) in x)) else m in
-  let p = obj_find_proto(m2, v, 0) in
-  if p != 0 then p else (let x = obj_new(0) in (let _ = list_push(m2, [v, x]) in x))
+  let m2 =
+    if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_ctors, x) in x))
+    else m in
+  let key = obj_id_key(v) in
+  let p = fmap_get(m2, key) in
+  if p != 0 then p
+  else (let x = obj_new(0) in (let _ = fmap_put(m2, key, x) in x))
 let obj_fn_proto_set(v, p) =
   let m = box_get(obj_ctors) in
-  let m2 = if m == 0 then (let x = list_new() in (let _ = box_set(obj_ctors, x) in x)) else m in
-  let recg(ys, i) =
-    if ys == 0 or ys == [] then 0
-    else
-      let e = nth(ys, 0) in
-      if nth(e, 0) == v then (let _ = list_set(m2, i, [v, p]) in 1)
-      else recg(tail(ys), i + 1) in
-  let _ = if recg(m2, 0) == 1 then 0 else list_push(m2, [v, p]) in p
+  let m2 =
+    if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_ctors, x) in x))
+    else m in
+  let _ = fmap_put(m2, obj_id_key(v), p) in p
 let obj_omit(o, keys) =
   if is_int(o) then obj_new(0)
   else

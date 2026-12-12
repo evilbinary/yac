@@ -7,6 +7,7 @@
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
+#include <SDL2/SDL_image.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,11 @@ typedef struct {
 } YacCanvas;
 
 static YacCanvas g_yac_cv[YAC_CANVAS_MAX];
+/* Headless fast-forward: while set, all raster ops are no-ops. The game loop
+ * still advances its state; the renderer redraws the full scene on the frame
+ * where drawing is re-enabled, so a screenshot at that frame is complete. */
+static int g_yac_skip_draw = 0;
+void yui_yac_canvas_set_draw(int on) { g_yac_skip_draw = on ? 0 : 1; }
 
 static Uint32 yac_cv_blend(Uint32 dst, Uint32 src) {
     unsigned sa = (src >> 24) & 255u;
@@ -48,7 +54,7 @@ static YacCanvas* yac_cv(int id) {
 
 int yui_yac_canvas_new(int w, int h) {
     int i;
-    if (w <= 0 || h <= 0) return 0;
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192) return 0;
     for (i = 0; i < YAC_CANVAS_MAX; i++) {
         if (!g_yac_cv[i].used) {
             YacCanvas* c = &g_yac_cv[i];
@@ -67,7 +73,7 @@ int yui_yac_canvas_new(int w, int h) {
 int yui_yac_canvas_resize(int id, int w, int h) {
     YacCanvas* c = yac_cv(id);
     Uint32* np;
-    if (!c || w <= 0 || h <= 0) return -1;
+    if (!c || w <= 0 || h <= 0 || w > 8192 || h > 8192) return -1;
     np = (Uint32*)calloc((size_t)w * (size_t)h, sizeof(Uint32));
     if (!np) return -1;
     free(c->px);
@@ -93,7 +99,7 @@ int yui_yac_canvas_free(int id) {
 void yui_yac_canvas_clear(int id, unsigned color) {
     YacCanvas* c = yac_cv(id);
     long i, n;
-    if (!c) return;
+    if (!c || g_yac_skip_draw) return;
     n = (long)c->w * (long)c->h;
     for (i = 0; i < n; i++) c->px[i] = color;
 }
@@ -101,7 +107,7 @@ void yui_yac_canvas_clear(int id, unsigned color) {
 void yui_yac_canvas_clear_rect(int id, int x, int y, int w, int h) {
     YacCanvas* c = yac_cv(id);
     int x0, y0, x1, y1, j;
-    if (!c || w <= 0 || h <= 0) return;
+    if (!c || w <= 0 || h <= 0 || g_yac_skip_draw) return;
     x0 = x < 0 ? 0 : x;
     y0 = y < 0 ? 0 : y;
     x1 = x + w > c->w ? c->w : x + w;
@@ -116,7 +122,7 @@ void yui_yac_canvas_clear_rect(int id, int x, int y, int w, int h) {
 void yui_yac_canvas_fill_rect(int id, int x, int y, int w, int h, unsigned color) {
     YacCanvas* c = yac_cv(id);
     int x0, y0, x1, y1, j;
-    if (!c || w <= 0 || h <= 0) return;
+    if (!c || w <= 0 || h <= 0 || g_yac_skip_draw) return;
     x0 = x < 0 ? 0 : x;
     y0 = y < 0 ? 0 : y;
     x1 = x + w > c->w ? c->w : x + w;
@@ -131,7 +137,7 @@ void yui_yac_canvas_fill_rect(int id, int x, int y, int w, int h, unsigned color
 void yui_yac_canvas_line(int id, int x1, int y1, int x2, int y2, int width, unsigned color) {
     YacCanvas* c = yac_cv(id);
     int dx, dy, sx, sy, err, e2, half;
-    if (!c) return;
+    if (!c || g_yac_skip_draw) return;
     if (width < 1) width = 1;
     half = width / 2;
     dx = x2 > x1 ? x2 - x1 : x1 - x2;
@@ -191,7 +197,7 @@ void yui_yac_canvas_text(int id, const char* s, int x, int y, int size,
     SDL_Surface* surf;
     SDL_Surface* conv;
     int w = 0, h = 0, px, py, i, j;
-    if (!c || !s || !s[0]) return;
+    if (!c || !s || !s[0] || g_yac_skip_draw) return;
     f = yac_font(size);
     if (!f) return;
     fg.r = (color >> 16) & 255u;
@@ -234,33 +240,88 @@ void yui_yac_canvas_draw_canvas(int dst, int src, int sx, int sy, int sw, int sh
                                 int dx, int dy, int dw, int dh) {
     YacCanvas* d = yac_cv(dst);
     YacCanvas* s = yac_cv(src);
-    int i, j;
-    if (!d || !s || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
-    for (j = 0; j < dh; j++) {
-        int cy = dy + j;
-        int yy;
+    int i, j, x0, y0, x1, y1;
+    if (!d || !s || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || g_yac_skip_draw) return;
+    /* Clamp the loop to the destination canvas. Iterating the raw dw/dh made
+     * a bogus 500M-pixel rect hang for minutes even though every write was
+     * out of bounds. */
+    x0 = dx < 0 ? 0 : dx;
+    y0 = dy < 0 ? 0 : dy;
+    x1 = dx + dw > d->w ? d->w : dx + dw;
+    y1 = dy + dh > d->h ? d->h : dy + dh;
+    for (j = y0; j < y1; j++) {
+        int yy = sy + (int)((long)(j - dy) * (long)sh / (long)dh);
         Uint32* orow;
-        if (cy < 0 || cy >= d->h) continue;
-        yy = sy + (int)((long)j * (long)sh / (long)dh);
         if (yy < 0 || yy >= s->h) continue;
-        orow = d->px + (size_t)cy * (size_t)d->w;
-        for (i = 0; i < dw; i++) {
-            int cx = dx + i;
-            int xx;
+        orow = d->px + (size_t)j * (size_t)d->w;
+        for (i = x0; i < x1; i++) {
+            int xx = sx + (int)((long)(i - dx) * (long)sw / (long)dw);
             Uint32 sp;
-            if (cx < 0 || cx >= d->w) continue;
-            xx = sx + (int)((long)i * (long)sw / (long)dw);
             if (xx < 0 || xx >= s->w) continue;
             sp = s->px[(size_t)yy * (size_t)s->w + (size_t)xx];
-            orow[cx] = yac_cv_blend(orow[cx], sp);
+            orow[i] = yac_cv_blend(orow[i], sp);
         }
     }
+}
+
+/* Load a PNG/JPEG via SDL_image and blit it into a canvas. id==0 creates a
+ * canvas sized to the image and returns its id. */
+int yui_yac_canvas_image(int id, const char* path, int dx, int dy, int dw, int dh) {
+    static int img_ready = 0;
+    YacCanvas* c;
+    SDL_Surface* raw;
+    SDL_Surface* s;
+    Uint32* sp;
+    int i, j;
+    if (!path) return 0;
+    if (!img_ready) {
+        IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+        img_ready = 1;
+    }
+    raw = IMG_Load(path);
+    if (!raw) return 0;
+    s = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
+    SDL_FreeSurface(raw);
+    if (!s) return 0;
+    if (id == 0) {
+        id = yui_yac_canvas_new(s->w, s->h);
+        dx = 0; dy = 0; dw = s->w; dh = s->h;
+    }
+    c = yac_cv(id);
+    if (!c) { SDL_FreeSurface(s); return 0; }
+    if (dw <= 0) dw = s->w;
+    if (dh <= 0) dh = s->h;
+    sp = (Uint32*)s->pixels;
+    for (j = 0; j < dh; j++) {
+        int cy = dy + j;
+        int yy = (int)((long)j * (long)s->h / (long)dh);
+        Uint32* orow;
+        if (cy < 0 || cy >= c->h || yy < 0 || yy >= s->h) continue;
+        orow = c->px + (size_t)cy * (size_t)c->w;
+        for (i = 0; i < dw; i++) {
+            int cx = dx + i;
+            int xx = (int)((long)i * (long)s->w / (long)dw);
+            Uint32 pixel;
+            if (cx < 0 || cx >= c->w || xx < 0 || xx >= s->w) continue;
+            pixel = sp[(size_t)yy * (size_t)(s->pitch / 4) + (size_t)xx];
+            orow[cx] = yac_cv_blend(orow[cx], pixel);
+        }
+    }
+    SDL_FreeSurface(s);
+    return id;
+}
+
+/* Packed canvas dimensions for the JS Image stub: (w << 16) | h. */
+int yui_yac_canvas_size(int id) {
+    YacCanvas* c = yac_cv(id);
+    if (!c) return 0;
+    return (c->w << 16) | (c->h & 0xffff);
 }
 
 void yui_yac_canvas_present(int id, int x, int y, int w, int h) {
     YacCanvas* c = yac_cv(id);
     SDL_Rect dst;
-    if (!c || !renderer) return;
+    if (!c || !renderer || g_yac_skip_draw) return;
     if (!c->tex) {
         c->tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
                                    SDL_TEXTUREACCESS_STREAMING, c->w, c->h);
@@ -288,4 +349,11 @@ int yui_yac_canvas_snapshot(int id, const char* path) {
     rc = SDL_SaveBMP(surf, path);
     SDL_FreeSurface(surf);
     return rc == 0 ? 0 : -3;
+}
+
+/* Test probe: read one 0xAARRGGBB pixel from the CPU buffer. */
+int yui_yac_canvas_pixel(int id, int x, int y) {
+    YacCanvas* c = yac_cv(id);
+    if (!c || x < 0 || y < 0 || x >= c->w || y >= c->h) return -1;
+    return (int)(c->px[(size_t)y * (size_t)c->w + (size_t)x]);
 }

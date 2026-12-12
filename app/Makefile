@@ -29,6 +29,8 @@ YUI_INC = -I$(YUI_ROOT)/src -I$(YUI_ROOT)/lib/cjson \
 CFLAGS ?= -std=c11 -fPIC -O2 -g $(ASAN) $(SDL_CFLAGS) $(YUI_INC)
 
 SO = native/libyui_yac.so
+CANVAS_SO = native/libyui_canvas.so
+CANVAS_LIBS := $(shell pkg-config --libs sdl2 SDL2_ttf SDL2_image 2>/dev/null | sed -e 's/-Dmain=SDL_main//' -e 's/-mwindows//' -e 's/-lmingw32//' -e 's/-lSDL2main//')
 BOOT_C = $(YUI_ROOT)/platform/common/yui_boot.c
 
 # DAG: glue → yui → yaml2json → yaml/cjson; tsm/socket leaf. No cycle.
@@ -42,7 +44,7 @@ YUI_LIBS = \
 	$(SDL_LIBS) -lfreetype -lm -ldl -lpthread \
 	-ldwmapi -luser32 -lgdi32 -lcomdlg32 -lshell32 -lole32 -luuid -lwinmm
 
-.PHONY: all so apps nogui counter hello lantern llm llm-trigram llm-transformer llm-train llm-infer llm-snapshot llm-snapshot-train llm-snapshot-infer clean
+.PHONY: all so canvas apps nogui counter hello lantern llm llm-trigram llm-transformer llm-train llm-infer llm-snapshot llm-snapshot-train llm-snapshot-infer clean
 
 all: so apps
 
@@ -50,6 +52,13 @@ all: so apps
 nogui: llm
 
 so: $(SO)
+
+# Standalone Canvas2D bridge used by the JS browser stub.  It links SDL_image
+# for real PNG/JPEG decoding and does not need the external yui tree.
+$(CANVAS_SO): native/yui_canvas.c
+	$(CC) -std=c11 -fPIC -O2 -g -shared -o $@ $< $(SDL_CFLAGS) $(CANVAS_LIBS)
+
+canvas: $(CANVAS_SO)
 
 # --export-all-symbols is REQUIRED: libcjson.a carries dllexport attributes
 # (cJSON's CJSON_PUBLIC), and one explicit dllexport turns OFF ld's default
@@ -111,7 +120,7 @@ llm-snapshot-infer:
 	chmod +x llm/snapshot/infer
 
 clean:
-	rm -f $(SO) native/yui_host counter/counter hello/hello lantern/lantern \
+	rm -f $(SO) $(CANVAS_SO) native/yui_host counter/counter hello/hello lantern/lantern \
 		llm/llm llm/llm.exe llm/trigram/trigram llm/trigram/trigram.exe \
 		llm/train llm/train.exe llm/infer llm/infer.exe llm/transformer.w \
 		llm/transformer/train llm/transformer/train.exe \

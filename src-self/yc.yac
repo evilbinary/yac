@@ -2,8 +2,8 @@ import rt.os {host_arch, host_format}
 import back.backend {compile_native, dump_anf, dump_ast, dump_cps, dump_lir, dump_lex, dump_uncps, eval_cps_src, pkg_set, link_set, verify_lir, heap_dump_set}
 import back.emit.emit {asm_dump_set}
 import back.jit {compile_jit, compile_uncps, jit_asm_dump_set, jit_dump_live, jit_lir_dump_set, jit_load_yjit}
-import back.pack.elf {elf_int_set, syms_enable}
-import back.pack.target {mk_jit_target, mk_target, parse_arch_name, parse_format_name, target_shared}
+import back.pack.elf {elf_int_set, syms_enable, funsym_get}
+import back.pack.target {mk_jit_target, mk_target, parse_arch_name, parse_format_name, target_shared, target_vaddr, target_text_off}
 import rt.runtime {rt_w_set, rt_pw_set}
 import lang.scheme {scheme_to_yac}
 import lib.log {log, log_i, log_set_hush}
@@ -43,7 +43,7 @@ let usage(_) =
   let _ = print("  --pkg DIR[,DIR]  package roots (before ./pkg and this yc)") in
   let _ = print("  --link M[,M]     pkg link chain (embed|dylib|yjit|stub)") in
   let _ = print("  --link PKG=M[,...]  per-package override; repeat to accumulate") in
-  let _ = print("  -g, --syms       write ELF function symbols (nm/gdb)") in
+  let _ = print("  -g, --syms       write function symbols (ELF symtab; other formats .map)") in
   let _ = print("  --arch x86_64|arm64|riscv64|arm32") in
   let _ = print("  --format elf|pe|macho|yjit   (default: host)") in
   let _ = print("  --shared         ELF .so / PE .dll / Mach-O .dylib (C ABI exports)") in
@@ -101,6 +101,22 @@ let dylib_suffix(fmt) =
 let dylib_out(path, fmt) =
   let suf = dylib_suffix(fmt) in
   if ends_with_str(path, suf) then path else str_cat(path, suf)
+
+/* -g on PE/Mach-O: write a sidecar `.map` with each proc's final address.
+ * ELF embeds a symtab; the PE/Mach-O packers do not, and gdb otherwise
+ * cannot map a JIT/PE return address back to the generated function. */
+let write_sym_map(outpath, t) =
+  let d = funsym_get(0) in
+  let base = target_vaddr(t) + target_text_off(t) in
+  let rec(xs, acc) =
+    if xs == [] then acc
+    else
+      let e = nth(xs, 0) in
+      let line = str_cat(int_to_str(base + nth(e, 1)),
+        str_cat(" ", str_cat(nth(e, 0), "\n"))) in
+      rec(drop(xs, 1), str_cat(acc, line)) in
+  let _ = write_file(str_cat(outpath, ".map"), rec(d, "")) in
+  0
 
 let has_flag(fs, name, i) =
   if i >= len(fs) then false
@@ -382,6 +398,7 @@ let run_cli(pr) =
                   let _ = log_i("yc", "bin_len", bytes_len(bin)) in
                   let _ = log("yc", "write") in
                   let _ = write_file(outpath, bin) in
+                  let _ = if fl(spec, "syms") then write_sym_map(outpath, t) else 0 in
                   let _ = log_i("prof", "total", time_ms() - t0) in
                   let _ = log("yc", "done") in
                   0 in

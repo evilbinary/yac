@@ -1634,3 +1634,214 @@ array-like 回调 → division 的 boxed/boolean ToPrimitive。
      回归：`rest_method_named`、`rest_trailing_zero_method`、
      `reduce_callback_args`；`make test-pkg CASE=lang_js_switch` PASS。
   正在用新翻译器重编 main197 验证竖线/边框。
+- **真实 PNG 解码（2026-12-11）**：之前 `Image` stub 只返回 1×1 占位，
+  `app/native/libyui_canvas.c` 只链接 SDL2/SDL2_ttf，没有图片入口；
+  yui 主库虽然链接 SDL2_image，但 Canvas2D 独立桥没有暴露它。现在：
+  - `yui_yac_canvas_image(id, path, ...)` 用 `IMG_Load` 解码 PNG/JPEG
+    并拷入 canvas（`id==0` 时按图片尺寸新建 canvas），失败返回 0；
+  - `yui_yac_canvas_size(id)` 返回 `(w<<16)|h`；
+  - `Image.src` setter 走 `_browser_image_load`，按 `YAC_ASSETS`
+    （默认 `app/js`）解析相对路径，成功后替换 `$cvid/$cw/$ch`；
+    `file:///assets/...` 会去掉 `file://` 前缀再解析（Pixi 用
+    `location.href` 拼绝对 URL），`data:` 能力探测不报错；
+    文件不存在时打印 `image: cannot load <path>`，不再静默用占位图；
+  - `document.createElement("img")` 也返回 Image stub。
+  回归：`tests/app/image.yac`（b1.png 288×32，缺失文件返回 0，
+  `Image.src` 走 `file:///assets/...` 后 naturalWidth 为 288），
+  `make test-app CASE=image` PASS。
+- **Image.complete 提前为 true（2026-12-11）**：Pixi 的 ImageSource 在
+  设置 `src` 前先看 `img.complete`；stub 之前恒为 `true`，Pixi 直接拿
+  1×1 占位图当已加载，`Assets.get("gameplay/b1")` 得到的纹理宽度是 1，
+  方块格子算出来是 0.11×1，全部不可见。现在 `complete` 初始为
+  `false`，真实解码成功后才置 `true`；失败置 `false` 并触发 `onerror`。
+  这解释了“棋盘在、方块不在”的原因。
+- **Pixi CanvasPool 巨大画布（2026-12-11）**：`PIXIAPP cv4` 出现
+  `587270752x587270752` 的画布。Pixi 在真实尺寸确定前会先建 canvas，
+  缺失/NaN 尺寸被原样存进 `$cw/$ch`，`drawImage` 的目标矩形也随之
+  变成 5 亿像素，`yui_canvas_draw_canvas` 即使每次写越界也要循环
+  `dh*dw` 次，场景加载因此卡几分钟。修复：
+  - `_browser_dim` 把 canvas 宽高限制为 finite 且 1..8192；
+  - native `canvas_new/resize` 拒绝 >8192；
+  - `yui_yac_canvas_draw_canvas` 循环范围先与目标画布求交，不再遍历
+    整个巨大的 dw/dh。
+  这是通用 Canvas2D stub 修复，不涉及 Tetris 逻辑。
+- **自动按键的实时启动竞态（2026-12-11）**：菜单/Pixi app 的启动依赖
+  真实时间；帧变快后固定的 `YAC_AUTO_AT` 会在菜单挂载前触发，按键丢失。
+  新增：
+  - `YAC_AUTO_WAIT=1`：第一下按键等到 `window.__PIXI_APP__` 成为对象；
+  - `YAC_SHOT_READY_AT=<n>`：在 ready 后第 n 帧截图，避免和场景加载/
+    第一次 tick 的固定帧号耦合；
+  - `YAC_FRAME_SLEEP=<ms>`：headless 每帧 sleep，模拟真实浏览器节奏。
+    实测 app boot 有实时依赖：3000 帧/109 秒跑完时菜单仍未挂载，
+    而 1.1 秒/帧的 run 在第 190 帧左右能加载 b11。
+    `YAC_FRAME_SLEEP_UNTIL=<frame>` 让 sleep 只作用于菜单 boot 阶段，
+    之后恢复快速帧，避免 sleep 把游戏 tick 拖死。
+  - `YAC_SHOT_ATTACH_AFTER=<frame>`：在指定帧之后第一次 canvas attach
+    的下一帧截图。游戏 canvas 在 `load-scene` 里 append，此时场景图
+    已经建好，但第一次 ticker tick（会卡住）还没跑；用于抓游戏画布。
+  - `YAC_SHOT_ON_DRAW=1`：每次显示 canvas 绘制前覆盖写截图文件；
+    卡住前的最后一次写就是渲染到的最远状态，用于定位第一次 tick
+    卡在哪一笔绘制之后。
+  - 注意：`__PIXI_APP__` 是菜单选中后才创建的，`YAC_AUTO_WAIT=1`
+    等它会永远等不到；菜单本身是 DOM，固定帧 + `YAC_FRAME_SLEEP`
+    才是可靠组合。
+- **ImageData 反复分配（2026-12-11）**：Pixi 的 CanvasRenderer 会反复
+  申请同尺寸 `getImageData/createImageData`，旧实现每次都新建一个
+  `w*h*4` 的 yac list，800×600 时每帧数十 MB，堆很快到 1.6GB。现在按
+  `wxh` 缓存并复用 data 数组。
+- **Map/Set 线性扫描（2026-12-11）**：`js_map`/`js_set` 之前把条目放在
+  一个 list 里，`get/has/set` 每次用 `_js_seq` 线性扫描。Pixi 的
+  text/style 缓存条目越来越多，第一次 HUD 渲染就卡在 `_js_seq`，
+  进程内存涨到 1.6GB。现在：
+  - 对象/函数/数组 key 分配稳定 `$mid`，字符串/数字按值生成 hash key；
+  - `$hmap` 是 fmap 索引，`get/has/set/delete` O(1)；
+  - `$data` list 保留用于 keys/values/entries/forEach 的插入顺序；
+  - Map/Set 构造器带 iterable 时直接写 `$data`，`$hmap` 在第一次
+    访问时惰性建立。
+  回归：`make test-pkg CASE=lang_js_switch` PASS（含 `new_map_entries`、
+  `set_spread`、`new Set([1,2,2,3])`）。
+- **`-g` 的 PE 支持（2026-12-11）**：`yc -g` 之前只写 ELF symtab，
+  PE 上不写任何符号，gdb 只能看到 `??`。现在 PE/Mach-O 会在可执行文件
+  旁写 `<exe>.map`，每行 `<最终地址> <proc 名>`，地址按
+  `image_base + text_off + proc_off` 计算；ELF 仍写 symtab。
+  用 `make yc` 重编编译器后，小程序验证 `lang.jsrt/_js_seq` 地址正确。
+  第一次用 map 抓到卡点 PC 在 `gui.yui/yui_sym2`，栈上是
+  `_browser_sleep`/`yui_ticks`，确认那次是 CI sleep 而不是游戏死循环；
+  据此新增 `YAC_FRAME_SLEEP_UNTIL`。
+- **`yui_sym2` 收到巨大符号名（2026-12-11）**：继续用 `.map` 抓
+  `YAC_FRAME_SLEEP_UNTIL` 之后的真实卡点：
+  - PC `0x42095d` → `yac_str_hash +766`
+  - 栈 `0x4529f8` → `data.fmap/fmap_get +1423`
+  - 栈 `0x56a9c6` → `gui.yui/yui_sym2 +2144`
+  说明 `yui_sym2(name)` 的 `name` 是一个超大字符串（很可能是 DOM 树
+  JSON 被误当成符号名），`fmap_get` 对它做 hash 时卡死。已加保护：
+  `name` 必须是长度 ≤128 的字符串，否则打印 `YUI_SYM_BAD n=... pre=...`
+  并直接返回 0，不再 hash。
+  随后 `.map` 又抓到一次 `yac_alloc`/`yac_str_slice`/`fmap_get_h`/
+  `yui_sym2`：诊断里的 `pre = str_slice(name, 0, 40)` 被无条件计算，
+  `yui_sym2` 每个符号查找都分配一个 40 字符子串，hot path 被拖死、
+  堆涨到 1.6GB。已把 `pre` 移进 `if bad` 分支；正常短符号名只做
+  `str_len` + 比较 + `fmap_get`。
+- **闭包 identity / rest 标记哈希（2026-12-11）**：`obj_rest_marks` 之前按
+  **闭包实例** 登记，游戏每帧创建闭包导致链表无限增长；8192 cap 保住帧率
+  但丢 late closure 的 rest 标记，CLJS protocol 参数错位，报
+  `ITransientCollection.-persistent! ... number: 0`。已加编译器原语
+  `funptr(f)`（读闭包 offset 16 的代码指针）：
+  - 同一函数表达式的所有闭包共享 `funptr`，不同表达式不同（已用
+    `make(1)`/`make(2)` 验证）；
+  - `obj_rest_marks` 改成 fmap，key = `int_to_str(funptr(fn))`；
+  - 去掉 8192 cap；rest arity 只登记一次，不再按实例增长。 
+  编译链：`src-self/front/lir.yac`（prim 列表/arity/lowering）+
+  `src-self/back/emit/emit_x86_64.yac`（`funptr` op）+ `make yc`。
+- **对象注册表统一哈希化（2026-12-11，KISS/SOLID）**：剩下的线性表
+  也改成按稳定 id 的 fmap：
+  - 新增 `ptr_id(v)`（堆值地址，GC 非移动，稳定）；
+  - `_js_fnprops`/`obj_fnprops` key = `funptr`（同一函数表达式共享）；
+  - `obj_ctors`/`obj_find_proto` key = `ptr_id`（构造函数实例）；
+  - `_js_map_key` 对对象/闭包/数组直接用 `ptr_id`，不再写 `$mid`，
+    不再污染函数属性表。
+  这样查找 O(1)，注册表也不再按每帧闭包实例保活。`lang_js_switch`
+  PASS，`ptr_id` 探针 aa=1/ab=0/fg=0/ff=1。
+- **Canvas 子路径（2026-12-11）**：`moveTo` 之前把整个 `pp` 重置，
+  而 Canvas 的 `moveTo` 只是开始新子路径；`draw-grid` 的多个
+  `moveTo`+`lineTo` 只留下最后一条线。现在路径用 `["m",x,y]` 标记
+  子路径，`stroke` 把 marker 当线段起点，`fill_poly` 先过滤 marker。
+- **`list_push` 返回值误用（2026-12-11，A 类语义 bug）**：路径修复后
+  `stroke` 仍只看到 1 个点。根因是 `list_push(xs, v)` **原地修改并返回
+  非列表值**，而 `moveTo`/`lineTo` 写成
+  `cur2 = list_push(cur, [x, y])`，再把 `cur2` 写回 `box(pp)`，路径因此
+  变成 0/无效值。改为纯函数 `append(box_get(pp), [pt])` 后，
+  `strokeCall 3`。这是通用语义错误（凡是把 `list_push` 返回值当列表用
+  的代码都会中招），不是 Pixi 特例。回归：
+  `tests/app/canvas.yac` 新增 `moveTo`+单条 `lineTo`+`stroke` 后
+  `yui_canvas_pixel(30,30)` 必须为绿色；新增 native 探针
+  `yui_yac_canvas_pixel`（`app/native/yui_canvas.c`、`yui_yac.c`），
+  `make test-app CASE=canvas` PASS。
+- **drawImage 浮点参数直传 ccall（2026-12-11，A 类语义/调用边界）**：
+  Pixi 的 CanvasRenderer 传 `sx/sy/sw/sh` 是 float（96.0/32.0），
+  `_browser_draw_image` 只把目标矩形转 int，源矩形仍按 float 传给
+  `yui_canvas_draw_canvas`；C 侧按 int 读到位模式（日志里 8.9 亿的
+  数值），`sw/sh` 越界后所有采样被跳过，纹理精灵静默不可见。
+  修复：源矩形也走 `_browser_i`。回归：`tests/app/canvas.yac` 的
+  Texture 解包用例改用 `0.0/8.0` 浮点参数并断言像素。
+- **Canvas 状态分裂在两个 .so（2026-12-11，B 类宿主完整性）**：
+  `libyui_yac.so` 缺 `yui_yac_canvas_image/size/set_draw`，这三个符号
+  回退到 `libyui_canvas.so`，而两个库各有独立的 `g_yac_cv` 数组。
+  结果：渲染画布/图集 canvas 的 id 分别属于不同 boot 实例，
+  `drawImage(dst=7, src=1)` 在 dst 库里采样到的是另一个 6x1 画布，
+  方块和 HUD 纹理因此永远画不出来（网格只用 dst 画布，所以正常）。
+  修复：把 image/size/set_draw 补进 `app/native/yui_yac.c` 并重编
+  `libyui_yac.so`，所有 canvas 符号命中同一个库、同一份状态。
+  验证：`make test-app CASE=canvas/image` PASS；`yui_canvas_pixel`
+  读到的图集像素 alpha=255。
+- **Pixi 纹理对象未解包（2026-12-11，B 类 stub 完整性）**：场景树里
+  `current`/`ghost`/`hold`/`next` 和 4 个 `piece-cell` 都已创建，每帧也有
+  `drawImage 96 0` 调用，但画面只有网格。根因：Pixi 的 CanvasRenderer
+  把 `Texture`/`CanvasSource` 包装对象传给 `ctx.drawImage`，而
+  `_browser_draw_image` 只认 `img.$cvid`，取不到就静默 return，所有精灵
+  （方块、HUD 文本）都不落像素。现在统一解包：
+  `img.$cvid` → `img.source.resource.$cvid` → `img.canvas.$cvid` →
+  `img.resource.$cvid`；`_browser_draw_image_args` 的 3/5 参数尺寸也用
+  同一个 resolver。诊断开关：`YAC_DEBUG_IMG=1` 打印
+  `IMG cid/sid/iw/src/box`，`YAC_DEBUG_STAGE=1` 打印 Pixi 场景树
+  （`STG <label> vis=.. tex=.. n=..`）。
+- **截图选择 render target（2026-12-11）**：Pixi CanvasRenderer 创建
+  `cv5 800x600 at=1`（display）和 `cv6 800x600 at=0`（render target）。
+  headless 下 native present 被跳过，`cv5` 可能是黑的；截图选择器改为
+  优先选**最大 canvas**（同尺寸取最后一个），即 `cv6`。
+- **当前阻塞（2026-12-11）**：第二次 Enter 后场景切换成功（205 帧截图
+  可见棋盘区域），但第一次游戏 tick（约 210 帧）卡在渲染路径；
+  `gdb` PC 落在 `_js_seq`，内存 1.6GB。已加 `PIXIAPP children=<n>`
+  探针，下一步确认 stage 是否被重复挂载，或第一次 render 内部循环。
+- **Canvas 调试打印拖慢游戏（2026-12-11）**：`moveTo` 的
+  `MOVETO-BAD` 诊断写成 `not (_browser_finite2(x, y)) and env_get(...) != 0`。
+  YAC 的 `not` 作用于整个后续表达式，实际解析成
+  `not (finite2 and env != 0)`，未设置 `YAC_DEBUG_GL` 时每帧仍然打印
+  所有网格 `moveTo`，日志刷屏并把帧率拖到无法在超时内到达截图帧。
+  已改成 `(not (_browser_finite2(x, y))) and ...`；路径本身仍由
+  `if _browser_finite2(...)` 决定，不受影响。
+- **Headless 帧率（2026-12-11）**：即使 `YUI_HEADLESS=1`，
+  `_browser_present` 仍逐帧把所有 attached canvas 上传到 SDL renderer，
+  实测约 1–2 秒/帧，220 帧的回归在 600 秒超时内跑不到。
+  headless 下只需要 CPU 画布缓冲供 `yui_canvas_snapshot` 使用，已让
+  `_browser_present` 在 `YUI_HEADLESS` 时直接返回；截图路径不变。
+  资源来自 https://github.com/hulang1024/tetris 的
+  `client/assets/gameplay`，放在 `app/js/assets/gameplay`。
+
+## 2026-12-12：Tetris 首次完整画面（网格 + 方块 + HUD）
+
+`main_gen244`（`yc -g`）+ `libyui_yac.so` 统一 canvas 库后，300 帧截图
+`build/test_tmp/m244_canvas.png` 可见：
+
+- 完整棋盘网格/边框；
+- 顶部橙色 L 形方块；
+- HUD：`SPEED LV 0`、`LINES 0`、`SCORE 0`；
+- 右上 NEXT 预览方块。
+
+本轮四个独立根因（都已加回归到 `tests/app/canvas.yac`）：
+
+1. **A 类路径语义**：`list_push` 原地修改且返回值不是列表，
+   `moveTo/lineTo` 把返回值写回路径导致路径只剩 marker。
+   回归：`moveTo`+`lineTo`+`stroke` 后像素必须为绿色。
+2. **B 类纹理解包**：Pixi 传 `Texture/CanvasSource` 包装对象给
+   `ctx.drawImage`；只认 `$cvid` 会静默跳过所有精灵。
+   回归：构造 `source.resource` 链并断言像素。
+3. **B 类库状态分裂**：`libyui_yac.so` 缺 `canvas_image/size/set_draw`，
+   符号回退到 `libyui_canvas.so`，两套 `g_yac_cv` 数组使图集 id 与渲染
+   画布 id 不通。修复：把三个符号补进 `yui_yac.c` 并重编 .so。
+   回归：image→canvas_new blit 像素断言 + `GetProcAddress` 全符号检查。
+4. **A 类调用边界**：`drawImage` 源矩形 `sx/sy/sw/sh` 是 float，直传
+   ccall 被 C 按 int 读成位模式，采样越界。修复：源矩形也 `_browser_i`。
+   回归：同一 drawImage 用例改用 `0.0/8.0` 浮点参数。
+
+验证命令：
+
+```bash
+make test-app CASE=canvas      # PASS
+make test-app CASE=image       # PASS
+YUI_HEADLESS=1 YUI_AUTO_FRAMES=340 YAC_FRAME_SLEEP=1000 \
+YAC_FRAME_SLEEP_UNTIL=170 YAC_AUTO_AT=160 YAC_AUTO_KEY=Enter \
+YAC_AUTO_PRE=ArrowDown YAC_AUTO_N=3 YAC_SHOT_AT=300 \
+YAC_CANVAS_SHOT=build/test_tmp/m244_canvas.bmp \
+./build/test_tmp/main_gen244.exe
+```

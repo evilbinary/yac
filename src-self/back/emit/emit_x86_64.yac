@@ -977,6 +977,27 @@ let x86_op_is_int(st, insn) =
   let _ = shl_rax_1(b) in
   let _ = emit_store_rax_slot(b, nth(insn, 1)) in
   emit_st4(st, b, nth(st, 1), nth(st, 2), nth(st, 3))
+
+/* Code pointer of a closure (fnptr@16, see x86_cop_closure). All closures of
+ * the same function expression share it, so it is a stable rest-arity key. */
+let x86_op_funptr(st, insn) =
+  let b = nth(st, 0) in
+  let _ = emit_load_rax_slot(b, nth(insn, 2)) in
+  let _ = and_rax_1(b) in
+  let _ = mov_rax_rax_disp32(b, 16) in
+  let _ = shl_rax_1(b) in
+  let _ = emit_store_rax_slot(b, nth(insn, 1)) in
+  emit_st4(st, b, nth(st, 1), nth(st, 2), nth(st, 3))
+
+/* Stable identity of any heap value (untagged address, tagged as an int).
+ * The GC is non-moving mark/sweep, so this is a valid fmap key. */
+let x86_op_ptr_id(st, insn) =
+  let b = nth(st, 0) in
+  let _ = emit_load_rax_slot(b, nth(insn, 2)) in
+  let _ = and_rax_1(b) in
+  let _ = shl_rax_1(b) in
+  let _ = emit_store_rax_slot(b, nth(insn, 1)) in
+  emit_st4(st, b, nth(st, 1), nth(st, 2), nth(st, 3))
 let x86_op_obj_sti(st, insn) =
   let b = nth(st, 0) in
   let _ = emit_load_rax_slot(b, nth(insn, 1)) in
@@ -1881,6 +1902,8 @@ let x86_reg_ops =
   let _ = emit_reg("x86_64", "mset", x86_op_mset) in
   let _ = emit_reg("x86_64", "tag", x86_op_tag) in
   let _ = emit_reg("x86_64", "is_int", x86_op_is_int) in
+  let _ = emit_reg("x86_64", "funptr", x86_op_funptr) in
+  let _ = emit_reg("x86_64", "ptr_id", x86_op_ptr_id) in
   let _ = emit_reg("x86_64", "alloc", x86_cop_alloc) in
   let _ = emit_reg("x86_64", "alloc_s", x86_cop_alloc_s) in
   let _ = emit_reg("x86_64", "ld64", x86_cop_ld64) in
@@ -2068,7 +2091,7 @@ let emit_insn_go(st, insn, is_entry, is_raw) =
          or k == "gset" then
       emit_x86_i_raw(st, insn)
     else if k == "kind" or k == "mref" or k == "mset" or k == "tag"
-         or k == "is_int" or k == "alloc" or k == "obj_sti" or k == "obj_st_int"
+         or k == "is_int" or k == "funptr" or k == "ptr_id" or k == "alloc" or k == "obj_sti" or k == "obj_st_int"
          or k == "alloc_s" or k == "mref8" or k == "mset8" or k == "ld64" or k == "st64"
          or k == "write1" or k == "clock" or k == "glob" or k == "gst" or k == "time_ms"
          or k == "time_str" or k == "argc" or k == "argv" then

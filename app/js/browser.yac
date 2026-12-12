@@ -26,7 +26,7 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   js_browser_canvas
 import data.fmap { fmap_new, fmap_get, fmap_put }
 import fs.io { write_file }
-import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_screenshot, yui_window_size, yui_update }
+import gui.yui { yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_image, yui_canvas_size, yui_canvas_set_draw, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_screenshot, yui_window_size, yui_update }
 import os.env { get as env_get }
 import text.str { trim, find }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
@@ -366,8 +366,11 @@ let _js_st_xhr_make(_) =
     if kind(cb) == 6 then cb(0) else 0 in
   let _ = fmap_put(nth(o, 1), "open", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "send", fun(_body) ->
-    (let _ = fire("onreadystatechange") in
-     (let _ = fire("onprogress") in fire("onload")))) in
+    if env_get("YAC_NO_XHR") != 0 then 0
+    else
+      (let _ = if env_get("YAC_DEBUG_XHR") != 0 then print("XHR SEND") else 0 in
+       (let _ = fire("onreadystatechange") in
+        (let _ = fire("onprogress") in fire("onload"))))) in
   let _ = fmap_put(nth(o, 1), "abort", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
@@ -801,7 +804,8 @@ let _dom_attach_size(c) =
     else [16, 16]
 
 let _dom_attach_yui(pid, cid, c) =
-  if not _dom_ok(0) then 0
+  if env_get("YAC_NO_YUI_UPDATE") != 0 then 0
+  else if not _dom_ok(0) then 0
   else if pid == 0 or cid == 0 then 0
   else
     let q = str_chr(34) in
@@ -870,7 +874,7 @@ let _dom_update_size(x) =
     let j = str_cat("{\"target\":\"", str_cat(id,
       str_cat("\",\"change\":{\"size\":[", str_cat(int_to_str(nth(sz, 0)),
         str_cat(",", str_cat(int_to_str(nth(sz, 1)), "]}}")))))) in
-    let r = yui_update(j) in
+    let r = if env_get("YAC_NO_YUI_UPDATE") != 0 then 0 else yui_update(j) in
     let _ = if env_get("YAC_DEBUG_DOM") != 0 then
       print(str_cat("YUISZ ", str_cat(id, str_cat(" ", str_cat(j, str_cat(" rc=", int_to_str(r))))))) else 0 in
     r
@@ -1279,6 +1283,25 @@ let _browser_keyleft = box_new()
 let _ = box_set(_browser_keyleft, 0)
 let _browser_predone = box_new()
 let _ = box_set(_browser_predone, 0)
+let _browser_ready_frame = box_new()
+let _ = box_set(_browser_ready_frame, 0 - 1)
+let _browser_attach_frame = box_new()
+let _ = box_set(_browser_attach_frame, 0 - 1)
+let _browser_game_cid = box_new()
+let _ = box_set(_browser_game_cid, 0)
+let _browser_shot_done = box_new()
+let _ = box_set(_browser_shot_done, 0)
+let _browser_draw_n = box_new()
+let _ = box_set(_browser_draw_n, 0)
+
+/* CI: overwrite the capture file with the display canvas before each draw
+ * op. The last write before a hang is the furthest rendered state. */
+let _browser_snap_draw(cid) =
+  if env_get("YAC_SHOT_ON_DRAW") == 0 or cid == 0
+     or cid != box_get(_browser_game_cid) then 0
+  else
+    (let p = env_get("YAC_CANVAS_SHOT") in
+     if p == 0 then 0 else yui_canvas_snapshot(cid, p))
 
 let _browser_hv(c) =
   if c >= 48 and c <= 57 then c - 48
@@ -1369,10 +1392,16 @@ let _browser_trace(nm, a, b) =
       str_cat(" ", _js_str(b)))))))
   else 0
 let _browser_trace4(nm, a, b, c, d) =
-  if env_get("YAC_DEBUG_GL") != 0 then
-    print(str_cat("CTX ", str_cat(nm, str_cat(" ", str_cat(_js_str(a),
+  if env_get("YAC_DEBUG_GL") != 0 then    print(str_cat("CTX ", str_cat(nm, str_cat(" ", str_cat(_js_str(a),
       str_cat(" ", str_cat(_js_str(b), str_cat(" ", str_cat(_js_str(c),
       str_cat(" ", _js_str(d)))))))))))
+  else 0
+/* Same as trace4 but carries the target canvas id, so a log line can be
+ * attributed to the display canvas vs a pool/render-target canvas. */
+let _browser_tracec(nm, cid, a, b) =
+  if env_get("YAC_DEBUG_GL") != 0 then
+    print(str_cat("CTXC ", str_cat(nm, str_cat(" cid=", str_cat(_js_str(cid),
+      str_cat(" ", str_cat(_js_str(a), str_cat(" ", _js_str(b)))))))))
   else 0
 
 let _browser_arga(c, ga) =
@@ -1411,6 +1440,26 @@ let _browser_my(m, x, y) = nth(m, 1) * x + nth(m, 3) * y + nth(m, 5)
  * line from the canvas origin (the big triangle over the Tetris board). */
 let _browser_finite(v) = v == v and abs(v) < (1.0 / 0.0)
 let _browser_finite2(x, y) = _browser_finite(x) and _browser_finite(y)
+
+/* Canvas.moveTo starts a new subpath without clearing earlier ones. The path
+ * keeps ["m",x,y] markers so stroke/fill can treat each subpath separately. */
+let _browser_is_move(p) =
+  let k = kind(p) in
+  let chk(_) = if len(p) > 2 then nth(p, 0) == "m" else false in
+  if k == 2 then chk(0)
+  else if k == 5 then chk(0)
+  else false
+
+let _browser_clean_pts(pts) =
+  let r = list_new() in
+  let n = len(pts) in
+  let rec(i) =
+    if i >= n then r
+    else
+      (let p = nth(pts, i) in
+       (let _ = if _browser_is_move(p) then 0 else list_push(r, p) in
+        rec(i + 1))) in
+  (let _ = rec(0) in r)
 
 let _browser_bbox(m, x, y, w, h) =
   let x0 = _browser_mx(m, x, y) in
@@ -1571,8 +1620,10 @@ let _browser_poly_y(m, pts, n, y, maxy, cid, color) =
     let xs = _browser_poly_sort(_browser_poly_pass(m, pts, n, y, 0, list_new())) in
     let _ = _browser_poly_spans(cid, xs, y, color, 0) in
     _browser_poly_y(m, pts, n, y + 1, maxy, cid, color)
-let _browser_fill_poly(cid, m, pts, color) =
-  let n = len(pts) in
+let _browser_fill_poly(cid, m, pts0, color) =
+  let pts = _browser_clean_pts(pts0) in
+  let n0 = len(pts) in
+  let n = if n0 > 4096 then 4096 else n0 in
   if n < 3 then 0
   else
     let y0 = _browser_poly_miny(m, pts, n, 0, 0) in
@@ -1581,54 +1632,85 @@ let _browser_fill_poly(cid, m, pts, color) =
     /* A bad transform can turn one edge into an enormous scanline range;
      * cap it so a stray coordinate cannot lock the whole frame. */
     if not (_browser_finite(y0) and _browser_finite(y1)) then 0
-    else if y1 < y0 or y1 - y0 > 20000 then 0
+    else if y1 < y0 or y1 - y0 > 4096 then 0
     else _browser_poly_y(m, pts, n, y0, y1, cid, color)
 
 let _browser_stroke_pts(cid, m, pts, lw, color) =
-  let n = len(pts) in
+  let n0 = len(pts) in
+  let n = if n0 > 4096 then 4096 else n0 in
   let _ = _browser_trace("stroke", n, lw) in
   let go(i) =
     if i + 1 >= n then 0
     else
       (let a = nth(pts, i) in
        (let b = nth(pts, i + 1) in
-        (let x0 = _browser_mx(m, nth(a, 0), nth(a, 1)) in
-         (let y0 = _browser_my(m, nth(a, 0), nth(a, 1)) in
+        (if _browser_is_move(b) then go(i + 1)
+         else
+        (let pa = if _browser_is_move(a) then [nth(a, 1), nth(a, 2)] else a in
+        (let x0 = _browser_mx(m, nth(pa, 0), nth(pa, 1)) in
+         (let y0 = _browser_my(m, nth(pa, 0), nth(pa, 1)) in
           (let x1 = _browser_mx(m, nth(b, 0), nth(b, 1)) in
            (let y1 = _browser_my(m, nth(b, 0), nth(b, 1)) in
             (let _ =
                if _browser_finite2(x0, y0) and _browser_finite2(x1, y1) then
                  yui_canvas_line(cid, _browser_i(x0), _browser_i(y0), _browser_i(x1), _browser_i(y1), lw, color)
                else 0 in
-             go(i + 1)))))))) in
+             go(i + 1)))))))))) in
   go(0)
 
 /* Canvas.drawImage has three shapes: (img,dx,dy), (img,dx,dy,dw,dh) and the
  * nine-argument atlas form (img,sx,sy,sw,sh,dx,dy,dw,dh). Pixi's canvas
  * batcher always uses nine, so ignoring the source rectangle shifted every
  * atlas frame. */
+/* Canvas2D drawImage accepts a canvas, an Image, or a bitmap. Pixi's
+ * CanvasRenderer passes its Texture/CanvasSource wrapper here, not the raw
+ * backing canvas; unwrap the common source/resource/canvas chain so sprite
+ * cells and Text glyph textures reach the native blit. Generic DOM/Canvas
+ * plumbing, no game-specific knowledge. */
+let _browser_img_cv(img) =
+  if img == 0 or kind(img) != 2 then 0
+  else if fmap_get(nth(img, 1), "$cvid") != 0 then img
+  else
+    (let src = fmap_get(nth(img, 1), "source") in
+     (let r1 = if src != 0 and kind(src) == 2 then fmap_get(nth(src, 1), "resource") else 0 in
+      (let c1 =
+         if r1 != 0 and kind(r1) == 2 and fmap_get(nth(r1, 1), "$cvid") != 0 then r1
+         else if src != 0 and kind(src) == 2 and fmap_get(nth(src, 1), "$cvid") != 0 then src
+         else 0 in
+       (if c1 != 0 then c1
+        else
+          (let c = fmap_get(nth(img, 1), "canvas") in
+           (let c2 = if c != 0 and kind(c) == 2 and fmap_get(nth(c, 1), "$cvid") != 0 then c else 0 in
+            (if c2 != 0 then c2
+             else
+               (let r = fmap_get(nth(img, 1), "resource") in
+                if r != 0 and kind(r) == 2 and fmap_get(nth(r, 1), "$cvid") != 0 then r else 0))))))))
+
 let _browser_draw_image(cid, m, img, sx, sy, sw, sh, dx, dy, dw, dh) =
   let _ = _browser_trace4("drawImage", sx, sy, dx, dy) in
-  let sid = fmap_get(nth(img, 1), "$cvid") in
+  let _ = _browser_tracec("drawImage", cid, sx, dy) in
+  let _ = _browser_snap_draw(cid) in
+  let cv = _browser_img_cv(img) in
+  let sid = if cv == 0 then 0 else fmap_get(nth(cv, 1), "$cvid") in
   if sid == 0 then 0
   else
-    (let iw = fmap_get(nth(img, 1), "$cw") in
-     (let ih = fmap_get(nth(img, 1), "$ch") in
-      (let b = _browser_bbox(m, dx, dy, dw, dh) in
-       (if not (_browser_bbox_ok(b)) then 0
-        else
-         (let x0 = _browser_i(nth(b, 0)) in
-          (let y0 = _browser_i(nth(b, 1)) in
-           (let x1 = _browser_i(nth(b, 2)) in
-            (let y1 = _browser_i(nth(b, 3)) in
-             yui_canvas_draw_canvas(cid, sid, sx, sy, sw, sh, x0, y0, x1 - x0, y1 - y0)))))))))
+    (let b = _browser_bbox(m, dx, dy, dw, dh) in
+     (if not (_browser_bbox_ok(b)) then 0
+      else
+       (let x0 = _browser_i(nth(b, 0)) in
+        (let y0 = _browser_i(nth(b, 1)) in
+         (let x1 = _browser_i(nth(b, 2)) in
+          (let y1 = _browser_i(nth(b, 3)) in
+           yui_canvas_draw_canvas(cid, sid, _browser_i(sx), _browser_i(sy),
+             _browser_i(sw), _browser_i(sh), x0, y0, x1 - x0, y1 - y0)))))))
 
 /* Arity normalisation lives outside _browser_ctx: the stub builder is one
  * long `let ... in` chain and a few extra nested lets push the parser over
  * its recursion limit. */
 let _browser_draw_image_args(cid, m, img, a1, a2, a3, a4, a5, a6, a7, a8) =
-  let iw = fmap_get(nth(img, 1), "$cw") in
-  let ih = fmap_get(nth(img, 1), "$ch") in
+  let cv = _browser_img_cv(img) in
+  let iw = if cv == 0 then 0 else fmap_get(nth(cv, 1), "$cw") in
+  let ih = if cv == 0 then 0 else fmap_get(nth(cv, 1), "$ch") in
   let src = if a8 != _js_undefv then [a1, a2, a3, a4] else [0, 0, iw, ih] in
   let d = if a8 != _js_undefv then [a5, a6, a7, a8]
           else if a4 != _js_undefv then [a1, a2, a3, a4]
@@ -1668,14 +1750,17 @@ let _browser_ctx_base(o, cv, cid, mb) =
 
 let _browser_ctx_text(o, cid, mb, sb) =
   let _ = fmap_put(nth(o, 1), "fillText", fun(t, x, y) ->
-    (let fs = _browser_font_size(fmap_get(nth(o, 1), "font")) in
-    let al = fmap_get(nth(o, 1), "textAlign") in
-    let ali = if al == "center" then 1 else if al == "right" or al == "end" then 2 else 0 in
-    let bl = fmap_get(nth(o, 1), "textBaseline") in
-    let bli = if bl == "middle" then 1 else 2 in
-    _browser_fill_text_cid(cid, box_get(mb), t, x, y, fs,
-      _browser_arga(_browser_color(fmap_get(nth(o, 1), "fillStyle")), fmap_get(nth(o, 1), "globalAlpha")),
-      ali, bli))) in
+    if env_get("YAC_NO_TEXT") != 0 then 0
+    else
+    (let _ = _browser_snap_draw(cid) in
+     (let fs = _browser_font_size(fmap_get(nth(o, 1), "font")) in
+      let al = fmap_get(nth(o, 1), "textAlign") in
+      let ali = if al == "center" then 1 else if al == "right" or al == "end" then 2 else 0 in
+      let bl = fmap_get(nth(o, 1), "textBaseline") in
+      let bli = if bl == "middle" then 1 else 2 in
+      _browser_fill_text_cid(cid, box_get(mb), t, x, y, fs,
+        _browser_arga(_browser_color(fmap_get(nth(o, 1), "fillStyle")), fmap_get(nth(o, 1), "globalAlpha")),
+        ali, bli)))) in
   let _ = fmap_put(nth(o, 1), "strokeText", fun(t, x, y) -> 0) in
   let _ = fmap_put(nth(o, 1), "measureText", fun(t) ->
     (let _ = _browser_trace4("measure", 0, 0, 0, str_len(t)) in
@@ -1717,22 +1802,24 @@ let _browser_ctx_xform(o, mb) =
 
 let _browser_ctx_path(o, cid, mb, pb, pp) =
   let _ = fmap_put(nth(o, 1), "beginPath", fun(_) ->
-    (let _ = _browser_trace("beginPath", 0, 0) in (let _ = box_set(pb, 0) in box_set(pp, [])))) in
+    (let _ = _browser_trace("beginPath", 0, 0) in (let _ = box_set(pb, 0) in box_set(pp, list_new())))) in
   let _ = fmap_put(nth(o, 1), "closePath", fun(_) -> 0) in
   let _ = fmap_put(nth(o, 1), "moveTo", fun(x, y) ->
     (let _ = _browser_trace("moveTo", x, y) in
-     (let _ = if not (_browser_finite2(x, y)) and env_get("YAC_DEBUG_GL") != 0 then
+     (let _ = if (not (_browser_finite2(x, y))) and env_get("YAC_DEBUG_GL") != 0 then
         print(str_cat("MOVETO-BAD xk=", str_cat(int_to_str(kind(x)),
           str_cat(" yk=", str_cat(int_to_str(kind(y)),
             str_cat(" x=", str_cat(_js_str(x), str_cat(" y=", _js_str(y)))))))))
       else 0 in
-      if _browser_finite2(x, y) then (let _ = box_set(pb, 0) in box_set(pp, [[x, y]]))
-      else (let _ = box_set(pb, 0) in box_set(pp, []))))) in
+      if _browser_finite2(x, y) then
+        (let _ = box_set(pb, 0) in
+         box_set(pp, append(box_get(pp), [["m", x, y]])))
+      else (let _ = box_set(pb, 0) in box_set(pp, list_new()))))) in
   let _ = fmap_put(nth(o, 1), "lineTo", fun(x, y) ->
     (let _ = _browser_trace("lineTo", x, y) in
      if not (_browser_finite2(x, y)) then 0
      else if box_get(pb) != 0 or len(box_get(pp)) == 0 then
-       (let _ = box_set(pb, 0) in box_set(pp, [[x, y]]))
+       (let _ = box_set(pb, 0) in box_set(pp, [["m", x, y]]))
      else box_set(pp, append(box_get(pp), [[x, y]])))) in
   let _ = fmap_put(nth(o, 1), "rect", fun(x, y, w, h) ->
     (let _ = _browser_trace4("rect", x, y, w, h) in box_set(pb, [x, y, w, h]))) in
@@ -1743,35 +1830,57 @@ let _browser_ctx_path(o, cid, mb, pb, pp) =
   let _ = fmap_put(nth(o, 1), "arcTo", fun(x1, y1, x2, y2, r) -> 0) in
   let _ = fmap_put(nth(o, 1), "quadraticCurveTo", fun(cx, cy, x, y) ->
     (let _ = _browser_trace4("quadTo", cx, cy, x, y) in
-     if _browser_finite2(x, y) then box_set(pp, append(box_get(pp), [[x, y]])) else 0)) in
+     if _browser_finite2(x, y) then
+       box_set(pp, append(box_get(pp), [[x, y]]))
+     else 0)) in
   let _ = fmap_put(nth(o, 1), "bezierCurveTo", fun(c1x, c1y, c2x, c2y, x, y) ->
-    if _browser_finite2(x, y) then box_set(pp, append(box_get(pp), [[x, y]])) else 0) in
+    if _browser_finite2(x, y) then
+      box_set(pp, append(box_get(pp), [[x, y]]))
+    else 0) in
   let _ = fmap_put(nth(o, 1), "fill", fun(_) ->
     (let color = _browser_arga(_browser_color(fmap_get(nth(o, 1), "fillStyle")), fmap_get(nth(o, 1), "globalAlpha")) in
      (let p = box_get(pb) in
       (let _ = _browser_trace("fill", (if p != 0 then 1 else 0), len(box_get(pp))) in
-       if p != 0 then _browser_fill_obj(cid, box_get(mb), p, color)
-       else _browser_fill_poly(cid, box_get(mb), box_get(pp), color))))) in
+       (let _ = _browser_snap_draw(cid) in
+        (let r =
+           if p != 0 then _browser_fill_obj(cid, box_get(mb), p, color)
+           else _browser_fill_poly(cid, box_get(mb), box_get(pp), color) in
+         (let _ = box_set(pb, 0) in r))))))) in
   let _ = fmap_put(nth(o, 1), "stroke", fun(_) ->
     (let lw = _browser_i(fmap_get(nth(o, 1), "lineWidth")) in
      (let _ = _browser_trace("strokeCall", len(box_get(pp)), lw) in
-      _browser_stroke_pts(cid, box_get(mb), box_get(pp), (if lw < 1 then 1 else lw),
-        _browser_arga(_browser_color(fmap_get(nth(o, 1), "strokeStyle")), fmap_get(nth(o, 1), "globalAlpha")))))) in
+      (let _ = _browser_tracec("strokeCall", cid, len(box_get(pp)), lw) in
+      (let _ = _browser_snap_draw(cid) in
+       _browser_stroke_pts(cid, box_get(mb), box_get(pp), (if lw < 1 then 1 else lw),
+         _browser_arga(_browser_color(fmap_get(nth(o, 1), "strokeStyle")), fmap_get(nth(o, 1), "globalAlpha")))))))) in
   let _ = fmap_put(nth(o, 1), "clip", fun(_) -> 0) in
   o
 
 /* ImageData's `data` is a Uint8ClampedArray in the browser; Pixi's raw
  * texture upload path calls `.set`/`.subarray` on it, and the canvas tint
  * path indexes it directly.  bytes_new() has neither property nor indexing. */
+/* Reuse ImageData buffers per size: Pixi's CanvasRenderer asks for the same
+ * 800x600 pixel array repeatedly, and a fresh yac list each time grows the
+ * heap by tens of MB per frame. */
+let _browser_idata_cache = box_new()
+let _ = box_set(_browser_idata_cache, fmap_new(0))
+
 let _browser_imagedata(w, h) =
   let ww = _browser_i(w) in
   let hh = _browser_i(h) in
-  let w2 = if ww > 0 then ww else 0 in
-  let h2 = if hh > 0 then hh else 0 in
+  let w2 = if ww > 0 and ww <= 8192 then ww else 0 in
+  let h2 = if hh > 0 and hh <= 8192 then hh else 0 in
+  let key = str_cat(int_to_str(w2), str_cat("x", int_to_str(h2))) in
+  let m = box_get(_browser_idata_cache) in
+  let data = fmap_get(m, key) in
+  let data =
+    if data != 0 then data
+    else (let d = _js_ta_new("Uint8ClampedArray", [w2 * h2 * 4]) in
+          (let _ = fmap_put(m, key, d) in d)) in
   let r = ["$o", fmap_new(0)] in
   let _ = fmap_put(nth(r, 1), "width", w2) in
   let _ = fmap_put(nth(r, 1), "height", h2) in
-  let _ = fmap_put(nth(r, 1), "data", _js_ta_new("Uint8ClampedArray", [w2 * h2 * 4])) in
+  let _ = fmap_put(nth(r, 1), "data", data) in
   r
 
 let _browser_ctx_misc(o, cid, mb) =
@@ -1794,7 +1903,7 @@ let _browser_ctx(cv) =
   let pb = box_new() in
   let _ = box_set(pb, 0) in
   let pp = box_new() in
-  let _ = box_set(pp, []) in
+  let _ = box_set(pp, list_new()) in
   let sb = box_new() in
   let _ = box_set(sb, []) in
   let _ = fmap_put(nth(o, 1), "$mb", mb) in
@@ -1825,31 +1934,43 @@ let _browser_get_context(o, kind) =
            (let _ = fmap_put(nth(o, 1), "$ctx", c2) in c2)))
   else 0
 
+/* Canvas dimensions must be finite and bounded: Pixi's CanvasPool sometimes
+ * creates a canvas before its real size is known, and a NaN/garbage size made
+ * a 587270752x587270752 entry that turned texture uploads into a multi-minute
+ * loop. */
+let _browser_dim(v) =
+  let i = if _browser_finite(v) then _browser_i(v) else 0 in
+  if i > 0 and i <= 8192 then i else 1
+
 let _browser_canvas(w0, h0) =
-  let id = yui_canvas_new(w0, h0) in
+  let w = _browser_dim(w0) in
+  let h = _browser_dim(h0) in
+  let id = yui_canvas_new(w, h) in
   let _ = if env_get("YAC_DEBUG_GL") != 0 then
-    print(str_cat("CANVASNEW ", str_cat(int_to_str(w0),
-      str_cat("x", int_to_str(h0))))) else 0 in
+    print(str_cat("CANVASNEW ", str_cat(int_to_str(w),
+      str_cat("x", int_to_str(h))))) else 0 in
   let o = ["$o", fmap_new(0)] in
   /* Pixi's CanvasSource.test uses `resource instanceof HTMLCanvasElement`;
    * without the prototype it rejected our canvas and created a second one
    * for the render target (drawing landed on an offscreen canvas). */
   let _ = fmap_put(nth(o, 1), "__proto__", _js_ctor_proto(_js_st_canvasC)) in
   let _ = fmap_put(nth(o, 1), "$cvid", id) in
-  let _ = fmap_put(nth(o, 1), "$cw", w0) in
-  let _ = fmap_put(nth(o, 1), "$ch", h0) in
+  let _ = fmap_put(nth(o, 1), "$cw", w) in
+  let _ = fmap_put(nth(o, 1), "$ch", h) in
   let _ = fmap_put(nth(o, 1), "$attached", 0) in
   let _ = fmap_put(nth(o, 1), "$ctx", 0) in
   let _ = fmap_put(nth(o, 1), "$tag", "canvas") in
   let _ = fmap_put(nth(o, 1), "style", ["$o", fmap_new(0)]) in
   let _ = fmap_put(nth(o, 1), "width", ["$acc",
     fun(_) -> fmap_get(nth(o, 1), "$cw"),
-    fun(v) -> (let _ = fmap_put(nth(o, 1), "$cw", v) in
-      (let _ = yui_canvas_resize(id, v, fmap_get(nth(o, 1), "$ch")) in 0))]) in
+    fun(v) -> (let w2 = _browser_dim(v) in
+      (let _ = fmap_put(nth(o, 1), "$cw", w2) in
+       (let _ = yui_canvas_resize(id, w2, fmap_get(nth(o, 1), "$ch")) in 0)))]) in
   let _ = fmap_put(nth(o, 1), "height", ["$acc",
     fun(_) -> fmap_get(nth(o, 1), "$ch"),
-    fun(v) -> (let _ = fmap_put(nth(o, 1), "$ch", v) in
-      (let _ = yui_canvas_resize(id, fmap_get(nth(o, 1), "$cw"), v) in 0))]) in
+    fun(v) -> (let h2 = _browser_dim(v) in
+      (let _ = fmap_put(nth(o, 1), "$ch", h2) in
+       (let _ = yui_canvas_resize(id, fmap_get(nth(o, 1), "$cw"), h2) in 0)))]) in
   let _ = fmap_put(nth(o, 1), "getContext", fun(kind) ->
     _browser_get_context(o, kind)) in
   let _ = fmap_put(nth(o, 1), "getBoundingClientRect", fun(_) ->
@@ -1874,16 +1995,71 @@ let _browser_canvas(w0, h0) =
 
 /* Image: Pixi's ImageSource.test requires `resource instanceof
  * HTMLImageElement`; the loader also waits for `onload` after setting `src`.
- * Serve a 1x1 placeholder (canvas-less) and fire `onload` synchronously so
- * asset loading settles instead of leaving a pending promise. */
+ * Decode real PNG/JPEG files through SDL_image (the same library yui links),
+ * so sprites show their actual pixels. Missing files are reported instead of
+ * silently falling back to a placeholder. */
+let _browser_image_path(src) =
+  let root = env_get("YAC_ASSETS") in
+  let root = if root == 0 then "app/js" else root in
+  let n = str_len(src) in
+  /* Pixi resolves relative asset URLs against location.href, which the stub
+   * reports as file:///. Strip that prefix so assets/gameplay/b1.png maps to
+   * app/js/assets/gameplay/b1.png. */
+  let s =
+    if n >= 7 and str_slice(src, 0, 7) == "file://" then
+      (let r = str_slice(src, 7, n - 7) in
+       (let rn = str_len(r) in
+        if rn >= 1 and str_slice(r, 0, 1) == "/" then str_slice(r, 1, rn - 1) else r))
+    else src in
+  let n2 = str_len(s) in
+  if n2 >= 1 and str_slice(s, 0, 1) == "/" then s
+  else if n2 >= 2 and str_slice(s, 1, 1) == ":" then s
+  else str_cat(root, str_cat("/", s))
+
+let _browser_image_load(o, src) =
+  /* Pixi probes AVIF/WebP support with data: URIs. They are not game assets;
+   * keep the placeholder without reporting a missing file. */
+  if str_len(src) >= 5 and str_slice(src, 0, 5) == "data:" then
+    (let _ = fmap_put(nth(o, 1), "complete", true) in 1)
+  else
+    let path = _browser_image_path(src) in
+    let id = yui_canvas_image(0, path, 0, 0, 0, 0) in
+    if id <= 0 then
+      (let _ = fmap_put(nth(o, 1), "complete", false) in
+       (let _ = print(str_cat("image: cannot load ", path)) in 0))
+    else
+      (let sz = yui_canvas_size(id) in
+       (let w = sz / 65536 in
+        (let h = sz - w * 65536 in
+         (let _ = if env_get("YAC_DEBUG_IMG") != 0 then
+            print(str_cat("IMGLOAD ", str_cat(path, str_cat(" ",
+              str_cat(int_to_str(w), str_cat("x", int_to_str(h))))))) else 0 in
+         (let _ = fmap_put(nth(o, 1), "$cvid", id) in
+          (let _ = fmap_put(nth(o, 1), "$cw", w) in
+           (let _ = fmap_put(nth(o, 1), "$ch", h) in
+            (let _ = fmap_put(nth(o, 1), "naturalWidth", w) in
+             (let _ = fmap_put(nth(o, 1), "naturalHeight", h) in
+              (let _ = fmap_put(nth(o, 1), "complete", true) in 1))))))))))
+
+let _browser_image_cv = box_new()
+let _ = box_set(_browser_image_cv, 0)
 let _browser_image(_) =
   let o = ["$o", fmap_new(0)] in
+  /* Shared transparent 1x1 canvas as the fallback source; a successful `src`
+   * load replaces $cvid with the decoded image canvas. */
+  let cv0 = box_get(_browser_image_cv) in
+  let cv =
+    if cv0 != 0 then cv0
+    else
+      (let c = _browser_canvas(1, 1) in
+       (let _ = box_set(_browser_image_cv, c) in c)) in
+  let cid = fmap_get(nth(cv, 1), "$cvid") in
   let _ = fmap_put(nth(o, 1), "__proto__", _js_ctor_proto(_js_st_imageC)) in
   let _ = fmap_put(nth(o, 1), "$tag", "image") in
   let _ = fmap_put(nth(o, 1), "$src", "") in
   let _ = fmap_put(nth(o, 1), "$cw", 1) in
   let _ = fmap_put(nth(o, 1), "$ch", 1) in
-  let _ = fmap_put(nth(o, 1), "$cvid", 0) in
+  let _ = fmap_put(nth(o, 1), "$cvid", cid) in
   let _ = fmap_put(nth(o, 1), "width", ["$acc",
     fun(_) -> fmap_get(nth(o, 1), "$cw"),
     fun(v) -> fmap_put(nth(o, 1), "$cw", v)]) in
@@ -1892,15 +2068,16 @@ let _browser_image(_) =
     fun(v) -> fmap_put(nth(o, 1), "$ch", v)]) in
   let _ = fmap_put(nth(o, 1), "naturalWidth", 1) in
   let _ = fmap_put(nth(o, 1), "naturalHeight", 1) in
-  let _ = fmap_put(nth(o, 1), "complete", true) in
+  let _ = fmap_put(nth(o, 1), "complete", false) in
   let _ = fmap_put(nth(o, 1), "crossOrigin", "") in
   let _ = fmap_put(nth(o, 1), "onload", 0) in
   let _ = fmap_put(nth(o, 1), "onerror", 0) in
   let _ = fmap_put(nth(o, 1), "src", ["$acc",
     fun(_) -> fmap_get(nth(o, 1), "$src"),
     fun(v) -> (let _ = fmap_put(nth(o, 1), "$src", v) in
-      (let f = fmap_get(nth(o, 1), "onload") in
-       (if kind(f) == 6 then f(0) else 0)))]) in
+      (let ok = _browser_image_load(o, v) in
+       (let f = fmap_get(nth(o, 1), if ok != 0 then "onload" else "onerror") in
+        (if kind(f) == 6 then f(0) else 0))))]) in
   let _ = fmap_put(nth(o, 1), "decode", fun(_) -> 0) in
   let _ = fmap_put(nth(o, 1), "addEventListener", fun(t, f) ->
     (if t == "load" and kind(f) == 6 then f(0) else 0)) in
@@ -1909,6 +2086,7 @@ let _browser_image(_) =
 
 let _browser_create_element(tag) =
   if tag == "canvas" then _browser_canvas(300, 150)
+  else if tag == "img" then _browser_image(0)
   else
     let o = _dom_node(tag, _dom_seqnext(0)) in
     if tag == "style" then
@@ -2007,18 +2185,23 @@ let _browser_run_load(_) =
          go(0))))))
 
 let _browser_present(_) =
-  let n = len(_browser_cvlist) in
-  let go(i) =
-    if i >= n then 0
-    else
-      (let c = nth(_browser_cvlist, i) in
-       (let _ =
-          if fmap_get(nth(c, 1), "$attached") != 0 then
-            yui_canvas_present(fmap_get(nth(c, 1), "$cvid"), 0, 0,
-              fmap_get(nth(c, 1), "$cw"), fmap_get(nth(c, 1), "$ch"))
-          else 0 in
-        go(i + 1))) in
-  go(0)
+  /* Headless CI only needs the CPU canvas buffer for snapshots; uploading
+   * every canvas to the SDL renderer each frame costs ~1s/frame and makes
+   * 200-frame regression runs time out. */
+  if env_get("YUI_HEADLESS") != 0 then 0
+  else
+    let n = len(_browser_cvlist) in
+    let go(i) =
+      if i >= n then 0
+      else
+        (let c = nth(_browser_cvlist, i) in
+         (let _ =
+            if fmap_get(nth(c, 1), "$attached") != 0 then
+              yui_canvas_present(fmap_get(nth(c, 1), "$cvid"), 0, 0,
+                fmap_get(nth(c, 1), "$cw"), fmap_get(nth(c, 1), "$ch"))
+            else 0 in
+          go(i + 1))) in
+    go(0)
 
 /* Debug/CI: YAC_CANVAS_SHOT=<path> saves the LARGEST canvas when the frame
  * loop ends. Pixi's CanvasPool allocates small scratch canvases (6x1) before
@@ -2026,8 +2209,9 @@ let _browser_present(_) =
  * re-renders the layer tree and does not include the native canvas overlay. */
 let _browser_shot_pick(n, i, best, area, abest, aarea, p) =
   if i >= n then
-    (if abest != 0 then yui_canvas_snapshot(abest, p)
-     else if best != 0 then yui_canvas_snapshot(best, p) else 0)
+    (if env_get("YAC_CANVAS_SHOT_ATTACHED") == "1" and abest != 0 then yui_canvas_snapshot(abest, p)
+     else if best != 0 then yui_canvas_snapshot(best, p)
+     else if abest != 0 then yui_canvas_snapshot(abest, p) else 0)
   else
     (let c = nth(_browser_cvlist, i) in
      (let cid = fmap_get(nth(c, 1), "$cvid") in
@@ -2035,9 +2219,9 @@ let _browser_shot_pick(n, i, best, area, abest, aarea, p) =
       else
         (let a = fmap_get(nth(c, 1), "$cw") * fmap_get(nth(c, 1), "$ch") in
          (let at = fmap_get(nth(c, 1), "$attached") in
-          (let abest2 = if at != 0 and a > aarea then cid else abest in
-           (let aarea2 = if at != 0 and a > aarea then a else aarea in
-            (if a > area then _browser_shot_pick(n, i + 1, cid, a, abest2, aarea2, p)
+          (let abest2 = if at != 0 and a >= aarea then cid else abest in
+           (let aarea2 = if at != 0 and a >= aarea then a else aarea in
+            (if a >= area then _browser_shot_pick(n, i + 1, cid, a, abest2, aarea2, p)
              else _browser_shot_pick(n, i + 1, best, area, abest2, aarea2, p))))))))
 
 let _browser_shot(_) =
@@ -2071,12 +2255,40 @@ let _btrace(tag) =
   else (let _ = write_file(str_cat("build/test_tmp/btrace_", tag), "1") in 0)
 /* Debug/CI: report the live Pixi application the page stored on `window`.
  * Reveals whether Application.init finished and whether it has a renderer. */
+/* YAC_DEBUG_STAGE=1: walk the Pixi stage and print labels/visibility. A
+ * missing piece is either absent from the tree (game state) or present but
+ * invisible/untextured (renderer). Generic Pixi probe, no game knowledge. */
+let _spaces(n) =
+  let rec(i, acc) = if i >= n then acc else rec(i + 1, str_cat(acc, " ")) in
+  rec(0, "")
+let _browser_stage_walk(n, d, maxd) =
+  if n == 0 or kind(n) != 2 or d > maxd then 0
+  else
+    (let f = nth(n, 1) in
+     (let label = _dom_strval(fmap_get(f, "label")) in
+      (let vis = fmap_get(f, "visible") in
+       (let tex = fmap_get(f, "texture") in
+        (let ch = fmap_get(f, "children") in
+         (let nch = if ch == 0 then 0 else len(ch) in
+          (let _ = print(str_cat("STG ", str_cat(_spaces(d), str_cat(label,
+            str_cat(" vis=", str_cat(_js_str(vis),
+            str_cat(" tex=", _js_typeof(tex), str_cat(" n=", int_to_str(nch))))))))) in
+           (let rec(i) = if i >= nch then 0 else (let _ = _browser_stage_walk(nth(ch, i), d + 1, maxd) in rec(i + 1)) in
+            rec(0)))))))))
 let _browser_pixi_probe(_) =
   let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
   let ex = box_get(_js_excbox) in
   let nc = len(_browser_cvlist) in
   let _ = print(str_cat("PIXIAPP app=", str_cat(_js_typeof(app),
             str_cat(" exc=", _js_str(ex))))) in
+  let _ = if app == 0 or kind(app) != 2 then 0
+    else
+      (let st = fmap_get(nth(app, 1), "stage") in
+       (let ch = if st == 0 or kind(st) != 2 then 0 else _js_get(st, "children") in
+        (let nch = if ch == 0 then 0 else len(ch) in
+         print(str_cat("PIXIAPP children=", int_to_str(nch)))))) in
+  let _ = if env_get("YAC_DEBUG_STAGE") != 0 and app != 0 and kind(app) == 2 then
+    _browser_stage_walk(fmap_get(nth(app, 1), "stage"), 0, 5) else 0 in
   let _ = if app == 0 or kind(app) != 2 then 0
     else
       (let f = nth(app, 1) in
@@ -2087,22 +2299,83 @@ let _browser_pixi_probe(_) =
             str_cat(" rname=", str_cat(if kind(r) == 2 then _dom_strval(fmap_get(nth(r, 1), "name")) else "-",
             str_cat(" stage=", str_cat(_js_typeof(st),
             str_cat(" ticker=", _js_typeof(tk))))))))))))) in
+  /* Which canvas is the renderer actually drawing into? The view canvas is
+   * attached; a same-size scratch canvas from the pool is not. */
+  let _ = if app == 0 or kind(app) != 2 then 0
+    else
+      (let f = nth(app, 1) in
+       (let r = fmap_get(f, "renderer") in
+        (let cv = if r == 0 or kind(r) != 2 then 0 else _js_get(r, "canvas") in
+         (let av = _js_get(box_get(_js_st_win0), "__PIXI_APP__") in
+          (let ac = if av == 0 or kind(av) != 2 then 0 else _js_get(av, "canvas") in
+           (let cx = if r == 0 or kind(r) != 2 then 0 else _js_get(r, "context") in
+            (let cc = if cx == 0 or kind(cx) != 2 then 0 else _js_get(cx, "canvas") in
+             print(str_cat("PIXIAPP rcv=", str_cat(int_to_str(if cv == 0 or kind(cv) != 2 then 0 - 1 else fmap_get(nth(cv, 1), "$cvid")),
+               str_cat(" acv=", str_cat(int_to_str(if ac == 0 or kind(ac) != 2 then 0 - 1 else fmap_get(nth(ac, 1), "$cvid")),
+               str_cat(" ccv=", int_to_str(if cc == 0 or kind(cc) != 2 then 0 - 1 else fmap_get(nth(cc, 1), "$cvid"))))))))))))))) in
   let rec(i) =
     if i >= nc then 0
     else
       (let c = nth(_browser_cvlist, i) in
        (let cc = nth(c, 1) in
         (let _ = print(str_cat("PIXIAPP cv", str_cat(int_to_str(i),
+          str_cat(" cid=", str_cat(int_to_str(fmap_get(cc, "$cvid")),
           str_cat(" ", str_cat(int_to_str(fmap_get(cc, "$cw")),
           str_cat("x", str_cat(int_to_str(fmap_get(cc, "$ch")),
-          str_cat(" at=", int_to_str(fmap_get(cc, "$attached")))))))))) in
+          str_cat(" at=", int_to_str(fmap_get(cc, "$attached")))))))))))) in
          rec(i + 1)))) in
+  rec(0)
+
+let _browser_pixi_ready(_) =
+  let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
+  app != 0 and kind(app) == 2
+/* The menu is DOM/Reagent; __PIXI_APP__ is only created after the menu
+ * selection, so wait for the app div to have children instead. */
+let _browser_menu_ready(_) =
+  let app = _dom_get_by_id("app") in
+  app != 0 and kind(app) == 2
+  and len(fmap_get(nth(app, 1), "$kids")) > 0
+
+/* ccall("Sleep") is not in the PE import table, so busy-wait on yui_ticks. */
+let _browser_sleep(ms) =
+  let t0 = yui_ticks(0) in
+  let rec(_) = if yui_ticks(0) - t0 >= ms then 0 else rec(0) in
   rec(0)
 
 let _browser_frame(_) =
   let fn0 = box_get(_browser_fn) + 1 in
   let _ = _btrace(str_cat("frame", int_to_str(fn0))) in
   let _ = box_set(_browser_fn, fn0) in
+  let _ = if env_get("YAC_DEBUG_FRAME") != 0 and fn0 % 10 == 0 then
+    print(str_cat("FRAME ", int_to_str(fn0))) else 0 in
+  /* Headless CI throttle: the menu/app boot has real-time dependencies, so
+   * running 3000 frames in 100s can outrun it. Sleep per frame to match a
+   * real browser cadence when YAC_FRAME_SLEEP=<ms> is set. */
+  let fsleep = _browser_env_int("YAC_FRAME_SLEEP", 0) in
+  let until = _browser_env_int("YAC_FRAME_SLEEP_UNTIL", 0) in
+  let fsleep = if until > 0 and fn0 > until then 0 else fsleep in
+  let _ = if fsleep > 0 then _browser_sleep(fsleep) else 0 in
+  /* Capture one frame after the game canvas is attached: the scene graph has
+   * been built by then, but the first ticker tick (which can loop) has not
+   * run yet. */
+  let af = box_get(_browser_attach_frame) in
+  let _ = if af >= 0 and fn0 == af + 1 then
+    (let _ = _browser_shot(0) in _browser_yui_shot(0)) else 0 in
+  let _ = if af >= 0 and fn0 <= af + 5 and env_get("YAC_DEBUG_GL") != 0 then
+    _browser_pixi_probe(0) else 0 in
+  /* Readiness gate: the menu app boots on real time, so a fixed auto-key
+   * frame can fire before the menu exists when frames are fast. With
+   * YAC_AUTO_WAIT=1 the first key waits until window.__PIXI_APP__ is live. */
+  let ready = _browser_menu_ready(0) in
+  let _ = if ready and box_get(_browser_ready_frame) < 0 then
+    box_set(_browser_ready_frame, fn0) else 0 in
+  let _ = if env_get("YAC_AUTO_WAIT") != 0 and not ready and box_get(_browser_keyleft) == 0 then
+    box_set(_browser_fire, fn0 + 1) else 0 in
+  /* Headless fast-forward: skip raster work until the frame we want to
+   * capture. The game logic still advances; the renderer redraws the whole
+   * scene on the capture frame. */
+  let drawfrom = _browser_env_int("YAC_DRAW_FROM", 0) in
+  let _ = yui_canvas_set_draw(if drawfrom == 0 or fn0 >= drawfrom then 1 else 0) in
   let _ = _browser_run_load(0) in
   let _ = _js_st_run_msgs(0) in
   let _ = _js_st_run_timers(0) in
@@ -2126,6 +2399,10 @@ let _browser_frame(_) =
   /* YAC_SHOT_AT=<frame> captures the current canvas + YUI tree mid-run. The
    * game loop can be much slower than boot, so waiting for the final frame to
    * screenshot is not practical. */
+  let shotready = _browser_env_int("YAC_SHOT_READY_AT", 0 - 1) in
+  let rf = box_get(_browser_ready_frame) in
+  let _ = if shotready >= 0 and rf >= 0 and fn0 == rf + shotready then
+    (let _ = _browser_shot(0) in _browser_yui_shot(0)) else 0 in
   let shotat = _browser_env_int("YAC_SHOT_AT", 0 - 1) in
   let _ = if shotat >= 0 and fn0 == shotat then
     (let _ = _browser_shot(0) in _browser_yui_shot(0)) else 0 in
@@ -2153,7 +2430,15 @@ let _ = fmap_put(nth(_dom_hooks, 1), "image", fun(_) -> _browser_image(0))
 let _ = fmap_put(nth(_dom_hooks, 1), "raf", fun(cb) -> _browser_raf(cb))
 let _ = fmap_put(nth(_dom_hooks, 1), "attachcv", fun(c) ->
   let cid = fmap_get(nth(c, 1), "$cvid") in
-  if cid == 0 then 0 else (let _ = fmap_put(nth(c, 1), "$attached", 1) in 1))
+  if cid == 0 then 0
+  else
+    (let _ = fmap_put(nth(c, 1), "$attached", 1) in
+     (let fn0 = box_get(_browser_fn) in
+      (let after = _browser_env_int("YAC_SHOT_ATTACH_AFTER", 0 - 1) in
+       (let _ = if after >= 0 and fn0 >= after and box_get(_browser_attach_frame) < 0 then
+          box_set(_browser_attach_frame, fn0) else 0 in
+        (let _ = if after >= 0 and fn0 >= after and box_get(_browser_game_cid) == 0 then
+           box_set(_browser_game_cid, cid) else 0 in 1))))))
 let _ = fmap_put(nth(_js_st_win0, 1), "addEventListener", fun(t, cb) -> _browser_listen(t, cb))
 let _ = fmap_put(nth(_js_st_doc0, 1), "addEventListener", fun(t, cb) -> _browser_listen(t, cb))
 let _ = fmap_put(nth(_js_st_win0, 1), "removeEventListener", fun(t, cb) -> _browser_unlisten(t, cb))

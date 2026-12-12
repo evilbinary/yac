@@ -8,6 +8,7 @@
 #include "event.h"
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
+#include <SDL2/SDL_image.h>
 #include "layer.h"
 #include "backend.h"
 #include "game/game.h"
@@ -712,6 +713,12 @@ static Uint32 yac_cv_blend(Uint32 dst, Uint32 src) {
     return (255u << 24) | (r << 16) | (g << 8) | b;
 }
 
+/* Headless fast-forward flag: while set, raster ops are no-ops. Kept in the
+ * same translation unit as the canvas registry and all draw entry points, so
+ * every canvas symbol resolves to one library/one state. */
+static int g_yac_skip_draw = 0;
+void yui_yac_canvas_set_draw(int on) { g_yac_skip_draw = on ? 0 : 1; }
+
 static YacCanvas* yac_cv(int id) {
     if (id < 1 || id > YAC_CANVAS_MAX) return NULL;
     if (!g_yac_cv[id - 1].used) return NULL;
@@ -903,6 +910,63 @@ void yui_yac_canvas_text(int id, const char* s, int x, int y, int size,
     SDL_FreeSurface(conv);
 }
 
+/* Packed canvas dimensions for the JS Image stub: (w << 16) | h. */
+int yui_yac_canvas_size(int id) {
+    YacCanvas* c = yac_cv(id);
+    if (!c) return 0;
+    return (c->w << 16) | (c->h & 0xffff);
+}
+
+/* Load a PNG/JPEG via SDL_image and blit it into a canvas. id==0 creates a
+ * canvas sized to the image and returns its id. This lives in the same
+ * library as canvas_new so the returned id is valid for draw_canvas: before,
+ * the symbol fell back to libyui_canvas.so and produced a second, disjoint
+ * canvas registry (texture ids silently sampled the wrong 6x1 canvas). */
+int yui_yac_canvas_image(int id, const char* path, int dx, int dy, int dw, int dh) {
+    static int img_ready = 0;
+    YacCanvas* c;
+    SDL_Surface* raw;
+    SDL_Surface* s;
+    Uint32* sp;
+    int i, j;
+    if (!path) return 0;
+    if (!img_ready) {
+        IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+        img_ready = 1;
+    }
+    raw = IMG_Load(path);
+    if (!raw) return 0;
+    s = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
+    SDL_FreeSurface(raw);
+    if (!s) return 0;
+    if (id == 0) {
+        id = yui_yac_canvas_new(s->w, s->h);
+        dx = 0; dy = 0; dw = s->w; dh = s->h;
+    }
+    c = yac_cv(id);
+    if (!c) { SDL_FreeSurface(s); return 0; }
+    if (dw <= 0) dw = s->w;
+    if (dh <= 0) dh = s->h;
+    sp = (Uint32*)s->pixels;
+    for (j = 0; j < dh; j++) {
+        int cy = dy + j;
+        int yy = (int)((long)j * (long)s->h / (long)dh);
+        Uint32* orow;
+        if (cy < 0 || cy >= c->h || yy < 0 || yy >= s->h) continue;
+        orow = c->px + (size_t)cy * (size_t)c->w;
+        for (i = 0; i < dw; i++) {
+            int cx = dx + i;
+            int xx = (int)((long)i * (long)s->w / (long)dw);
+            Uint32 pixel;
+            if (cx < 0 || cx >= c->w || xx < 0 || xx >= s->w) continue;
+            pixel = sp[(size_t)yy * (size_t)(s->pitch / 4) + (size_t)xx];
+            orow[cx] = yac_cv_blend(orow[cx], pixel);
+        }
+    }
+    SDL_FreeSurface(s);
+    return id;
+}
+
 void yui_yac_canvas_draw_canvas(int dst, int src, int sx, int sy, int sw, int sh,
                                 int dx, int dy, int dw, int dh) {
     YacCanvas* d = yac_cv(dst);
@@ -961,4 +1025,11 @@ int yui_yac_canvas_snapshot(int id, const char* path) {
     rc = SDL_SaveBMP(surf, path);
     SDL_FreeSurface(surf);
     return rc == 0 ? 0 : -3;
+}
+
+/* Test probe: read one 0xAARRGGBB pixel from the CPU buffer. */
+int yui_yac_canvas_pixel(int id, int x, int y) {
+    YacCanvas* c = yac_cv(id);
+    if (!c || x < 0 || y < 0 || x >= c->w || y >= c->h) return -1;
+    return (int)(c->px[(size_t)y * (size_t)c->w + (size_t)x]);
 }

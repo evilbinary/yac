@@ -12,7 +12,7 @@ export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite
   js_obj_values, js_obj_assign2, js_keys_of, js_debug_set
 import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
-import lang.jsrt { _js_iter, _js_str, _js_int, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set, _js_is_array, _js_band, _js_bxor, _js_bshl, _js_bshr }
+import lang.jsrt { _js_iter, _js_str, _js_int, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set, _js_is_array, _js_band, _js_bxor, _js_bshl, _js_bshr, _js_get, _js_set }
 import lang.object { obj_this as _js_this }
 import lang.jsabi { _js_boolv, _js_nullv }
 import text.re { re_exec, re_exec_from, re_test, re_has }
@@ -601,26 +601,85 @@ let js_map_data(self) =
   let d = fmap_get(nth(self, 1), "$data") in
   if d == 0 then (let nd = list_new() in (let _ = fmap_put(nth(self, 1), "$data", nd) in nd)) else d
 
+/* Identity key for Map/Set: objects/functions/arrays get a stable id so the
+ * hash index does not fall back to a linear _js_seq scan. Pixi's text/style
+ * cache made that scan grow without bound. */
+let _js_map_key(k) =
+  let kd = kind(k) in
+  if kd == 2 then int_to_str(ptr_id(k))
+  else if kd == 6 then int_to_str(ptr_id(k))
+  else if kd == 5 then int_to_str(ptr_id(k))
+  else if kd == 3 then str_cat("s", k)
+  else str_cat("n", _js_str(k))
+
+/* Build the hash index lazily: the Map/Set constructor with an iterable
+ * initializes "$data" directly, so the first get/has/add must index it. */
+let js_map_hmap(self) =
+  let h = fmap_get(nth(self, 1), "$hmap") in
+  if h != 0 then h
+  else
+    (let nh = fmap_new(0) in
+     (let d = fmap_get(nth(self, 1), "$data") in
+      (let n = if d == 0 then 0 else len(d) in
+       (let ismap = fmap_get(nth(self, 1), "$kind") == "Map" in
+        (let rec(i) =
+           if i >= n then 0
+           else
+             (let e = nth(d, i) in
+              (let _ =
+                 if ismap then
+                   (let k = nth(e, 0) in
+                    fmap_put(nh, _js_map_key(k), [i, k, nth(e, 1)]))
+                 else fmap_put(nh, _js_map_key(e), [i, e]) in
+               rec(i + 1))) in
+         (let _ = rec(0) in
+          (let _ = fmap_put(nth(self, 1), "$hmap", nh) in nh)))))))
+
 let js_map(self, op, args) =
   let d = js_map_data(self) in
+  let h = js_map_hmap(self) in
   if op == "set" then
     (let k = nth(args, 0) in (let v = nth(args, 1) in
-     (let n = len(d) in
-      (let rec(i) = (if i >= n then (let _ = list_push(d, [k, v]) in 0) else (if nth(nth(d, i), 0) == k then (let _ = list_set(d, i, [k, v]) in 0) else rec(i + 1))) in
-       (let _ = rec(0) in (let _ = fmap_put(nth(self, 1), "size", len(d)) in self))))))
+     (let key = _js_map_key(k) in
+      (let e = fmap_get(h, key) in
+       (if e != 0 then
+          (let i = nth(e, 0) in
+           (let _ = list_set(d, i, [k, v]) in
+            (let _ = fmap_put(h, key, [i, k, v]) in
+             (let _ = fmap_put(nth(self, 1), "size", len(d)) in self))))
+        else
+          (let i = len(d) in
+           (let _ = list_push(d, [k, v]) in
+            (let _ = fmap_put(h, key, [i, k, v]) in
+             (let _ = fmap_put(nth(self, 1), "size", len(d)) in self)))))))))
   else if op == "get" then
     (let k = nth(args, 0) in
-     (let n = len(d) in
-      (let rec(i) = (if i >= n then 0 else (if nth(nth(d, i), 0) == k then nth(nth(d, i), 1) else rec(i + 1))) in rec(0))))
+     (let e = fmap_get(h, _js_map_key(k)) in
+      if e != 0 then nth(e, 2) else 0))
   else if op == "has" then
-    (let k = nth(args, 0) in
-     (let n = len(d) in
-      (let rec(i) = (if i >= n then false else (if nth(nth(d, i), 0) == k then true else rec(i + 1))) in rec(0))))
+    (let k = nth(args, 0) in fmap_has(h, _js_map_key(k)))
   else if op == "delete" then
     (let k = nth(args, 0) in
-     (let n = len(d) in (let nd = list_new() in
-      (let rec(i) = (if i >= n then 0 else (let _ = if nth(nth(d, i), 0) == k then 0 else list_push(nd, nth(d, i)) in rec(i + 1))) in
-       (let _ = rec(0) in (let _ = fmap_put(nth(self, 1), "$data", nd) in (let _ = fmap_put(nth(self, 1), "size", len(nd)) in (len(nd) != n))))))))
+     (let key = _js_map_key(k) in
+      (if not (fmap_has(h, key)) then false
+       else
+        (let nd = list_new() in
+         (let nh = fmap_new(0) in
+          (let n = len(d) in
+           (let rec(i) =
+              if i >= n then 0
+              else
+                (let e = nth(d, i) in
+                 (let _ =
+                    if _js_map_key(nth(e, 0)) == key then 0
+                    else (let j = len(nd) in
+                          (let _ = list_push(nd, e) in
+                           fmap_put(nh, _js_map_key(nth(e, 0)), [j, nth(e, 0), nth(e, 1)]))) in
+                  rec(i + 1))) in
+            (let _ = rec(0) in
+             (let _ = fmap_put(nth(self, 1), "$data", nd) in
+              (let _ = fmap_put(nth(self, 1), "$hmap", nh) in
+               (let _ = fmap_put(nth(self, 1), "size", len(nd)) in true)))))))))))
   else if op == "keys" or op == "values" or op == "entries" then
     (let r = list_new() in (let n = len(d) in
      (let rec(i) = (if i >= n then 0 else (let e = nth(d, i) in (let _ = list_push(r, (if op == "keys" then nth(e, 0) else if op == "values" then nth(e, 1) else e)) in rec(i + 1)))) in
@@ -651,20 +710,40 @@ let js_set_from(xs) =
 
 let js_set(self, op, args) =
   let d = js_map_data(self) in
+  let h = js_map_hmap(self) in
   if op == "add" then
     (let v = nth(args, 0) in
-     (let n = len(d) in
-      (let rec(i) = (if i >= n then (let _ = list_push(d, v) in 0) else (if nth(d, i) == v then 0 else rec(i + 1))) in
-       (let _ = rec(0) in (let _ = fmap_put(nth(self, 1), "size", len(d)) in self)))))
+     (let key = _js_map_key(v) in
+      (if fmap_has(h, key) then self
+       else
+        (let i = len(d) in
+         (let _ = list_push(d, v) in
+          (let _ = fmap_put(h, key, [i, v]) in
+           (let _ = fmap_put(nth(self, 1), "size", len(d)) in self)))))))
   else if op == "has" then
-    (let v = nth(args, 0) in
-     (let n = len(d) in
-      (let rec(i) = (if i >= n then false else (if nth(d, i) == v then true else rec(i + 1))) in rec(0))))
+    (let v = nth(args, 0) in fmap_has(h, _js_map_key(v)))
   else if op == "delete" then
     (let v = nth(args, 0) in
-     (let n = len(d) in (let nd = list_new() in
-      (let rec(i) = (if i >= n then 0 else (let _ = if nth(d, i) == v then 0 else list_push(nd, nth(d, i)) in rec(i + 1))) in
-       (let _ = rec(0) in (let _ = fmap_put(nth(self, 1), "$data", nd) in (let _ = fmap_put(nth(self, 1), "size", len(nd)) in (len(nd) != n))))))))
+     (let key = _js_map_key(v) in
+      (if not (fmap_has(h, key)) then false
+       else
+        (let nd = list_new() in
+         (let nh = fmap_new(0) in
+          (let n = len(d) in
+           (let rec(i) =
+              if i >= n then 0
+              else
+                (let e = nth(d, i) in
+                 (let _ =
+                    if _js_map_key(e) == key then 0
+                    else (let j = len(nd) in
+                          (let _ = list_push(nd, e) in
+                           fmap_put(nh, _js_map_key(e), [j, e]))) in
+                  rec(i + 1))) in
+            (let _ = rec(0) in
+             (let _ = fmap_put(nth(self, 1), "$data", nd) in
+              (let _ = fmap_put(nth(self, 1), "$hmap", nh) in
+               (let _ = fmap_put(nth(self, 1), "size", len(nd)) in true)))))))))))
   else if op == "forEach" then
     (let f = nth(args, 0) in (let n = len(d) in
      (let rec(i) = (if i >= n then 0 else (let _ = (_jl_ck(f, "set.forEach"))(nth(d, i)) in rec(i + 1))) in

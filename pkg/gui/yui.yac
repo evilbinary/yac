@@ -3,6 +3,7 @@
 
 package gui.yui
 import data.fmap { fmap_new, fmap_get, fmap_put }
+import os.env { get as env_get }
 export yui_open, yui_init, yui_tick, yui_set_text, yui_click_is, yui_shutdown, yui_game_boot, yui_key, yui_game_vel, yui_game_get, yui_game_pos, yui_game_spawn, yui_game_box, yui_game_hit, yui_game_cull, yui_game_burst, yui_rand,
   yui_sym2, yui_bridge_open, yui_bridge_boot, yui_bridge_create, yui_bridge_del,
   yui_bridge_put_text, yui_bridge_put_bg, yui_bridge_pump, yui_bridge_tick_quit, yui_bridge_should_quit,
@@ -11,9 +12,9 @@ export yui_open, yui_init, yui_tick, yui_set_text, yui_click_is, yui_shutdown, y
   yui_inspect_info, yui_inspect_layer, yui_log, yui_theme_load,
   yui_theme_set_current, yui_theme_unload, yui_theme_apply_to_tree, yui_should_quit,
   yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear,
-  yui_canvas_clear_rect, yui_ticks,
+  yui_canvas_image, yui_canvas_size, yui_canvas_set_draw, yui_canvas_clear_rect, yui_ticks,
   yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure,
-  yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot,
+  yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_canvas_pixel,
   yui_exit, yui_key_code, yui_focus, yui_focus_move, yui_focus_clear, yui_focus_get,
   yui_get_property, yui_render_json, yui_window_size, yui_spawn, yui_screenshot,
   yui_perf_enable, yui_perf_disable, yui_perf_reset, yui_perf_overlay,
@@ -82,6 +83,20 @@ let _ = box_set(yui_cv_h, 0)
 let yui_symc = box_new()       /* sym cache: name -> fn ptr */
 let _ = box_set(yui_symc, 0)
 
+let yui_ch_ok(c) =
+  if c >= 48 and c <= 57 then true
+  else if c >= 65 and c <= 90 then true
+  else if c >= 97 and c <= 122 then true
+  else c == 95
+
+let yui_name_ok(name) =
+  let n = str_len(name) in
+  let rec(i) =
+    if i >= n then true
+    else if yui_ch_ok(str_ref(name, i)) then rec(i + 1)
+    else false in
+  rec(0)
+
 /* dlsym on the handle we dlopen'd. `yui_sym` uses handle 0 (the main module),
  * which never has these symbols -- the call then went to address 0 and the
  * program died with a null call (2026-10-28). */
@@ -93,6 +108,21 @@ let yui_sym2(name) =
   let m = box_get(yui_symc) in
   let m2 = if m == 0 then fmap_new(0) else m in
   let _ = if m == 0 then box_set(yui_symc, m2) else 0 in
+  /* A DOM/state JSON must never be passed as a symbol name: hashing a
+   * multi-MB string here locked the render loop in yac_str_hash. */
+  let nlen = if kind(name) == 3 then str_len(name) else 0 in
+  let bad = if kind(name) == 3 then
+    (if nlen > 128 then true else (not (yui_name_ok(name))))
+    else true in
+  let _ = if bad then
+    (if env_get("YAC_QUIET_YUI") == 0 then
+      (let pre = if kind(name) == 3 then str_slice(name, 0, 40) else "" in
+       print(str_cat("YUI_SYM_BAD n=", str_cat(int_to_str(nlen),
+         str_cat(" pre=", pre)))))
+     else 0)
+  else 0 in
+  if bad then 0
+  else
   let hit = fmap_get(m2, name) in
   if hit != 0 then hit
   else
@@ -126,8 +156,14 @@ let yui_bridge_sym(name) = yui_sym2(name)
  * address 0 and the process dies with rip=0 and no output at all. That is what
  * `domtest` did when the .so exported only cJSON names (2026-10-28). */
 let yui_missing(name) =
-  let _ = print(str_cat("yui: symbol missing in libyui_yac.so: ", name)) in
-  -1
+  if env_get("YAC_QUIET_YUI") != 0 then 0 - 1
+  else
+    let nm =
+      if kind(name) == 3 then
+        (if str_len(name) > 80 then str_slice(name, 0, 80) else name)
+      else "<nonstr>" in
+    let _ = print(str_cat("yui: symbol missing in libyui_yac.so: ", nm)) in
+    -1
 
 let yui_c0(name) =
   let p = yui_sym2(name) in
@@ -178,11 +214,17 @@ let yui_canvas_line(id, x1, y1, x2, y2, width, color) =
 let yui_canvas_text(id, s, x, y, size, color, align, baseline) =
   yui_c8("yui_yac_canvas_text", id, s, x, y, size, color, align, baseline)
 let yui_canvas_measure(s, size) = yui_c2("yui_yac_canvas_measure", s, size)
+let yui_canvas_image(id, path, x, y, w, h) =
+  yui_c6("yui_yac_canvas_image", id, path, x, y, w, h)
+let yui_canvas_size(id) = yui_c1("yui_yac_canvas_size", id)
+let yui_canvas_set_draw(on) = yui_c1("yui_yac_canvas_set_draw", on)
 let yui_canvas_draw_canvas(dst, src, sx, sy, sw, sh, dx, dy, dw, dh) =
   yui_c10("yui_yac_canvas_draw_canvas", dst, src, sx, sy, sw, sh, dx, dy, dw, dh)
 let yui_canvas_present(id, x, y, w, h) =
   yui_c5("yui_yac_canvas_present", id, x, y, w, h)
 let yui_canvas_snapshot(id, path) = yui_c2("yui_yac_canvas_snapshot", id, path)
+/* Test probe: 0xAARRGGBB pixel, -1 when the id/coordinate is invalid. */
+let yui_canvas_pixel(id, x, y) = yui_c3("yui_yac_canvas_pixel", id, x, y)
 
 /* yui_init(json_path, assets): boot the window, 0 = ok. */
 let yui_init(json, assets) = yui_c2("yui_yac_init", json, assets)

@@ -790,7 +790,7 @@ let prim_names_init(_) =
      "box_set", "yac_prof_cell", "read_file", "write_file", "system",
      "read_line", "jit_run", "popen", "exit", "band", "bor", "bxor", "bnot",
      "bshl", "bshr", "gc_collect", "yac_perm_on", "yac_perm_off",
-     "yac_heap_stats", "is_int", "kind", "iadd", "isub", "imul", "idiv",
+     "yac_heap_stats", "is_int", "kind", "funptr", "ptr_id", "iadd", "isub", "imul", "idiv",
      "irem", "ccall"]) in
   let _ = box_set(prim_names_box, m2) in
   m2
@@ -1470,6 +1470,8 @@ let lir_prim_inline_arity(nm) =
   if nm == "exit" then 1
   else if nm == "str_len" then 1
   else if nm == "str_ref" then 2
+  else if nm == "funptr" then 1
+  else if nm == "ptr_id" then 1
   else if nm == "bytes_len" then 1
   else 0 - 1
 
@@ -1483,6 +1485,8 @@ let lir_prim_inline_op(nm, args) =
   if nm == "exit" then ["exit", nth(args, 0)]
   else if nm == "str_len" then ["str_len", 1, nth(args, 0)]
   else if nm == "str_ref" then ["str_ref", 1, nth(args, 0), nth(args, 1)]
+  else if nm == "funptr" then ["funptr", 1, nth(args, 0)]
+  else if nm == "ptr_id" then ["ptr_id", 1, nth(args, 0)]
   else if nm == "bytes_len" then ["bytes_len", 1, nth(args, 0)]
   else 0
 
@@ -1777,6 +1781,8 @@ let lir_rt_bytes(g, dst, ss) =
 let lir_rt_num(g, dst, ss) =
   if g == "is_int" then ["is_int", dst, rt_arg(g, ss, 0)]
   else if g == "kind" then ["kind", dst, rt_arg(g, ss, 0)]
+  else if g == "funptr" then ["funptr", dst, rt_arg(g, ss, 0)]
+  else if g == "ptr_id" then ["ptr_id", dst, rt_arg(g, ss, 0)]
   else if g == "iadd" then ["add", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1)]
   else if g == "isub" then ["sub", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1)]
   else if g == "imul" then ["mul", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1)]

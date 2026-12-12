@@ -1,0 +1,37 @@
+/* Native Image decoding regression: yui's canvas bridge loads PNG through
+ * SDL_image. b1.png is a 288x32 sprite sheet; a missing path returns 0. */
+import gui.yui { yui_canvas_image, yui_canvas_size, yui_canvas_free }
+import js.browser { _js_st_imageC }
+import lang.jsrt { _js_set }
+import data.fmap { fmap_get }
+
+let id = yui_canvas_image(0, "app/js/assets/gameplay/b1.png", 0, 0, 0, 0)
+let sz = yui_canvas_size(id)
+let w = sz / 65536
+let h = sz - w * 65536
+let bad = yui_canvas_image(0, "app/js/assets/gameplay/no-such.png", 0, 0, 0, 0)
+let _ = if id > 0 then yui_canvas_free(id) else 0
+
+/* Image.src resolves the file:/// URLs Pixi builds from location.href. */
+let img = _js_st_imageC()
+let _ = _js_set(img, "src", "file:///assets/gameplay/b1.png")
+let iw = fmap_get(nth(img, 1), "naturalWidth")
+let ih = fmap_get(nth(img, 1), "naturalHeight")
+let comp = fmap_get(nth(img, 1), "complete")
+let iid = fmap_get(nth(img, 1), "$cvid")
+let _ = if iid > 0 then yui_canvas_free(iid) else 0
+/* data: URIs are capability probes, not files: keep the placeholder. */
+let _ = _js_set(img, "src", "data:image/webp;base64,AAAA")
+let dw = fmap_get(nth(img, 1), "naturalWidth")
+
+/* A missing file must set complete=false and fire onerror. */
+let img2 = _js_st_imageC()
+let eb = box_new()
+let _ = box_set(eb, 0)
+let _ = _js_set(img2, "onerror", fun(_) -> box_set(eb, 1))
+let _ = _js_set(img2, "src", "file:///assets/gameplay/no-such.png")
+let comp2 = fmap_get(nth(img2, 1), "complete")
+
+if id > 0 and w == 288 and h == 32 and bad == 0
+   and iw == 288 and ih == 32 and dw == 288
+   and comp == true and comp2 == false and box_get(eb) == 1 then 42 else 0

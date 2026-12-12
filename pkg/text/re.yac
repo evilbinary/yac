@@ -184,10 +184,15 @@ let re_exec_from(pat0, flags0, s0, start0) =
           else if re_eq(str_ref(s, a0 + k), str_ref(s, si + k), ign) then rec(k + 1)
           else [false, si] in
         rec(0) in
+  let steps = box_new() in
+  let _ = box_set(steps, 0) in
   /* mode 0 = sequence, 1 = one atom, 2 = alternatives.
    * Result is [ok, si, pi, caps]. caps[i] is 0 or [start, end] for group i+1. */
   let run(mode, pi, si, caps) =
-    if mode == 1 then
+    let st = box_get(steps) + 1 in
+    let _ = box_set(steps, st) in
+    if st > 2000000 then [false, si, pi, caps]
+    else if mode == 1 then
       if pi >= pn then [false, si, pi, caps]
       else
         let c = str_ref(pat, pi) in

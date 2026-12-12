@@ -109,6 +109,18 @@ let _js_apply_pos(f, xs) =
   f(_js_arg(xs, 0), _js_arg(xs, 1), _js_arg(xs, 2), _js_arg(xs, 3), _js_arg(xs, 4), _js_arg(xs, 5), _js_arg(xs, 6), _js_arg(xs, 7), _js_arg(xs, 8), _js_arg(xs, 9), _js_arg(xs, 10), _js_arg(xs, 11), _js_arg(xs, 12), _js_arg(xs, 13), _js_arg(xs, 14), _js_arg(xs, 15), _js_arg(xs, 16), _js_arg(xs, 17), _js_arg(xs, 18), _js_arg(xs, 19), _js_arg(xs, 20), _js_arg(xs, 21), _js_arg(xs, 22), _js_arg(xs, 23), _js_arg(xs, 24), _js_arg(xs, 25), _js_arg(xs, 26), _js_arg(xs, 27), _js_arg(xs, 28), _js_arg(xs, 29), _js_arg(xs, 30), _js_arg(xs, 31))
 let _js_apply(f0, xs) =
   let f = _js_chk(f0, "apply") in
+  /* A pathological spread/apply can carry millions of args; building the
+   * rest array then locks the frame. Cap it and report the call. */
+  let n0 = len(xs) in
+  let xs =
+    if n0 <= 100000 then xs
+    else
+      (let _ = print(str_cat("JSAPPLY-CAP n=", int_to_str(n0))) in
+       (let r = list_new() in
+        (let rec(i) =
+           if i >= 100000 then 0
+           else (let _ = list_push(r, nth(xs, i)) in rec(i + 1)) in
+         (let _ = rec(0) in r)))) in
   let _ =
     if box_get(_js_dbg_call) != 0 and box_get(_js_watch_printed) < 3000 then
       (let nm = _js_watch_name(f) in
