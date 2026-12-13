@@ -1,20 +1,25 @@
 /* Listener-table regression: add/remove cycles used to mix cons cells with
  * list buffers. `nth` then returned the buffer's raw length (3) as a listener
- * and removeEventListener crashed in identity comparison. Counts also check
- * that dedup/removal keep working after the table is rebuilt. */
-import js.browser { _js_st_win0, js_browser_listener_count }
+ * and removeEventListener crashed in identity comparison. Counts and dispatch
+ * order also check that dedup/removal keep working after the table is rebuilt. */
+import js.browser { _js_st_win0, js_browser_listener_count, js_browser_dispatch_test }
 import data.fmap { fmap_get }
 
 let w = _js_st_win0
 let add = fmap_get(nth(w, 1), "addEventListener")
 let rem = fmap_get(nth(w, 1), "removeEventListener")
 let t = "yac_test_listener_events"
-let cb1 = fun(_) -> 1
-let cb2 = fun(_) -> 2
-let cb3 = fun(_) -> 3
-let cb4 = fun(_) -> 4
-let cb5 = fun(_) -> 5
-let cb6 = fun(_) -> 6
+let hits = box_new()
+let _ = box_set(hits, list_new())
+let cb1 = fun(_) -> list_push(box_get(hits), 1)
+let cb2 = fun(_) -> list_push(box_get(hits), 2)
+let cb3 = fun(_) -> list_push(box_get(hits), 3)
+let cb4 = fun(_) -> list_push(box_get(hits), 4)
+let cb5 = fun(_) -> list_push(box_get(hits), 5)
+let cb6 = fun(_) -> list_push(box_get(hits), 6)
+let reset(_) = box_set(hits, list_new())
+let nhits(_) = len(box_get(hits))
+let hit(i) = nth(box_get(hits), i)
 
 let c0 = js_browser_listener_count(t)
 let _ = add(t, cb1)
@@ -22,14 +27,24 @@ let _ = add(t, cb2)
 let _ = add(t, cb3)
 let _ = add(t, cb4)
 let c4 = js_browser_listener_count(t)
+let _ = js_browser_dispatch_test(t, 0)
+/* Listener tables prepend, so newest fires first. */
+let d4 = nhits(0) == 4 and hit(0) == 4 and hit(3) == 1
+let _ = reset(0)
 let _ = rem(t, cb2)
 let c3 = js_browser_listener_count(t)
+let _ = js_browser_dispatch_test(t, 0)
+let d3 = nhits(0) == 3 and hit(0) == 4 and hit(2) == 1
+let _ = reset(0)
 let _ = add(t, cb5)
 let _ = add(t, cb6)
 let c5 = js_browser_listener_count(t)
 /* Old mixed table: the cons->listbuf tail made len/nth misread at i=2. */
 let _ = rem(t, cb6)
 let c4b = js_browser_listener_count(t)
+let _ = js_browser_dispatch_test(t, 0)
+let d4b = nhits(0) == 4 and hit(0) == 5 and hit(3) == 1
+let _ = reset(0)
 let _ = rem(t, cb1)
 let _ = rem(t, cb3)
 let c2 = js_browser_listener_count(t)
@@ -39,9 +54,11 @@ let c0b = js_browser_listener_count(t)
 let _ = add(t, cb1)
 let _ = add(t, cb1)
 let cdup = js_browser_listener_count(t)
+let _ = js_browser_dispatch_test(t, 0)
+let ddup = nhits(0) == 1 and hit(0) == 1
 let _ = rem(t, cb1)
 let cend = js_browser_listener_count(t)
 
-if c0 == 0 and c4 == 4 and c3 == 3 and c5 == 5 and c4b == 4
-   and c2 == 2 and c0b == 0 and cdup == 1 and cend == 0 then 42
+if c0 == 0 and c4 == 4 and d4 and c3 == 3 and d3 and c5 == 5 and c4b == 4
+   and d4b and c2 == 2 and c0b == 0 and cdup == 1 and ddup and cend == 0 then 42
 else 0
