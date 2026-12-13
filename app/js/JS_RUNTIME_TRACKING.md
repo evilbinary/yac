@@ -2226,3 +2226,20 @@ scene-state；首帧照样渲染，但之后永远不再推进。
   SDL_image 解码。`file://` 和绝对路径行为不变。
 - 回归：`tests/app/image.yac` 增加 HTTP URL 用例，断言
   `naturalWidth/Height = 288x32`；`make test-app CASE=image` PASS。
+
+#### 真实窗口：白闪与 ticker 停止（2026-12-13 夜）
+
+- **白闪**：Pixi `backgroundAlpha:0`，游戏 canvas 透明，YUI 根层
+  `yac-app.json` 的 `bgColor` 是 `#FFFFFF`，所以透明区域显示白色；
+  present 每帧重绘时窗口白闪。修复：`yui_yac_canvas_present` 先用
+  `#151515` 填 canvas 矩形，再叠纹理。
+- **方块不落**：`_browser_sync_pixi` 的 `r/sys/ctx` 判空只检查
+  `== 0`，但 null/undefined 是 kind=2 的哨兵；`_js_get` 读它们会把
+  `_js_excbox` 置脏。真实窗口 `_browser_present` 每帧调用 sync，
+  下一帧 Pixi `Ticker._tick` 的 `if _js_exc` 就跳过
+  `requestAnimationFrame` 重注册，ticker 停止。修复：`_browser_obj`
+  同时排除 sentinel，sync 结束清 `_js_excbox`。
+- 真实窗口的 YUI canvas 层叠仍未完全解决：canvas buffer 有内容
+  （`YAC_CANVAS_SHOT_ATTACHED=1` 能看到棋盘/方块），`PRESENT`
+  `SDL_RenderCopy`/readback 也成功，但窗口客户区截屏仍黑；这是
+  YUI/ SDL 窗口层叠问题，旧 build 也一样。
