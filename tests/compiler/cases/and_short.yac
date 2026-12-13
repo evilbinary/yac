@@ -1,0 +1,19 @@
+/* and/or must short-circuit. They used to lower to bitwise land/lor, so both
+ * operands were evaluated: side effects ran and `false and (1 / 0 == 0)`
+ * raised SIGFPE. */
+let hits = box_new()
+let _ = box_set(hits, 0)
+let side(_) = (let _ = box_set(hits, box_get(hits) + 1) in true)
+let a = false and (1 / 0 == 0)
+let b = true or (1 / 0 == 0)
+let c = true and side(0)
+let d = false or side(0)
+if a == false then
+  if b == true then
+    if c == true then
+      if d == true then
+        if box_get(hits) == 2 then 42 else 0
+      else 0
+    else 0
+  else 0
+else 0

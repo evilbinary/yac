@@ -148,14 +148,26 @@ let mk_anf(_) =
       /* not x  →  if x then false else true */
       go_dst(["if", nth(ast, 1), ["bool", "false"], ["bool", "true"]], counter, dst)
     else if k == "binop" then
-      /* op lhs rhs -> temp = lhs op rhs */
-      let la = anf_atom(nth(ast, 2), counter) in
-      let ra = anf_atom(nth(ast, 3), nth(la, 2)) in
-      let tup = res_name(nth(ra, 2), dst) in
-      let bindings = append(append(nth(la, 0), nth(ra, 0)),
-                            [["letbin", nth(tup, 0), nth(ast, 1),
-                              nth(la, 1), nth(ra, 1)]]) in
-      [bindings, ["var", nth(tup, 0)], nth(tup, 1)]
+      /* and/or are boolean short-circuit operators. They used to lower to
+       * bitwise land/lor, so `false and f()` called f and `x != 0 and 1/x`
+       * divided by zero. Lower them to if-expressions instead; & and | keep
+       * the bitwise land/lor path. */
+      let op = nth(ast, 1) in
+      if op == "and" then
+        go_dst(["if", nth(ast, 2), nth(ast, 3), ["bool", "false"]],
+               counter, dst)
+      else if op == "or" then
+        go_dst(["if", nth(ast, 2), ["bool", "true"], nth(ast, 3)],
+               counter, dst)
+      else
+        /* op lhs rhs -> temp = lhs op rhs */
+        let la = anf_atom(nth(ast, 2), counter) in
+        let ra = anf_atom(nth(ast, 3), nth(la, 2)) in
+        let tup = res_name(nth(ra, 2), dst) in
+        let bindings = append(append(nth(la, 0), nth(ra, 0)),
+                              [["letbin", nth(tup, 0), op,
+                                nth(la, 1), nth(ra, 1)]]) in
+        [bindings, ["var", nth(tup, 0)], nth(tup, 1)]
     else if k == "call" then
       /* call fn args -> temp = fn(arg...). Atomize fn and each arg. */
       let fa = anf_atom(nth(ast, 1), counter) in
