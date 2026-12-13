@@ -32,7 +32,7 @@ import text.str { trim, find }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
 import lang.jsrt { _js_ctor_proto, _js_set, _js_get, _js_typeof, _js_str, js_dbg_null_set, _js_ta_new, js_dbg_fi_set, _js_tagobj }
 import lang.object { obj_this as _js_this, obj_exc as _js_excbox }
-import lang.jsabi { _js_undefv, js_dbg_call_set, _js_dbg_keys }
+import lang.jsabi { _js_undefv, js_dbg_call_set, _js_dbg_keys, _js_apply }
 import lang.jslib { js_debug_set }
 /* YAC_DEBUG_JS turns on promise rejection / pending-await diagnostics in the
  * JS runtime. Kept opt-in: normal runs stay silent. */
@@ -2001,8 +2001,14 @@ let _browser_canvas(w0, h0) =
   let _ = fmap_put(nth(o, 1), "remove", fun(_) -> 0) in
   let _ = fmap_put(nth(o, 1), "setAttribute", fun(k, v) -> 0) in
   let _ = fmap_put(nth(o, 1), "getAttribute", fun(k) -> 0) in
-  let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
-  let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
+  /* Pixi/game code may register input listeners on the view canvas itself.
+   * Keep them in the same table as window/document; a no-op here silently
+   * drops keyboard/pointer input for the game screen. The hook table avoids
+   * a forward reference to _browser_listen (defined later). */
+  let _ = fmap_put(nth(o, 1), "addEventListener", fun(t, cb) ->
+    (let f = _dom_hook("listen") in if f == 0 then 0 else f(t, cb))) in
+  let _ = fmap_put(nth(o, 1), "removeEventListener", fun(t, cb) ->
+    (let f = _dom_hook("unlisten") in if f == 0 then 0 else f(t, cb))) in
   let _ = fmap_put(nth(o, 1), "toDataURL", fun(...a) -> "") in
   let _ = fmap_put(nth(o, 1), "focus", _js_st_noop) in
   let _ = list_push(_browser_cvlist, o) in
@@ -2656,10 +2662,11 @@ let _browser_stage_walk(n, d, maxd) =
       str_cat(" vis=", str_cat(_js_str(vis),
       str_cat(" x=", str_cat(_js_str(_js_get(n, "x")),
       str_cat(" y=", str_cat(_js_str(_js_get(n, "y")),
+      str_cat(" txt=", str_cat(_js_str(_js_get(n, "text")),
       str_cat(" tex=", str_cat(_js_typeof(tex),
       str_cat(" tw=", str_cat(tw,
       str_cat(" cid=", str_cat(int_to_str(rcid),
-      str_cat(" n=", int_to_str(nch)))))))))))))))))) in
+      str_cat(" n=", int_to_str(nch)))))))))))))))))))) in
     let rec(i) =
       if i >= nch then 0
       else (let _ = _browser_stage_walk(nth(ch, i), d + 1, maxd) in rec(i + 1)) in
@@ -2863,6 +2870,8 @@ let _ = fmap_put(nth(_dom_hooks, 1), "createElement", fun(tag) -> _browser_creat
 let _ = fmap_put(nth(_dom_hooks, 1), "canvas", fun(w, h) -> _browser_canvas(w, h))
 let _ = fmap_put(nth(_dom_hooks, 1), "image", fun(_) -> _browser_image(0))
 let _ = fmap_put(nth(_dom_hooks, 1), "raf", fun(cb) -> _browser_raf(cb))
+let _ = fmap_put(nth(_dom_hooks, 1), "listen", fun(t, cb) -> _browser_listen(t, cb))
+let _ = fmap_put(nth(_dom_hooks, 1), "unlisten", fun(t, cb) -> _browser_unlisten(t, cb))
 let _ = fmap_put(nth(_dom_hooks, 1), "attachcv", fun(c) ->
   let cid = fmap_get(nth(c, 1), "$cvid") in
   if cid == 0 then 0
