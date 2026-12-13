@@ -103,20 +103,17 @@ let _ = box_set(_js_st_timerq, list_new())
 let _js_st_timeout(cb, ms) = (let _ = list_push(box_get(_js_st_timerq), cb) in 0)
 let _js_st_clear_timeout(id) = 0
 let _js_st_run_timers(_) =
+  /* Drain every callback that was queued before this frame. The old code ran
+   * only index 0: if React scheduled more than one timer per frame the queue
+   * grew without bound (delay + memory). Callbacks scheduled by these calls go
+   * into the fresh queue below and run on the next frame, matching JS. */
   let q = box_get(_js_st_timerq) in
+  let _ = box_set(_js_st_timerq, list_new()) in
   let n = len(q) in
-  if n == 0 then 0
-  else
-    /* Keep the queue a listbuf: a cons remainder cannot be list_push'ed by
-     * timers scheduled from inside a callback. */
-    (let f = nth(q, 0) in
-     (let rest = list_new() in
-      (let rec(i) =
-         if i >= n then 0
-         else (let _ = list_push(rest, nth(q, i)) in rec(i + 1)) in
-       (let _ = rec(1) in
-        (let _ = box_set(_js_st_timerq, rest) in
-         if kind(f) == 6 then f() else 0)))))
+  let rec(i) =
+    if i >= n then 0
+    else (let f = nth(q, i) in (let _ = if kind(f) == 6 then f() else 0 in rec(i + 1))) in
+  rec(0)
 let _js_st_canvasC(...a) =
   let f = _dom_hook("canvas") in
   if f == 0 then 0 else f(300, 150)
@@ -2495,9 +2492,12 @@ let _browser_run_raf(_) =
   let q = box_get(_browser_rafq) in
   let _ = box_set(_browser_rafq, list_new()) in
   let n = len(q) in
+  /* rAF callbacks expect a DOMHighResTimeStamp. Passing 0 every frame made
+   * Pixi's Ticker compute deltaTime=0, so game gravity/time never advanced. */
+  let now = yui_ticks(0) in
   let go(i) =
     if i >= n then 0
-    else (let f = nth(q, i) in (let _ = if kind(f) == 6 then f(0) else 0 in go(i + 1))) in
+    else (let f = nth(q, i) in (let _ = if kind(f) == 6 then f(now) else 0 in go(i + 1))) in
   go(0)
 
 let _browser_run_load(_) =
@@ -2596,8 +2596,7 @@ let _browser_shot_pick(n, i, best, area, abest, aarea, p) =
             (if a >= area then _browser_shot_pick(n, i + 1, cid, a, abest2, aarea2, p)
              else _browser_shot_pick(n, i + 1, best, area, abest2, aarea2, p))))))))
 
-let _browser_shot(_) =
-  let p = env_get("YAC_CANVAS_SHOT") in
+let _browser_shot_to(p) =
   if p == 0 then 0
   else
     /* Headless present is a no-op, so compose the renderer's context canvas
@@ -2605,6 +2604,8 @@ let _browser_shot(_) =
      * every frame in _browser_present instead. */
     (let _ = _browser_sync_pixi(0) in
      (let n = len(_browser_cvlist) in _browser_shot_pick(n, 0, 0, 0, 0, 0, p)))
+
+let _browser_shot(_) = _browser_shot_to(env_get("YAC_CANVAS_SHOT"))
 
 /* Debug/CI: YAC_YUI_SHOT=<path> re-renders the YUI layer tree (the menu/UI
  * that is not a native canvas). Generic headless verification hook. */
@@ -2653,10 +2654,12 @@ let _browser_stage_walk(n, d, maxd) =
     let nch = if ch == 0 then 0 else len(ch) in
     let _ = print(str_cat("STG ", str_cat(_spaces(d), str_cat(label,
       str_cat(" vis=", str_cat(_js_str(vis),
+      str_cat(" x=", str_cat(_js_str(_js_get(n, "x")),
+      str_cat(" y=", str_cat(_js_str(_js_get(n, "y")),
       str_cat(" tex=", str_cat(_js_typeof(tex),
       str_cat(" tw=", str_cat(tw,
       str_cat(" cid=", str_cat(int_to_str(rcid),
-      str_cat(" n=", int_to_str(nch)))))))))))))) in
+      str_cat(" n=", int_to_str(nch)))))))))))))))))) in
     let rec(i) =
       if i >= nch then 0
       else (let _ = _browser_stage_walk(nth(ch, i), d + 1, maxd) in rec(i + 1)) in
@@ -2813,6 +2816,23 @@ let _browser_frame_once(_) =
   let shotat = _browser_env_int("YAC_SHOT_AT", 0 - 1) in
   let _ = if shotat >= 0 and fn0 == shotat then
     (let _ = _browser_shot(0) in _browser_yui_shot(0)) else 0 in
+  /* Diagnostics: YAC_SHOT_EVERY=<n> snapshots the composed canvas to
+   * <YAC_CANVAS_SHOT>.<frame>; YAC_GC_EVERY=<n> forces a collection so RSS
+   * growth can be separated from the next-GC threshold. */
+  let every = _browser_env_int("YAC_SHOT_EVERY", 0) in
+  let base = env_get("YAC_CANVAS_SHOT") in
+  let _ = if every > 0 then
+    (if str_len(base) > 0 and fn0 > 0 and fn0 % every == 0 then
+       _browser_shot_to(str_cat(base, str_cat(".", int_to_str(fn0)))) else 0)
+  else 0 in
+  let gce = _browser_env_int("YAC_GC_EVERY", 0) in
+  let _ = if gce > 0 then
+    (if fn0 > 0 and fn0 % gce == 0 then gc_collect() else 0)
+  else 0 in
+  let _ = if env_get("YAC_DEBUG_LEAK") != 0 and fn0 % 50 == 0 then
+    print(str_cat("LEAK tq=", str_cat(int_to_str(len(box_get(_js_st_timerq))),
+      str_cat(" raf=", str_cat(int_to_str(len(box_get(_browser_rafq))),
+      str_cat(" msg=", int_to_str(len(box_get(_js_st_msgq))))))))) else 0 in
   let quit = yui_bridge_tick_quit(0) in
   let _ = _browser_present(0) in
   let _ = if quit != 0 then
