@@ -1118,13 +1118,28 @@ void yui_yac_canvas_present(int id, int x, int y, int w, int h) {
         if (!c->tex) return;
         SDL_SetTextureBlendMode(c->tex, SDL_BLENDMODE_BLEND);
     }
-    if (SDL_UpdateTexture(c->tex, NULL, c->px, c->w * 4) != 0) return;
+    int urc = SDL_UpdateTexture(c->tex, NULL, c->px, c->w * 4);
+    if (urc != 0) return;
     dst.x = x;
     dst.y = y;
     dst.w = w > 0 ? w : c->w;
     dst.h = h > 0 ? h : c->h;
     SDL_SetRenderTarget(renderer, NULL);
-    SDL_RenderCopy(renderer, c->tex, NULL, &dst);
+    /* The game canvas is transparent outside the board (Pixi backgroundAlpha
+     * is 0). Without an opaque backing the white YUI root shows through and
+     * the window appears to flash white; fill the canvas rect dark first. */
+    SDL_SetRenderDrawColor(renderer, 0x15, 0x15, 0x15, 0xFF);
+    SDL_RenderFillRect(renderer, &dst);
+    int crc = SDL_RenderCopy(renderer, c->tex, NULL, &dst);
+    if (getenv("YAC_DEBUG_PRESENT")) {
+        Uint32 rp = 0;
+        SDL_Rect one = { 400, 300, 1, 1 };
+        SDL_RenderReadPixels(renderer, &one, SDL_PIXELFORMAT_ARGB8888, &rp, 4);
+        unsigned px = (c->w > 400 && c->h > 300) ? c->px[(size_t)300 * c->w + 400] : 0;
+        printf("PRESENT id=%d %dx%d at %d,%d px=%08x rp=%08x urc=%d crc=%d\n",
+               id, dst.w, dst.h, dst.x, dst.y, px, rp, urc, crc);
+        fflush(stdout);
+    }
     SDL_RenderPresent(renderer);
 }
 

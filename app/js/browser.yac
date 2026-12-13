@@ -2849,27 +2849,33 @@ let _browser_run_load(_) =
  * canvas from the attached view in this host. The scene is drawn into the
  * context canvas; without composing it back the real window stays black
  * (headless snapshots picked the drawn canvas directly). */
-let _browser_sync_pixi(_) =
+/* JS object presence: 0 and the null/undefined sentinels are not objects.
+ * Reading a property through a sentinel sets the shared exception box, which
+ * in the real window (where present runs every frame) stopped the ticker. */
+let _browser_obj(x) =
+  x != 0 and x != _js_nullv and x != _js_undefv and kind(x) == 2
+
+let _browser_sync_pixi_body(_) =
   let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
   let dbg = env_get("YAC_DEBUG_GL") != 0 in
   let _ = if dbg then print(str_cat("SYNC app=", _js_typeof(app))) else 0 in
-  if app == 0 or kind(app) != 2 then 0
+  if not _browser_obj(app) then 0
   else
     let r = fmap_get(nth(app, 1), "renderer") in
-    let rc = if r == 0 or kind(r) != 2 then 0 else _js_get(r, "canvas") in
-    let sys = if r == 0 or kind(r) != 2 then 0 else _js_get(r, "canvasContext") in
+    let rc = if not _browser_obj(r) then 0 else _js_get(r, "canvas") in
+    let sys = if not _browser_obj(r) then 0 else _js_get(r, "canvasContext") in
     /* Pixi's CanvasRenderer draws into activeContext. rootContext is the
      * original view canvas (the attached one); when a filter/render-target
      * pushes a separate canvas, activeContext is the only one with the game
      * pixels. Prefer activeContext, fall back to rootContext. */
-    let ctxa = if sys == 0 or kind(sys) != 2 then 0 else _js_get(sys, "activeContext") in
-    let ctx0 = if sys == 0 or kind(sys) != 2 then 0 else _js_get(sys, "rootContext") in
-    let ctx = if ctxa != 0 then ctxa
-              else if ctx0 != 0 then ctx0
+    let ctxa = if not _browser_obj(sys) then 0 else _js_get(sys, "activeContext") in
+    let ctx0 = if not _browser_obj(sys) then 0 else _js_get(sys, "rootContext") in
+    let ctx = if _browser_obj(ctxa) then ctxa
+              else if _browser_obj(ctx0) then ctx0
               else 0 in
-    let cc = if ctx == 0 or kind(ctx) != 2 then 0 else _js_get(ctx, "canvas") in
-    let a = if rc == 0 or kind(rc) != 2 then 0 - 1 else fmap_get(nth(rc, 1), "$cvid") in
-    let b = if cc == 0 or kind(cc) != 2 then 0 - 1 else fmap_get(nth(cc, 1), "$cvid") in
+    let cc = if not _browser_obj(ctx) then 0 else _js_get(ctx, "canvas") in
+    let a = if not _browser_obj(rc) then 0 - 1 else fmap_get(nth(rc, 1), "$cvid") in
+    let b = if not _browser_obj(cc) then 0 - 1 else fmap_get(nth(cc, 1), "$cvid") in
     let _ = if dbg then
       print(str_cat("SYNC ids a=", str_cat(int_to_str(a),
         str_cat(" b=", str_cat(int_to_str(b),
@@ -2884,6 +2890,11 @@ let _browser_sync_pixi(_) =
         (let _ = if dbg then print(str_cat("SYNC copy ", str_cat(int_to_str(a), str_cat(" <- ", int_to_str(b))))) else 0 in
          yui_canvas_draw_canvas(a, b, 0, 0, w, h, 0, 0, w, h))))
     else 0
+
+let _browser_sync_pixi(_) =
+  let r = _browser_sync_pixi_body(0) in
+  let _ = box_set(_js_excbox, 0) in
+  r
 
 /* Test hook: run one renderer->view composition pass. */
 let js_browser_sync_pixi(_) = _browser_sync_pixi(0)
@@ -3109,6 +3120,8 @@ let _ = box_set(_browser_frame_ref, 0)
 let _browser_tick_call(fn, tk, n) =
   if n <= 0 then 0
   else (let _ = _js_apply(fn, [tk]) in _browser_tick_call(fn, tk, n - 1))
+
+
 
 let _browser_render_probe(app) =
   let rf = _js_get(app, "render") in
