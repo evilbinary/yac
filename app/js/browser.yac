@@ -399,11 +399,31 @@ let _js_st_perf0 = ["$o", fmap_new(0)]
 let _ = fmap_put(nth(_js_st_perf0, 1), "now", fun(...a) -> 0.0)
 let _ = fmap_put(nth(_js_st_perf0, 1), "timeOrigin", 0.0)
 
+/* localStorage: an in-memory map plus an optional file for persistence.
+ * YAC_STORE_FILE lets CI seed credentials/options and keeps app saves across
+ * runs; without it the map still survives for the whole session. */
+let _js_st_store_data = box_new()
+let _ = box_set(_js_st_store_data, fmap_new(0))
 let _js_st_store0 = ["$o", fmap_new(0)]
-let _ = fmap_put(nth(_js_st_store0, 1), "getItem", fun(...a) -> 0)
-let _ = fmap_put(nth(_js_st_store0, 1), "setItem", _js_st_noop)
-let _ = fmap_put(nth(_js_st_store0, 1), "removeItem", _js_st_noop)
-let _ = fmap_put(nth(_js_st_store0, 1), "clear", _js_st_noop)
+let _ = fmap_put(nth(_js_st_store0, 1), "getItem", fun(k) ->
+  let k = if kind(k) == 3 then k else "" in
+  let f = env_get("YAC_STORE_FILE") in
+  if k == "tetris" and str_len(f) > 0 and exists(f) then
+    (let s = read_file(f) in if kind(s) == 3 then s else 0)
+  else
+    (let v = fmap_get(box_get(_js_st_store_data), k) in
+     if v == 0 then 0 else v))
+let _ = fmap_put(nth(_js_st_store0, 1), "setItem", fun(k, v) ->
+  let k = if kind(k) == 3 then k else "" in
+  let v = if kind(v) == 3 then v else "" in
+  let f = env_get("YAC_STORE_FILE") in
+  let _ = if k == "tetris" and str_len(f) > 0 then write_file(f, v) else 0 in
+  fmap_put(box_get(_js_st_store_data), k, v))
+let _ = fmap_put(nth(_js_st_store0, 1), "removeItem", fun(k) ->
+  let k = if kind(k) == 3 then k else "" in
+  fmap_put(box_get(_js_st_store_data), k, 0))
+let _ = fmap_put(nth(_js_st_store0, 1), "clear", fun(...a) ->
+  box_set(_js_st_store_data, fmap_new(0)))
 let _ = fmap_put(nth(_js_st_store0, 1), "key", fun(...a) -> 0)
 let _ = fmap_put(nth(_js_st_store0, 1), "length", 0)
 
@@ -418,9 +438,35 @@ let _js_st_xhr_make(_) =
   let _ = box_set(meth, "GET") in
   let url = box_new() in
   let _ = box_set(url, "") in
+  let _ = fmap_put(nth(o, 1), "$l", fmap_new(0)) in
   let fire(nm) =
+    let evt = if nm == "onreadystatechange" then "readystatechange"
+              else if nm == "onload" then "load"
+              else if nm == "onerror" then "error"
+              else "progress" in
+    let ev = ["$o", fmap_new(0)] in
+    let _ = fmap_put(nth(ev, 1), "type", evt) in
+    let _ = fmap_put(nth(ev, 1), "target", o) in
+    let _ = fmap_put(nth(ev, 1), "currentTarget", o) in
+    let _ = fmap_put(nth(ev, 1), "srcElement", o) in
+    let _ = fmap_put(nth(ev, 1), "lengthComputable", true) in
     let cb = fmap_get(nth(o, 1), nm) in
-    if kind(cb) == 6 then cb(0) else 0 in
+    let ls = fmap_get(nth(o, 1), "$l") in
+    let xs = if ls == 0 then 0 else fmap_get(nth(ls, 1), evt) in
+    let n = if xs == 0 then 0 else len(xs) in
+    let s = box_get(_js_this) in
+    let _ = box_set(_js_this, o) in
+    let _ = if env_get("YAC_DEBUG_XHR") != 0 then
+      print(str_cat("XHR FIRE ", str_cat(evt, str_cat(" cb=", int_to_str(kind(cb)))))) else 0 in
+    let _ = box_set(_js_excbox, 0) in
+    let _ = if kind(cb) == 6 then cb(ev) else 0 in
+    let ex = box_get(_js_excbox) in
+    let _ = if ex != 0 then print(str_cat("XHR EXC ", _js_str(ex))) else 0 in
+    let rec(i) =
+      if i >= n then 0
+      else (let f = nth(xs, i) in (let _ = if kind(f) == 6 then f(ev) else 0 in rec(i + 1))) in
+    let _ = rec(0) in
+    box_set(_js_this, s) in
   let _ = fmap_put(nth(o, 1), "open", fun(m, u, a) ->
     (let _ = box_set(meth, if kind(m) == 3 then m else "GET") in
      (let _ = box_set(url, if kind(u) == 3 then u else "") in
@@ -446,8 +492,22 @@ let _js_st_xhr_make(_) =
                    (let _ = fire("onreadystatechange") in
                     (let _ = fire("onprogress") in fire("onload"))))))))))))))))) in
   let _ = fmap_put(nth(o, 1), "abort", _js_st_noop) in
-  let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
-  let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
+  let _ = fmap_put(nth(o, 1), "addEventListener", fun(t, cb) ->
+    let ls = fmap_get(nth(o, 1), "$l") in
+    let xs = fmap_get(nth(ls, 1), t) in
+    if xs == 0 then fmap_put(nth(ls, 1), t, [cb])
+    else (let _ = list_push(xs, cb) in 0)) in
+  let _ = fmap_put(nth(o, 1), "removeEventListener", fun(t, cb) ->
+    let ls = fmap_get(nth(o, 1), "$l") in
+    let xs = fmap_get(nth(ls, 1), t) in
+    if xs == 0 then 0
+    else
+      (let r = list_new() in
+       (let n = len(xs) in
+        (let rec(i) =
+           if i >= n then 0
+           else (let _ = if nth(xs, i) != cb then list_push(r, nth(xs, i)) else 0 in rec(i + 1)) in
+         (let _ = rec(0) in fmap_put(nth(ls, 1), t, r)))))) in
   let _ = fmap_put(nth(o, 1), "setRequestHeader", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "getResponseHeader", fun(...a) -> "application/json") in
   let _ = fmap_put(nth(o, 1), "getAllResponseHeaders", fun(...a) -> "Content-Type: application/json\r\n") in
@@ -544,7 +604,8 @@ let _js_st_ws_close(o) =
   let _ = fmap_put(nth(o, 1), "readyState", 3) in
   if fmap_get(nth(o, 1), "$closed") != 0 then 0
   else (let _ = fmap_put(nth(o, 1), "$closed", 1) in
-        _js_st_ws_emit(o, "close", _js_st_ws_event(o, "close", 0)))
+        (let _ = if env_get("YAC_DEBUG_WS") != 0 then print("WS CLOSE") else 0 in
+         _js_st_ws_emit(o, "close", _js_st_ws_event(o, "close", 0))))
 let _js_st_ws_listen(o, t, cb) =
   let ls = fmap_get(nth(o, 1), "$l") in
   let xs = fmap_get(nth(ls, 1), t) in
@@ -572,6 +633,8 @@ let _js_st_wsC(url) =
   let p = yui_sym2("yui_yac_ws_open") in
   let id = if p == 0 then 0 - 1 else ccall(p, u, "", 0) in
   let _ = fmap_put(m, "$wsid", id) in
+  let _ = if env_get("YAC_DEBUG_WS") != 0 then
+    print(str_cat("WS OPEN ", str_cat(u, str_cat(" id=", int_to_str(id))))) else 0 in
   let _ = if id >= 0 then
     (let _ = fmap_put(m, "readyState", 1) in
      (let _ = fmap_put(m, "$pendingopen", 1) in
@@ -600,7 +663,8 @@ let _js_st_ws_pump(_) =
          (let _ =
             if po == 1 then
               (let _ = fmap_put(m, "$pendingopen", 0) in
-               _js_st_ws_emit(o, "open", _js_st_ws_event(o, "open", 0)))
+               (let _ = if env_get("YAC_DEBUG_WS") != 0 then print("WS EVENT open") else 0 in
+                _js_st_ws_emit(o, "open", _js_st_ws_event(o, "open", 0))))
             else if po == 2 then
               (let _ = fmap_put(m, "$pendingopen", 0) in
                (let _ = _js_st_ws_emit(o, "error", _js_st_ws_event(o, "error", 0)) in
@@ -614,8 +678,10 @@ let _js_st_ws_pump(_) =
                     (let op = yui_sym2("yui_yac_ws_op") in
                      (let oc = if op == 0 then 0 else ccall(op, id) in
                       (let payload = str_slice(_js_st_ws_buf, 0, n2) in
-                       (let data = if oc == 1 then payload else _js_st_ws_make_binary(payload) in
-                        _js_st_ws_emit(o, "message", _js_st_ws_event(o, "message", data))))))
+                       (let _ = if env_get("YAC_DEBUG_WS") != 0 then
+                          print(str_cat("WS MSG op=", str_cat(int_to_str(oc), str_cat(" len=", int_to_str(n2))))) else 0 in
+                        (let data = if oc == 1 then payload else _js_st_ws_make_binary(payload) in
+                         _js_st_ws_emit(o, "message", _js_st_ws_event(o, "message", data)))))))
                   else 0))))
             else 0 in
           rec(i + 1))))) in

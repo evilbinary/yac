@@ -2173,3 +2173,21 @@ scene-state；首帧照样渲染，但之后永远不再推进。
 - 结论：`tick/step`、`swap!`、`render!` 都正常；之前“方块不动”是
   ticker 被调试探针停掉，以及 headless 每帧渲染约 1 秒导致按帧计数的
   重力看起来不动。真实 60fps 窗口下应按正常速度下落。
+
+#### JSON.parse / localStorage / XHR 事件（2026-12-13）
+
+- `localStorage` 之前是纯 no-op，`getItem` 永远返回 0，登录凭据和选项
+  无法保存；现在用内存 fmap + 可选 `YAC_STORE_FILE` 文件持久化。
+- `JSON.parse` 生成的对象原先直接 `["$o", fmap]`，没有
+  `__proto__`/`constructor`。ClojureScript 的 `js->clj` 用
+  `object?`/`type` 判断普通对象，结果返回原始 JS 对象，
+  `options-store/read-options` 的 `update :controls` 抛
+  `No protocol method IAssociative.-assoc defined for type object`。
+  修复：JSON 对象带 `_js_objproto`；`o.constructor === Object`。
+- XHR 的 `onload/onreadystatechange` 之前用 `cb(0)` 调用，cljs-ajax
+  读取 `event.target` 得到 null；`addEventListener` 也是 no-op。
+  修复：事件对象带 `type/target/currentTarget/srcElement`，
+  `addEventListener/removeEventListener` 进入每请求的监听表，
+  触发时同时调用 `on<type>` 和监听表。
+- 验证：`/api/whoami` 401 → `/api/login` 200；登录后 WS 连接
+  （见下）。本地 `tetris_store.json` 可复现。

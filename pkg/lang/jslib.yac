@@ -248,7 +248,9 @@ let jw_work(op, s, i, acc) =
     let j = jw_skip(s, i) in
     if j >= n then 0
     else if str_ref(s, j) == 125 then
-      (let m = fmap_new(0) in (let _ = jw_putall(m, list_rev(acc)) in [["$o", m], j + 1]))
+      (let m = fmap_new(0) in
+       (let _ = fmap_put(m, "__proto__", _js_objproto) in
+        (let _ = jw_putall(m, list_rev(acc)) in [["$o", m], j + 1])))
     else
       let kr = jw_str(s, j) in
       if kr == 0 then 0
@@ -265,7 +267,9 @@ let jw_work(op, s, i, acc) =
             if k >= n then 0
             else if str_ref(s, k) == 44 then jw_work(2, s, k + 1, cons(pair, acc))
             else if str_ref(s, k) == 125 then
-              (let m = fmap_new(0) in (let _ = jw_putall(m, list_rev(cons(pair, acc))) in [["$o", m], k + 1]))
+              (let m = fmap_new(0) in
+               (let _ = fmap_put(m, "__proto__", _js_objproto) in
+                (let _ = jw_putall(m, list_rev(cons(pair, acc))) in [["$o", m], k + 1])))
             else 0
 
 let js_json_parse(s) =
