@@ -2213,3 +2213,16 @@ scene-state；首帧照样渲染，但之后永远不再推进。
   `complete` 监听是否被 Closure 事件系统派发。
 - **真实窗口**：本机 YUI/SDL 窗口仍黑（旧 `main_gen252.exe` 同样），
   但 attached/scratch canvas 截图正确；这是 YUI 窗口合成问题。
+
+#### 图片 URL：本地优先（2026-12-13）
+
+- `location.href` 改成 `http://47.104.104.232/` 后，Pixi 把
+  `assets/gameplay/b11.png` 解析成
+  `http://47.104.104.232/assets/gameplay/b11.png`。旧
+  `_browser_image_path` 只处理 `file://`，把它前缀成
+  `app/js/http://...`，报 `image: cannot load`。
+- 修复：识别 `http://`/`https://`，取 host 后的 path，再映射到
+  `YAC_ASSETS`（默认 `app/js`）本地树；本地文件存在就直接用
+  SDL_image 解码。`file://` 和绝对路径行为不变。
+- 回归：`tests/app/image.yac` 增加 HTTP URL 用例，断言
+  `naturalWidth/Height = 288x32`；`make test-app CASE=image` PASS。

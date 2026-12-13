@@ -20,6 +20,15 @@ let ih = fmap_get(nth(img, 1), "naturalHeight")
 let comp = fmap_get(nth(img, 1), "complete")
 let iid = fmap_get(nth(img, 1), "$cvid")
 let _ = if iid > 0 then yui_canvas_free(iid) else 0
+/* With an HTTP location Pixi resolves assets to
+ * http://host/assets/...; the loader must map that back to the local
+ * app/js/assets tree instead of prefixing "app/js/http://". */
+let img3 = _js_st_imageC()
+let _ = _js_set(img3, "src", "http://47.104.104.232/assets/gameplay/b1.png")
+let hw = fmap_get(nth(img3, 1), "naturalWidth")
+let hh = fmap_get(nth(img3, 1), "naturalHeight")
+let hid = fmap_get(nth(img3, 1), "$cvid")
+let _ = if hid > 0 then yui_canvas_free(hid) else 0
 /* data: URIs are capability probes, not files: keep the placeholder. */
 let _ = _js_set(img, "src", "data:image/webp;base64,AAAA")
 let dw = fmap_get(nth(img, 1), "naturalWidth")
@@ -34,4 +43,5 @@ let comp2 = fmap_get(nth(img2, 1), "complete")
 
 if id > 0 and w == 288 and h == 32 and bad == 0
    and iw == 288 and ih == 32 and dw == 288
+   and hw == 288 and hh == 32
    and comp == true and comp2 == false and box_get(eb) == 1 then 42 else 0

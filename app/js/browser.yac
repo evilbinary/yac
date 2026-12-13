@@ -2319,23 +2319,42 @@ let _browser_canvas(w0, h0) =
  * Decode real PNG/JPEG files through SDL_image (the same library yui links),
  * so sprites show their actual pixels. Missing files are reported instead of
  * silently falling back to a placeholder. */
+/* Path portion of http(s)://host/path (the slash after the host). */
+let _browser_url_path(s) =
+  let n = str_len(s) in
+  let rec(i, cnt) =
+    if i >= n then 0
+    else if str_ref(s, i) == 47 then
+      (if cnt == 2 then str_slice(s, i, n - i) else rec(i + 1, cnt + 1))
+    else rec(i + 1, cnt) in
+  rec(0, 0)
 let _browser_image_path(src) =
   let root = env_get("YAC_ASSETS") in
   let root = if root == 0 then "app/js" else root in
   let n = str_len(src) in
-  /* Pixi resolves relative asset URLs against location.href, which the stub
-   * reports as file:///. Strip that prefix so assets/gameplay/b1.png maps to
-   * app/js/assets/gameplay/b1.png. */
+  /* Pixi resolves relative asset URLs against location.href. With the HTTP
+   * host now configured it produces http://server/assets/..., while the
+   * shipped game assets live in app/js/assets. Map both file:// and
+   * http(s):// URLs back to the local asset root; a remote-only path is
+   * reported as missing rather than prefixed with a bogus app/js/http://. */
   let s =
     if n >= 7 and str_slice(src, 0, 7) == "file://" then
       (let r = str_slice(src, 7, n - 7) in
        (let rn = str_len(r) in
         if rn >= 1 and str_slice(r, 0, 1) == "/" then str_slice(r, 1, rn - 1) else r))
+    else if n >= 7 and str_slice(src, 0, 7) == "http://" then
+      (let p = _browser_url_path(src) in
+       if p == 0 then "" else str_slice(p, 1, str_len(p) - 1))
+    else if n >= 8 and str_slice(src, 0, 8) == "https://" then
+      (let p = _browser_url_path(src) in
+       if p == 0 then "" else str_slice(p, 1, str_len(p) - 1))
     else src in
-  let n2 = str_len(s) in
-  if n2 >= 1 and str_slice(s, 0, 1) == "/" then s
-  else if n2 >= 2 and str_slice(s, 1, 1) == ":" then s
-  else str_cat(root, str_cat("/", s))
+  if str_len(s) == 0 then ""
+  else
+    let n2 = str_len(s) in
+    if n2 >= 1 and str_slice(s, 0, 1) == "/" then s
+    else if n2 >= 2 and str_slice(s, 1, 1) == ":" then s
+    else str_cat(root, str_cat("/", s))
 
 /* Load an image, trying the cwd-relative path first. Launching the exe from
  * build/ or Explorer leaves the repo root a few directories up; the parent
