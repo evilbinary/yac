@@ -2191,3 +2191,25 @@ scene-state；首帧照样渲染，但之后永远不再推进。
   触发时同时调用 `on<type>` 和监听表。
 - 验证：`/api/whoami` 401 → `/api/login` 200；登录后 WS 连接
   （见下）。本地 `tetris_store.json` 可复现。
+
+### 当前状态（2026-12-13 晚）
+
+- **可玩**：`build/test_tmp/main_tetris_new33.exe`（以及包含 XHR/JSON
+  修复的 `new37`）。菜单 → 单人 → 马拉松后，stage 探针看到
+  `current` 从 y=-76 持续下落到 -38/0/38…；`ArrowDown` 软降一次从
+  y=-38 跳到 228/266。重力、输入、消行渲染链路都走通。
+- **ticker**：`TICKHEAD started=true count=2 rid=0`，每帧正常调度；
+  之前的 `rid=null` 是 `YAC_DEBUG_GL` 探针读 null 字段后把
+  `_js_excbox` 留脏，`Ticker._tick` 的 `if _js_exc` 跳过了 rAF
+  重注册。探针现在结束时清异常。
+- **连网传输**：原生 HTTP `/api/login` 200、cookie 保存、`/api/ws`
+  101 握手、文本/二进制帧回显均已验证；浏览器 `WebSocket` stub
+  也通过本地 echo 服务器测试。
+- **连网 app 集成（未完成）**：app 的 `/api/whoami` 401 →
+  `/api/login` 200 已发生，`js->clj` 也把响应/选项转成了 CLJS map
+  （`TVCLJ` 调试输出可见），但登录后的 `api` atom 状态没有驱动
+  `ws-client/connect!`（没有 `WS OPEN`）。下一步应检查
+  `add-watch` 在 Reagent atom 上是否触发，或 cljs-ajax 的
+  `complete` 监听是否被 Closure 事件系统派发。
+- **真实窗口**：本机 YUI/SDL 窗口仍黑（旧 `main_gen252.exe` 同样），
+  但 attached/scratch canvas 截图正确；这是 YUI 窗口合成问题。
