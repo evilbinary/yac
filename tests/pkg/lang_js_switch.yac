@@ -204,4 +204,14 @@ let _ = check("math_random_bag", "var a=Math.random(),b=Math.random(),out=[],tri
 
 let _ = check("hasown_call_rebind", "var f={}.hasOwnProperty;console.log(f.call({a:1},'a'),f.call({a:1},'b'),Object.prototype.hasOwnProperty.call({a:1},'a'));", "true false true")
 let _ = check("object_getproto", "console.log(Object.getPrototypeOf({})===Object.prototype,Object.getPrototypeOf({a:1})===Object.prototype,Object.getPrototypeOf(Object.create(null))===null);", "true true true")
+/* Function.prototype must be one stable object per function. The old cache
+ * stored list pairs while lookups used fmap keys, so `new F` produced objects
+ * that were not `instanceof F`. ClojureScript `case` on a keyword compiles to
+ * `k instanceof Keyword`, so the solo game tick silently did nothing. */
+let _ = check("instanceof_ctor_proto", "function A(a){this.a=a;}var g=new A(1);console.log(g instanceof A,g.__proto__===A.prototype,Object.getPrototypeOf(g)===A.prototype);", "true true true")
+let _ = check("instanceof_keyword_case", "function K(ns,name,ia){this.ns=ns;this.name=name;this.ia=ia;}var g=new K(null,'playing','playing');switch(g instanceof K?g.ia:null){case 'playing':console.log('YES');break;default:console.log('NO');}", "YES")
+/* DataView is how the online codec writes input frames: setUint8/setUint32
+ * must land in the Uint8Array's ArrayBuffer and be visible through a new view. */
+let _ = check("dataview_uint32", "var u=new Uint8Array(10),d=new DataView(u.buffer);d.setUint8(0,1);d.setUint32(1,0x01020304);d.setUint8(5,255);console.log(d.getUint8(0),d.getUint32(1).toString(16),d.getUint8(5),u.length,u[5]);", "1 1020304 255 10 255")
+let _ = check("dataview_typed_sync", "var u=new Uint8Array(10),d=new DataView(u.buffer);d.setUint8(0,1);d.setUint32(1,0x01020304);var v=new Uint8Array(u.buffer);console.log(v[0],v[1],v[2],v[3],v[4]);", "1 1 2 3 4")
 let _ = print("SWITCH_OK")

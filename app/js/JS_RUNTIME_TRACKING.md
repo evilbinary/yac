@@ -2034,3 +2034,142 @@ SIGSEGV。gdb 停在 `_browser_list_del` 的本地递归里，比较操作的操
   `rootContext` 回退；用像素断言两条路径都拷到 attached view。
 - `tests/compiler/cases/tco.yac`（已有）：顶层自尾调用 10 万次，
   覆盖 `_browser_frame_loop` 使用的 TCO 形态。
+
+### 单人游戏 tick / 连网（2026-12-13，new26）
+
+进入棋盘后 `current` 方块的 stage y 长期停在 `-76/-38`，但首帧渲染
+已经发生（说明 `solo-scene` 的 `tick` 至少跑过一次）。source map
+（`dist/js/main.js.map`）定位到 `tetris/scenes/solo_scene.cljs`：
+
+```clojure
+(case status
+  :game-over ...
+  :playing  (let [game-state (tick/step game-state input-state)] ...)
+  scene-state)
+```
+
+编译结果是 `switch (status instanceof Keyword ? status.ia : null)`。
+如果 `instanceof` 为 false，`case` 走 `default`，`swap!` 原样返回
+scene-state；首帧照样渲染，但之后永远不再推进。
+
+#### A 类：`and`/`or` 的求值顺序（已修）
+
+- 旧 ANF 把 `and`/`or` 降成普通二元调用，两边都求值。`or` 右侧的
+  副作用/空指针会提前触发；`and` 也不能短路。修复在
+  `src-self/front/anf.yac`，`&`/`|` 仍是位运算。
+- 回归：`tests/compiler/cases/and_short.yac`。
+
+#### B 类：函数 prototype 每次访问都新建
+
+- 最小复现：
+
+  ```js
+  function A(a){this.a=a;}
+  var g=new A(1);
+  console.log(g instanceof A, g.__proto__===A.prototype);
+  ```
+
+  旧输出 `false false`；修复后 `true true`。
+- 根因：`_js_fnproto_early` 在 `_js_ctors` 为空时创建的是 **listbuf**，
+  用 `list_push(m2, [fn, proto])` 存；而 `_js_find_proto` 用
+  `fmap_get(xs, obj_id_key(fn))` 查。查不到就再建一个新 prototype。
+  `new A` 拿到的 P1 与之后 `A.prototype` 的 P2 不是同一个对象。
+- 修复：`_js_fnproto_early(v) = _js_fnproto(v)`，统一走
+  `lang.object` 的 fmap 缓存。
+- 影响：ClojureScript 的 `case`/`instanceof`、React class 组件、
+  Pixi 的 `instanceof` 分支都依赖稳定的 prototype。
+- 回归：`tests/pkg/lang_js_switch.yac` 新增
+  `instanceof_ctor_proto`、`instanceof_keyword_case`。
+
+#### B 类：函数自有属性值为 0 时被当成缺失
+
+- `_js_fn_getp` 用 `pv != 0` 判断属性存在；`WebSocket.CONNECTING = 0`
+  因此穿透到 `Function.prototype`，`_js_get` 返回未定义哨兵。
+- 修复：先 `fmap_has(pm, k)`，存在就返回 0；`_js_getp` 的函数分支也
+  补同样的判断。
+- 回归：`tests/app/websocket.yac` 断言 `WebSocket.CONNECTING == 0`
+  且 `OPEN/CLOSING/CLOSED == 1/2/3`。
+
+#### B 类：DataView / ArrayBuffer 没有字节存储
+
+- 线上协议 `ws_codec.cljs`：
+
+  ```js
+  var buf = new Uint8Array(5 + 13 * n);
+  var dv = new DataView(buf.buffer);
+  dv.setUint8(0, 1);
+  dv.setUint32(1, uid);
+  ```
+
+  旧 `ArrayBuffer` 只有 `byteLength`，`DataView` 只有 `buffer` 属性；
+  `setUint8/setUint32/getUint8/getUint32` 全部缺失，网络帧写不出去。
+- 修复（通用 JS 运行时）：
+  - `ArrayBuffer` 持有一个 `bytes` 缓冲和 `$views` 列表；
+  - `DataView` 提供 `get/setUint8/Int8/Uint16/Int16/Uint32/Int32`
+    （默认大端，第二参数为 `true` 时小端），写字节后同步到所有
+    `Uint8Array`/`Uint32Array` 等视图；
+  - `new Uint8Array(buffer)` 从字节缓冲加载元素；
+  - 直接 `view[i] = v` 也写回 ArrayBuffer。
+  - `get/setFloat32/64` 目前显式报 `not implemented`，不再静默返回 0。
+- 回归：`tests/pkg/lang_js_switch.yac` 新增 `dataview_uint32`、
+  `dataview_typed_sync`。
+
+#### B 类：setInterval 只跑一次
+
+- 旧实现把 `setInterval` 也接到 `setTimeout` 的一次性队列；菜单的
+  online-stats 轮询、`useInterval`、任何按帧/按秒推进的逻辑都只触发
+  一次。
+- 修复：定时器项改为 `[id, cb, delay, due, repeat]`，`setInterval`
+  到期后重新入队；`clearTimeout/clearInterval` 按 id 删除并标记
+  dead，避免正在运行的旧表把已清除项再排回去。
+- 回归：`tests/app/websocket.yac` 的 interval 部分（跑两次、清除后
+  不再增加）。
+
+#### B 类：WebSocket stub
+
+- 新 bundle 通过 `new WebSocket("ws://" + location.host + "/api/ws")`
+  连服务器；旧 stub 没有 `WebSocket` 全局，`Rz()` 直接失败，服务器
+  事件/多人/房间都不可用。
+- 原生端 `app/native/yui_yac.c` 新增最小 RFC 6455 客户端：
+  - HTTP Upgrade + 会话 Cookie（`/api/login` 的 `Set-Cookie` 自动保存）；
+  - 客户端掩码、文本/二进制帧、ping/pong、close、分片；
+  - `select` 非阻塞轮询，`ws_send` 在 `WSAEWOULDBLOCK` 时等待可写。
+- Yac 端 `app/js/browser.yac` 新增 `WebSocket` 构造器：
+  - `readyState`、`OPEN/CONNECTING/CLOSING/CLOSED`、`binaryType`；
+  - `send` 支持字符串和 `Uint8Array`（按 `BYTES_PER_ELEMENT` 展开）；
+  - `addEventListener/removeEventListener`、`onopen/onmessage/...`；
+  - 帧循环里 `_js_st_ws_pump` 派发 open/message/close，文本给 string，
+    二进制给 `Uint8Array`（`ws_codec` 再套 `DataView`）。
+- 验证：
+  - 本地 Python `websockets` echo 服务器：收到 `hello-text`、回显
+    `ping`、二进制 `[1,0,0,0,2,255]` 原样回显；
+  - 线上 `/api/login` + `/api/ws` 握手成功（未登录时 `/api/ws` 401，
+    登录后 101）。
+- 回归：`tests/app/websocket.yac`（构造器常量、方法、close 后
+  `readyState=3`、interval）。
+
+#### 运行验证
+
+- `YAC_DEBUG_TICKER=1` 可打印 `TICKER started=... count=...`；
+- `YAC_TICK_AT=<frame>` 可手动跑一次 `app.ticker.update()`，用于区分
+  “ticker 停了” 和 “tick 内部不动”；
+- 新构建 `build/test_tmp/main_tetris_new26.exe`。
+
+#### 调试探针本身会停掉 ticker（2026-12-13）
+
+- 现象：`YAC_DEBUG_GL=1` 时 `TICKHEAD rid=null`，ticker 不再调度；
+  不开 `YAC_DEBUG_GL` 时 `TICKHEAD rid=0`、`count=2`，ticker 正常。
+- 根因：`_browser_pixi_probe`/`_browser_stage_walk` 读取可选字段时会对
+  null/undefined 调 `_js_get`，把共享的 `_js_excbox` 置为异常。
+  Pixi 的 `Ticker._tick` 编译成
+  `if (_js_exc) then 0 else (update(...); if ... then requestAnimationFrame(...))`，
+  所以上一帧探针留下的异常会让下一帧 `_tick` 跳过 `requestAnimationFrame`
+  重注册，ticker 停住。
+- 修复：探针包一层，结束时清 `_js_excbox`；stage walk 跳过
+  `_js_nullv`/`_js_undefv`。这只是诊断代码，不改变 app 语义。
+- 验证：`YAC_TICK_AT=260 YAC_TICK_N=100` 手动调用 tick 100 次，
+  stage `current` 从 y=-76 移到 -38/0；`YAC_RENDER=1` 手动
+  `app.render()` 返回 `exc=0`。
+- 结论：`tick/step`、`swap!`、`render!` 都正常；之前“方块不动”是
+  ticker 被调试探针停掉，以及 headless 每帧渲染约 1 秒导致按帧计数的
+  重力看起来不动。真实 60fps 窗口下应按正常速度下落。

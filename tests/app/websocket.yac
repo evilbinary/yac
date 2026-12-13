@@ -1,0 +1,42 @@
+/* WebSocket + timer regressions.
+ *
+ * The online game connects to /api/ws and sends binary input frames through
+ * a Uint8Array/DataView. The stub used to have no WebSocket constructor and
+ * setInterval shared setTimeout's one-shot queue, so the connection and the
+ * interval-driven UI polling never progressed.
+ *
+ * This test stays offline: a connection to 127.0.0.1:1 must fail fast and
+ * leave readyState CLOSED, while the constructor constants and methods exist.
+ * The timer half runs an interval twice, clears it, and checks it stops. */
+import js.browser { _js_st_wsC, _js_st_interval, _js_st_clear_timeout, _js_st_run_timers }
+import data.fmap { fmap_get }
+import lang.jsrt { _js_get }
+
+let ws = _js_st_wsC("ws://127.0.0.1:1/yac-no-server")
+let wsm = nth(ws, 1)
+let has_send = kind(fmap_get(wsm, "send")) == 6
+let has_close = kind(fmap_get(wsm, "close")) == 6
+let has_listen = kind(fmap_get(wsm, "addEventListener")) == 6
+let _ = if has_close then (fmap_get(wsm, "close"))(0) else 0
+let closed = fmap_get(wsm, "readyState") == 3
+let consts = _js_get(_js_st_wsC, "CONNECTING") == 0
+  and _js_get(_js_st_wsC, "OPEN") == 1
+  and _js_get(_js_st_wsC, "CLOSING") == 2
+  and _js_get(_js_st_wsC, "CLOSED") == 3
+
+let n = box_new()
+let _ = box_set(n, 0)
+let id = _js_st_interval(fun() -> box_set(n, box_get(n) + 1), 0)
+let _ = system("sleep 1")
+let _ = _js_st_run_timers(0)
+let a = box_get(n)
+let _ = system("sleep 1")
+let _ = _js_st_run_timers(0)
+let b = box_get(n)
+let _ = _js_st_clear_timeout(id)
+let _ = system("sleep 1")
+let _ = _js_st_run_timers(0)
+let c = box_get(n)
+let timer_ok = a >= 1 and b >= a + 1 and c == b
+
+if closed and has_send and has_close and has_listen and consts and timer_ok then 42 else 0

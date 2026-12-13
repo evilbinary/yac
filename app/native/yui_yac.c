@@ -3,6 +3,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+typedef SOCKET yac_sock;
+#define yac_close closesocket
+#else
+#include <sys/socket.h>
+#include <netdb.h>
+#include <unistd.h>
+#include <fcntl.h>
+typedef int yac_sock;
+#define yac_close close
+#endif
 
 #include "yui_boot.h"
 #include "event.h"
@@ -1131,4 +1146,502 @@ int yui_yac_canvas_pixel(int id, int x, int y) {
     YacCanvas* c = yac_cv(id);
     if (!c || x < 0 || y < 0 || x >= c->w || y >= c->h) return -1;
     return (int)(c->px[(size_t)y * (size_t)c->w + (size_t)x]);
+}
+
+/* ---- minimal HTTP/1.1 client (session cookies kept across calls) ---- */
+static int g_net_ready = 0;
+static char g_cookie[8192];
+
+static int yac_net_init(void) {
+#ifdef _WIN32
+    WSADATA w;
+    if (!g_net_ready) {
+        if (WSAStartup(MAKEWORD(2, 2), &w) != 0) return -1;
+        g_net_ready = 1;
+    }
+#endif
+    return 0;
+}
+
+static int yac_url_parts(const char* url, char* host, int hcap, int* port,
+                         char* path, int pcap) {
+    const char* p = url;
+    const char* slash;
+    int n;
+    if (!url || !host || !path || !port) return -1;
+    if (strncmp(p, "http://", 7) == 0) p += 7;
+    else if (strncmp(p, "ws://", 5) == 0) p += 5;
+    else if (strncmp(p, "https://", 8) == 0) return -2; /* no TLS here */
+    else return -1;
+    slash = strchr(p, '/');
+    n = slash ? (int)(slash - p) : (int)strlen(p);
+    if (n <= 0 || n >= hcap) return -1;
+    memcpy(host, p, (size_t)n);
+    host[n] = 0;
+    *port = 80;
+    {
+        char* colon = strchr(host, ':');
+        if (colon) {
+            *colon = 0;
+            *port = atoi(colon + 1);
+        }
+    }
+    if (slash) {
+        n = (int)strlen(slash);
+        if (n >= pcap) n = pcap - 1;
+        memcpy(path, slash, (size_t)n);
+        path[n] = 0;
+    } else {
+        strcpy(path, "/");
+    }
+    return 0;
+}
+
+static yac_sock yac_connect_host(const char* host, int port) {
+    struct addrinfo hints, *res = 0, *it;
+    char ps[16];
+    yac_sock s;
+    if (yac_net_init() != 0) return (yac_sock)-1;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    snprintf(ps, sizeof(ps), "%d", port);
+    if (getaddrinfo(host, ps, &hints, &res) != 0) return (yac_sock)-1;
+    s = (yac_sock)-1;
+    for (it = res; it; it = it->ai_next) {
+        s = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+        if (s == (yac_sock)-1) continue;
+        if (connect(s, it->ai_addr, (int)it->ai_addrlen) == 0) break;
+        yac_close(s);
+        s = (yac_sock)-1;
+    }
+    freeaddrinfo(res);
+    return s;
+}
+
+/* yui_yac_http(method, url, body, out, cap) -> HTTP status or <0.
+ * out receives the response body (NUL-terminated). Set-Cookie is remembered
+ * for the next request and for the WebSocket handshake. */
+int yui_yac_http(const char* method, const char* url, const char* body,
+                 char* out, int cap) {
+    char host[256], path[1024], req[8192];
+    int port = 80, total = 0, n, status = 0, blen;
+    yac_sock s;
+    char* rsp;
+    char* hdr;
+    char* payload;
+
+    if (!out || cap <= 1) return -1;
+    out[0] = 0;
+    if (yac_url_parts(url, host, sizeof(host), &port, path, sizeof(path)) != 0)
+        return -1;
+    s = yac_connect_host(host, port);
+    if (s == (yac_sock)-1) return -2;
+
+    n = snprintf(req, sizeof(req),
+                 "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n"
+                 "Accept: application/json\r\n",
+                 (method && method[0]) ? method : "GET", path, host);
+    if (n < 0 || n >= (int)sizeof(req)) { yac_close(s); return -3; }
+    if (g_cookie[0] && n < (int)sizeof(req))
+        n += snprintf(req + n, sizeof(req) - (size_t)n, "Cookie: %s\r\n",
+                      g_cookie);
+    if (body && body[0] && n < (int)sizeof(req))
+        n += snprintf(req + n, sizeof(req) - (size_t)n,
+                      "Content-Type: application/json\r\nContent-Length: %d\r\n",
+                      (int)strlen(body));
+    if (n < (int)sizeof(req))
+        n += snprintf(req + n, sizeof(req) - (size_t)n, "\r\n");
+    if (n < 0 || n >= (int)sizeof(req)) { yac_close(s); return -3; }
+    if (send(s, req, n, 0) != n) { yac_close(s); return -4; }
+    if (body && body[0] &&
+        send(s, body, (int)strlen(body), 0) != (int)strlen(body)) {
+        yac_close(s);
+        return -4;
+    }
+
+    rsp = (char*)malloc((size_t)cap);
+    if (!rsp) { yac_close(s); return -5; }
+    while (total < cap - 1) {
+        n = recv(s, rsp + total, cap - 1 - total, 0);
+        if (n <= 0) break;
+        total += n;
+    }
+    yac_close(s);
+    rsp[total] = 0;
+
+    hdr = strstr(rsp, "\r\n\r\n");
+    if (!hdr) { free(rsp); return -6; }
+    if (strncmp(rsp, "HTTP/", 5) == 0) status = atoi(rsp + 9);
+    /* Remember session cookies (name=value up to ';'). */
+    {
+        char* p = rsp;
+        while ((p = strstr(p, "Set-Cookie:")) != 0) {
+            char* v = p + 11;
+            char* e;
+            while (*v == ' ') v++;
+            e = strchr(v, ';');
+            if (!e) e = strchr(v, '\r');
+            if (e) {
+                int l = (int)(e - v);
+                if (l > 0 && l < (int)sizeof(g_cookie)) {
+                    memcpy(g_cookie, v, (size_t)l);
+                    g_cookie[l] = 0;
+                }
+            }
+            p = v;
+        }
+    }
+    payload = hdr + 4;
+    blen = total - (int)(payload - rsp);
+    if (blen < 0) blen = 0;
+    if (blen >= cap) blen = cap - 1;
+    memmove(out, payload, (size_t)blen);
+    out[blen] = 0;
+    free(rsp);
+    return status;
+}
+
+const char* yui_yac_cookie(void) { return g_cookie; }
+
+/* ---- minimal WebSocket client (RFC 6455, no extensions) ----
+ * The game connects to /api/ws with the session cookie from /api/login.
+ * Server frames are unmasked; client frames must be masked. Polling is
+ * non-blocking so the browser frame loop can keep rendering. */
+#define YAC_WS_MAX 8
+#define YAC_WS_IN_CAP (1 << 20)
+#define YAC_WS_MSG_CAP (4 << 20)
+typedef struct {
+    int used;
+    yac_sock s;
+    int open;
+    int inlen, incap;
+    unsigned char* in;
+    unsigned char* msg;
+    int msglen, msgcap, msg_op;
+    int last_op;
+} YacWs;
+static YacWs g_ws[YAC_WS_MAX];
+
+static void ws_consume(YacWs* w, int n) {
+    if (n <= 0) return;
+    if (n >= w->inlen) { w->inlen = 0; return; }
+    memmove(w->in, w->in + n, (size_t)(w->inlen - n));
+    w->inlen -= n;
+}
+
+static int ws_append(unsigned char** buf, int* len, int* cap,
+                     const unsigned char* data, int n) {
+    if (n <= 0) return 0;
+    if (*len + n > *cap) {
+        int nc = *cap ? *cap * 2 : 4096;
+        while (nc < *len + n) nc *= 2;
+        if (nc > YAC_WS_MSG_CAP) return -1;
+        unsigned char* p = (unsigned char*)realloc(*buf, (size_t)nc);
+        if (!p) return -1;
+        *buf = p;
+        *cap = nc;
+    }
+    memcpy(*buf + *len, data, (size_t)n);
+    *len += n;
+    return 0;
+}
+
+static int ws_would_block(void) {
+#ifdef _WIN32
+    return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+    return errno == EAGAIN || errno == EWOULDBLOCK;
+#endif
+}
+
+static int ws_wait_writable(yac_sock s) {
+    fd_set wf;
+    struct timeval tv;
+    FD_ZERO(&wf);
+    FD_SET(s, &wf);
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
+    return select((int)s + 1, 0, &wf, 0, &tv) > 0 ? 0 : -1;
+}
+
+static int ws_send_all(yac_sock s, const unsigned char* data, int n) {
+    int off = 0;
+    while (off < n) {
+        int r = send(s, (const char*)data + off, n - off, 0);
+        if (r > 0) { off += r; continue; }
+        if (r < 0 && ws_would_block() && ws_wait_writable(s) == 0) continue;
+        return -1;
+    }
+    return 0;
+}
+
+static int ws_send_frame(YacWs* w, const unsigned char* data, int len, int op) {
+    unsigned char hdr[14];
+    unsigned char mask[4] = { 0x12, 0x34, 0x56, 0x78 };
+    int hn = 0;
+    if (!w || !w->open || w->s == (yac_sock)-1) return -1;
+    hdr[0] = (unsigned char)(0x80 | (op & 0x0f));
+    if (len < 126) {
+        hdr[1] = (unsigned char)(0x80 | len);
+        hn = 2;
+    } else if (len < 65536) {
+        hdr[1] = 0x80 | 126;
+        hdr[2] = (unsigned char)((len >> 8) & 255);
+        hdr[3] = (unsigned char)(len & 255);
+        hn = 4;
+    } else {
+        hdr[1] = 0x80 | 127;
+        hdr[2] = hdr[3] = hdr[4] = hdr[5] = 0;
+        hdr[6] = (unsigned char)((len >> 24) & 255);
+        hdr[7] = (unsigned char)((len >> 16) & 255);
+        hdr[8] = (unsigned char)((len >> 8) & 255);
+        hdr[9] = (unsigned char)(len & 255);
+        hn = 10;
+    }
+    memcpy(hdr + hn, mask, 4);
+    hn += 4;
+    if (ws_send_all(w->s, hdr, hn) != 0) return -1;
+    if (len > 0) {
+        unsigned char* tmp = (unsigned char*)malloc((size_t)len);
+        if (!tmp) return -1;
+        for (int i = 0; i < len; i++) tmp[i] = data[i] ^ mask[i & 3];
+        int r = ws_send_all(w->s, tmp, len);
+        free(tmp);
+        if (r != 0) return -1;
+    }
+    return 0;
+}
+
+/* Process one complete frame if available. Returns 1 when a whole data
+ * message is ready, 0 when more bytes are needed, -1 when the peer closed. */
+static int ws_parse(YacWs* w) {
+    if (w->inlen < 2) return 0;
+    unsigned char* p = w->in;
+    int fin = (p[0] & 0x80) != 0;
+    int op = p[0] & 0x0f;
+    int masked = (p[1] & 0x80) != 0;
+    unsigned long long len = (unsigned long long)(p[1] & 0x7f);
+    int h = 2;
+    if (len == 126) {
+        if (w->inlen < 4) return 0;
+        len = ((unsigned long long)p[2] << 8) | p[3];
+        h = 4;
+    } else if (len == 127) {
+        if (w->inlen < 10) return 0;
+        len = 0;
+        for (int i = 0; i < 8; i++) len = (len << 8) | p[2 + i];
+        h = 10;
+    }
+    if (masked) {
+        if (w->inlen < h + 4) return 0;
+        h += 4;
+    }
+    if (len > (unsigned long long)YAC_WS_MSG_CAP) { w->open = 0; return -1; }
+    if ((unsigned long long)w->inlen < (unsigned long long)h + len) return 0;
+    unsigned char* payload = w->in + h;
+    if (masked) {
+        unsigned char* m = w->in + h - 4;
+        for (unsigned long long i = 0; i < len; i++) payload[i] ^= m[i & 3];
+    }
+    if (op == 0x8) {
+        ws_send_frame(w, payload, (int)len, 0x8);
+        w->open = 0;
+        ws_consume(w, h + (int)len);
+        return -1;
+    }
+    if (op == 0x9) {
+        ws_send_frame(w, payload, (int)len, 0xA);
+        ws_consume(w, h + (int)len);
+        return 0;
+    }
+    if (op == 0xA) {
+        ws_consume(w, h + (int)len);
+        return 0;
+    }
+    if (op == 0x0 || op == 0x1 || op == 0x2) {
+        if (op != 0) w->msg_op = op;
+        /* Append payload to the message buffer. */
+        if (w->msglen + (int)len > w->msgcap) {
+            int nc = w->msgcap ? w->msgcap * 2 : 4096;
+            while (nc < w->msglen + (int)len) nc *= 2;
+            if (nc > YAC_WS_MSG_CAP) { w->open = 0; return -1; }
+            unsigned char* np = (unsigned char*)realloc(w->msg, (size_t)nc);
+            if (!np) return -1;
+            w->msg = np;
+            w->msgcap = nc;
+        }
+        memcpy(w->msg + w->msglen, payload, (size_t)len);
+        w->msglen += (int)len;
+        ws_consume(w, h + (int)len);
+        return fin ? 1 : 0;
+    }
+    ws_consume(w, h + (int)len);
+    return 0;
+}
+
+static int ws_pump(YacWs* w) {
+    if (!w || !w->open) return -1;
+    fd_set rf;
+    struct timeval tv;
+    FD_ZERO(&rf);
+    FD_SET(w->s, &rf);
+    tv.tv_sec = 0;
+    tv.tv_usec = 0;
+    int sel = select((int)w->s + 1, &rf, 0, 0, &tv);
+    if (sel < 0) return -1;
+    if (sel > 0) {
+        unsigned char tmp[8192];
+        for (;;) {
+            int r = recv(w->s, (char*)tmp, (int)sizeof(tmp), 0);
+            if (r > 0) {
+                if (ws_append(&w->in, &w->inlen, &w->incap, tmp, r) != 0) return -1;
+                if (w->inlen >= YAC_WS_IN_CAP) break;
+            } else if (r == 0) {
+                w->open = 0;
+                return -1;
+            } else {
+                break;
+            }
+        }
+    }
+    for (;;) {
+        int before = w->inlen;
+        int r = ws_parse(w);
+        if (r == 1) return 1;
+        if (r < 0) return -1;
+        if (w->inlen == before) return 0;
+    }
+}
+
+static void ws_set_nonblock(yac_sock s) {
+#ifdef _WIN32
+    u_long nb = 1;
+    ioctlsocket(s, FIONBIO, &nb);
+#else
+    int fl = fcntl(s, F_GETFL, 0);
+    if (fl >= 0) fcntl(s, F_SETFL, fl | O_NONBLOCK);
+#endif
+}
+
+static int ws_base64_key(char* out, int cap) {
+    static const char* key = "dGhlIHNhbXBsZSBub25jZQ==";
+    int n = (int)strlen(key);
+    if (n >= cap) return -1;
+    memcpy(out, key, (size_t)n + 1);
+    return 0;
+}
+
+int yui_yac_ws_open(const char* url, const char* cookie) {
+    char host[256], path[1024], req[2048], key[64];
+    int port = 80;
+    int id = -1;
+    for (int i = 0; i < YAC_WS_MAX; i++) {
+        if (!g_ws[i].used) { id = i; break; }
+    }
+    if (id < 0) return -2;
+    if (yac_url_parts(url, host, sizeof(host), &port, path, sizeof(path)) != 0)
+        return -1;
+    yac_sock s = yac_connect_host(host, port);
+    if (s == (yac_sock)-1) return -2;
+    if (ws_base64_key(key, sizeof(key)) != 0) { yac_close(s); return -3; }
+    if ((!cookie || !cookie[0]) && g_cookie[0]) cookie = g_cookie;
+    int n = snprintf(req, sizeof(req),
+        "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
+        "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+        "Sec-WebSocket-Version: 13\r\n",
+        path, host, key);
+    if (n < 0 || n >= (int)sizeof(req)) { yac_close(s); return -3; }
+    if (cookie && cookie[0] && n < (int)sizeof(req))
+        n += snprintf(req + n, sizeof(req) - (size_t)n, "Cookie: %s\r\n", cookie);
+    if (n < (int)sizeof(req))
+        n += snprintf(req + n, sizeof(req) - (size_t)n, "\r\n");
+    if (n < 0 || n >= (int)sizeof(req)) { yac_close(s); return -3; }
+    if (ws_send_all(s, (const unsigned char*)req, n) != 0) { yac_close(s); return -4; }
+
+    unsigned char* hdr = (unsigned char*)malloc(16384);
+    if (!hdr) { yac_close(s); return -5; }
+    int total = 0, hlen = -1;
+    while (total < 16384 - 1) {
+        int r = recv(s, (char*)hdr + total, 16384 - 1 - total, 0);
+        if (r <= 0) break;
+        total += r;
+        hdr[total] = 0;
+        for (int i = 0; i + 3 < total; i++) {
+            if (hdr[i] == '\r' && hdr[i+1] == '\n' && hdr[i+2] == '\r' && hdr[i+3] == '\n') {
+                hlen = i + 4;
+                break;
+            }
+        }
+        if (hlen >= 0) break;
+    }
+    if (hlen < 0 || total < 12 || strncmp((char*)hdr, "HTTP/1.1 101", 12) != 0) {
+        free(hdr);
+        yac_close(s);
+        return -6;
+    }
+    YacWs* w = &g_ws[id];
+    memset(w, 0, sizeof(*w));
+    w->used = 1;
+    w->s = s;
+    w->open = 1;
+    if (total > hlen) {
+        w->inlen = total - hlen;
+        w->incap = w->inlen + 4096;
+        w->in = (unsigned char*)malloc((size_t)w->incap);
+        if (!w->in) { free(hdr); yac_close(s); w->used = 0; return -5; }
+        memcpy(w->in, hdr + hlen, (size_t)w->inlen);
+    }
+    free(hdr);
+    ws_set_nonblock(s);
+    return id;
+}
+
+int yui_yac_ws_state(int id) {
+    if (id < 0 || id >= YAC_WS_MAX || !g_ws[id].used) return 0;
+    return g_ws[id].open ? 1 : 0;
+}
+
+int yui_yac_ws_send(int id, const char* data, int len, int opcode) {
+    if (id < 0 || id >= YAC_WS_MAX || !g_ws[id].used) return -1;
+    return ws_send_frame(&g_ws[id], (const unsigned char*)data, len, opcode);
+}
+
+int yui_yac_ws_op(int id) {
+    if (id < 0 || id >= YAC_WS_MAX || !g_ws[id].used) return 0;
+    return g_ws[id].last_op;
+}
+
+/* 0 = no event, >0 = payload length, -1 = closed/error. The opcode of the
+ * returned message is available through yui_yac_ws_op. */
+int yui_yac_ws_poll(int id, char* out, int cap) {
+    if (id < 0 || id >= YAC_WS_MAX || !g_ws[id].used || !out || cap <= 0) return -1;
+    YacWs* w = &g_ws[id];
+    int r = ws_pump(w);
+    if (r < 0) return -1;
+    if (r == 1) {
+        int n = w->msglen;
+        if (n > cap - 1) n = cap - 1;
+        if (n > 0 && w->msg) memcpy(out, w->msg, (size_t)n);
+        out[n] = 0;
+        w->last_op = w->msg_op;
+        w->msglen = 0;
+        w->msg_op = 0;
+        return n;
+    }
+    return 0;
+}
+
+void yui_yac_ws_close(int id) {
+    if (id < 0 || id >= YAC_WS_MAX || !g_ws[id].used) return;
+    YacWs* w = &g_ws[id];
+    if (w->open) {
+        ws_send_frame(w, (const unsigned char*)"", 0, 0x8);
+        w->open = 0;
+    }
+    if (w->s != (yac_sock)-1) yac_close(w->s);
+    free(w->in);
+    free(w->msg);
+    memset(w, 0, sizeof(*w));
+    w->s = (yac_sock)-1;
 }

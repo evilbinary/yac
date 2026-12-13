@@ -19,9 +19,9 @@
 
 package js.browser
 export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
-  _js_st_store0, _js_st_xhrC, _js_st_ctxC, _js_st_audioC, _js_st_noop,
+  _js_st_store0, _js_st_xhrC, _js_st_wsC, _js_st_ctxC, _js_st_audioC, _js_st_noop,
   _js_st_false, _js_st_empty, _js_st_id, _js_st_spin,
-  _js_st_raf, _js_st_caf, _js_st_timeout, _js_st_clear_timeout, _js_st_canvasC, _js_st_ctx2dC, _js_st_imageC,
+  _js_st_raf, _js_st_caf, _js_st_timeout, _js_st_interval, _js_st_clear_timeout, _js_st_run_timers, _js_st_canvasC, _js_st_ctx2dC, _js_st_imageC,
   _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_urlC, _js_st_cib, js_browser_stub, js_browser_boot,
   js_browser_canvas, js_browser_listener_count, js_browser_sync_pixi, js_browser_dispatch_test
 import data.fmap { fmap_new, fmap_get, fmap_put }
@@ -30,10 +30,11 @@ import gui.yui { yui_bridge_open, yui_bridge_open_default, yui_bridge_boot, yui_
 import os.env { get as env_get }
 import text.str { trim, find }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
-import lang.jsrt { _js_ctor_proto, _js_set, _js_get, _js_typeof, _js_str, js_dbg_null_set, _js_ta_new, js_dbg_fi_set, _js_tagobj }
+import lang.jsrt { _js_ctor_proto, _js_set, _js_get, _js_typeof, _js_str, _js_int, js_dbg_null_set, _js_ta_new, _js_ab_new, _js_ab_bytes, js_dbg_fi_set, _js_tagobj }
 import lang.object { obj_this as _js_this, obj_exc as _js_excbox }
-import lang.jsabi { _js_undefv, js_dbg_call_set, _js_dbg_keys, _js_apply }
+import lang.jsabi { _js_undefv, _js_nullv, js_dbg_call_set, _js_dbg_keys, _js_apply }
 import lang.jslib { js_debug_set }
+import native.ffi { zbuf, cstr_at }
 /* YAC_DEBUG_JS turns on promise rejection / pending-await diagnostics in the
  * JS runtime. Kept opt-in: normal runs stay silent. */
 let _ = js_debug_set(if env_get("YAC_DEBUG_JS") != 0 then 1 else 0)
@@ -53,9 +54,11 @@ let js_browser_stub(nm) =
   else if nm == "performance" then "_js_st_perf0"
   else if nm == "localStorage" or nm == "sessionStorage" then "_js_st_store0"
   else if nm == "XMLHttpRequest" then "_js_st_xhrC"
+  else if nm == "WebSocket" then "_js_st_wsC"
   else if nm == "AudioContext" or nm == "webkitAudioContext" then "_js_st_ctxC"
   else if nm == "Audio" or nm == "HTMLAudioElement" then "_js_st_audioC"
-  else if nm == "setTimeout" or nm == "setInterval" then "_js_st_timeout"
+  else if nm == "setTimeout" then "_js_st_timeout"
+  else if nm == "setInterval" then "_js_st_interval"
   else if nm == "clearTimeout" or nm == "clearInterval" then "_js_st_clear_timeout"
   else if nm == "fetch"
     or nm == "alert" or nm == "getComputedStyle" or nm == "matchMedia" then "_js_st_noop"
@@ -98,22 +101,68 @@ let _js_st_raf(cb) =
 let _js_st_caf(id) = 0
 /* Synchronous timer queue: Reagent/React scheduling often falls back to
  * setTimeout. A no-op setTimeout left renders queued forever. */
+/* Timers carry an id and a due time so setTimeout and setInterval differ:
+ * the old shared queue ran every callback once, so setInterval-driven game
+ * ticks stopped after the first call. Entries are [id, cb, delay, due, rep]. */
 let _js_st_timerq = box_new()
 let _ = box_set(_js_st_timerq, list_new())
-let _js_st_timeout(cb, ms) = (let _ = list_push(box_get(_js_st_timerq), cb) in 0)
-let _js_st_clear_timeout(id) = 0
-let _js_st_run_timers(_) =
-  /* Drain every callback that was queued before this frame. The old code ran
-   * only index 0: if React scheduled more than one timer per frame the queue
-   * grew without bound (delay + memory). Callbacks scheduled by these calls go
-   * into the fresh queue below and run on the next frame, matching JS. */
+let _js_st_timer_id = box_new()
+let _ = box_set(_js_st_timer_id, 1)
+let _js_st_timer_dead = box_new()
+let _ = box_set(_js_st_timer_dead, list_new())
+let _js_st_list_has(xs, v) =
+  let n = len(xs) in
+  let rec(i) = if i >= n then false else if nth(xs, i) == v then true else rec(i + 1) in
+  rec(0)
+let _js_st_timer_add(cb, ms, rep) =
+  let id = box_get(_js_st_timer_id) in
+  let _ = box_set(_js_st_timer_id, id + 1) in
+  let d = if ms == 0 then 0 else (if kind(ms) == 7 then ftoi(ms) else ms) in
+  let d = if d < 0 then 0 else d in
+  let _ = list_push(box_get(_js_st_timerq), [id, cb, d, yui_ticks(0) + d, rep]) in
+  id
+let _js_st_timeout(cb, ms) = _js_st_timer_add(cb, ms, 0)
+let _js_st_interval(cb, ms) = _js_st_timer_add(cb, ms, 1)
+let _js_st_clear_timeout(id) =
+  let _ = list_push(box_get(_js_st_timer_dead), id) in
   let q = box_get(_js_st_timerq) in
-  let _ = box_set(_js_st_timerq, list_new()) in
+  let r = list_new() in
   let n = len(q) in
   let rec(i) =
     if i >= n then 0
-    else (let f = nth(q, i) in (let _ = if kind(f) == 6 then f() else 0 in rec(i + 1))) in
-  rec(0)
+    else (let e = nth(q, i) in
+          (let _ = if nth(e, 0) != id then list_push(r, e) else 0 in rec(i + 1))) in
+  let _ = rec(0) in
+  box_set(_js_st_timerq, r)
+let _js_st_run_timers(_) =
+  /* Move old entries aside, run everything due now, and append repeating
+   * entries to the fresh queue so callbacks that schedule new timers keep
+   * them. YAC_FRAME_SLEEP is 0 in fast runs, so a 0ms interval can fire once
+   * per frame instead of recursively starving the frame loop. */
+  let q = box_get(_js_st_timerq) in
+  let _ = box_set(_js_st_timerq, list_new()) in
+  let now = yui_ticks(0) in
+  let dead = box_get(_js_st_timer_dead) in
+  let n = len(q) in
+  let rec(i) =
+    if i >= n then 0
+    else
+      (let e = nth(q, i) in
+       (let id = nth(e, 0) in
+        (if _js_st_list_has(dead, id) then rec(i + 1)
+         else if now >= nth(e, 3) then
+           (let cb = nth(e, 1) in
+            (let _ = if kind(cb) == 6 then cb() else 0 in
+             (if nth(e, 4) != 0 then
+                (let d = nth(e, 2) in
+                 (let nxt = nth(e, 3) + (if d == 0 then 1 else d) in
+                  (let nxt = if nxt <= now then now + (if d == 0 then 1 else d) else nxt in
+                   (let _ = list_push(box_get(_js_st_timerq), [id, cb, d, nxt, 1]) in rec(i + 1)))))
+              else rec(i + 1))))
+         else
+           (let _ = list_push(box_get(_js_st_timerq), e) in rec(i + 1))))) in
+  let _ = rec(0) in
+  box_set(_js_st_timer_dead, list_new())
 let _js_st_canvasC(...a) =
   let f = _dom_hook("canvas") in
   if f == 0 then 0 else f(300, 150)
@@ -316,6 +365,10 @@ let _ = fmap_put(nth(_js_st_doc0, 1), "hidden", false)
 let _ = fmap_put(nth(_js_st_doc0, 1), "visibilityState", "visible")
 let _ = fmap_put(nth(_js_st_doc0, 1), "readyState", "complete")
 let _ = fmap_put(nth(_js_st_doc0, 1), "cookie", "")
+/* Focus APIs are read by React Aria and by the game screen's key routing.
+ * There is no real focus in the YUI host; the document root is active. */
+let _ = fmap_put(nth(_js_st_doc0, 1), "activeElement", _js_st_elem0)
+let _ = fmap_put(nth(_js_st_doc0, 1), "hasFocus", fun(...a) -> true)
 /* One fake inline sheet so `document.styleSheets[0].insertRule` works. */
 let _ = fmap_put(nth(_js_st_doc0, 1), "styleSheets", [_js_st_elem0])
 
@@ -329,15 +382,18 @@ let _ = fmap_put(nth(_js_st_nav0, 1), "languages", ["en"])
 let _ = fmap_put(nth(_js_st_nav0, 1), "maxTouchPoints", 0)
 
 let _js_st_loc0 = ["$o", fmap_new(0)]
-let _ = fmap_put(nth(_js_st_loc0, 1), "href", "file:///")
-let _ = fmap_put(nth(_js_st_loc0, 1), "origin", "http://yac")
-let _ = fmap_put(nth(_js_st_loc0, 1), "protocol", "file:")
-let _ = fmap_put(nth(_js_st_loc0, 1), "host", "")
-let _ = fmap_put(nth(_js_st_loc0, 1), "hostname", "")
+/* The game server. YAC_HTTP_HOST overrides it for another deployment. */
+let _browser_host_get(_) =
+  let h = env_get("YAC_HTTP_HOST") in
+  if str_len(h) > 0 then h else "47.104.104.232"
+let _ = fmap_put(nth(_js_st_loc0, 1), "href", str_cat("http://", str_cat(_browser_host_get(0), "/")))
+let _ = fmap_put(nth(_js_st_loc0, 1), "origin", str_cat("http://", _browser_host_get(0)))
+let _ = fmap_put(nth(_js_st_loc0, 1), "protocol", "http:")
+let _ = fmap_put(nth(_js_st_loc0, 1), "host", _browser_host_get(0))
+let _ = fmap_put(nth(_js_st_loc0, 1), "hostname", _browser_host_get(0))
 let _ = fmap_put(nth(_js_st_loc0, 1), "pathname", "/")
 let _ = fmap_put(nth(_js_st_loc0, 1), "search", "")
 let _ = fmap_put(nth(_js_st_loc0, 1), "hash", "")
-let _ = fmap_put(nth(_js_st_loc0, 1), "origin", "null")
 
 let _js_st_perf0 = ["$o", fmap_new(0)]
 let _ = fmap_put(nth(_js_st_perf0, 1), "now", fun(...a) -> 0.0)
@@ -358,35 +414,212 @@ let _ = fmap_put(nth(_js_st_store0, 1), "length", 0)
  * resolved. Each request gets its own object and send() fires the callbacks. */
 let _js_st_xhr_make(_) =
   let o = ["$o", fmap_new(0)] in
+  let meth = box_new() in
+  let _ = box_set(meth, "GET") in
+  let url = box_new() in
+  let _ = box_set(url, "") in
   let fire(nm) =
     let cb = fmap_get(nth(o, 1), nm) in
     if kind(cb) == 6 then cb(0) else 0 in
-  let _ = fmap_put(nth(o, 1), "open", _js_st_noop) in
-  let _ = fmap_put(nth(o, 1), "send", fun(_body) ->
+  let _ = fmap_put(nth(o, 1), "open", fun(m, u, a) ->
+    (let _ = box_set(meth, if kind(m) == 3 then m else "GET") in
+     (let _ = box_set(url, if kind(u) == 3 then u else "") in
+      fmap_put(nth(o, 1), "readyState", 1)))) in
+  let _ = fmap_put(nth(o, 1), "send", fun(body) ->
     if env_get("YAC_NO_XHR") != 0 then 0
     else
-      (let _ = if env_get("YAC_DEBUG_XHR") != 0 then print("XHR SEND") else 0 in
-       (let _ = fire("onreadystatechange") in
-        (let _ = fire("onprogress") in fire("onload"))))) in
+      (let u0 = box_get(url) in
+       (let u = if str_len(u0) > 0 and str_slice(u0, 0, 1) == "/" then
+                  str_cat(str_cat("http://", _browser_host_get(0)), u0) else u0 in
+        (let b = if kind(body) == 3 then body else "" in
+         (let p = yui_sym2("yui_yac_http") in
+          (let buf = zbuf(65536) in
+           (let st = if p == 0 then 0 - 1 else ccall(p, box_get(meth), u, b, buf, 65536) in
+            (let txt = if p == 0 then "" else cstr_at(buf, 0) in
+             (let _ = if env_get("YAC_DEBUG_XHR") != 0 then
+                print(str_cat("XHR ", str_cat(box_get(meth), str_cat(" ", str_cat(u, str_cat(" -> ", int_to_str(st))))))) else 0 in
+              (let _ = fmap_put(nth(o, 1), "status", st) in
+               (let _ = fmap_put(nth(o, 1), "statusText", if st == 200 then "OK" else "Error") in
+                (let _ = fmap_put(nth(o, 1), "responseText", txt) in
+                 (let _ = fmap_put(nth(o, 1), "response", txt) in
+                  (let _ = fmap_put(nth(o, 1), "readyState", 4) in
+                   (let _ = fire("onreadystatechange") in
+                    (let _ = fire("onprogress") in fire("onload"))))))))))))))))) in
   let _ = fmap_put(nth(o, 1), "abort", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "addEventListener", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "removeEventListener", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "setRequestHeader", _js_st_noop) in
-  let _ = fmap_put(nth(o, 1), "getResponseHeader", fun(...a) -> "") in
-  let _ = fmap_put(nth(o, 1), "getAllResponseHeaders", fun(...a) -> "") in
+  let _ = fmap_put(nth(o, 1), "getResponseHeader", fun(...a) -> "application/json") in
+  let _ = fmap_put(nth(o, 1), "getAllResponseHeaders", fun(...a) -> "Content-Type: application/json\r\n") in
   let _ = fmap_put(nth(o, 1), "overrideMimeType", _js_st_noop) in
-  let _ = fmap_put(nth(o, 1), "readyState", 4) in
-  let _ = fmap_put(nth(o, 1), "status", 200) in
-  let _ = fmap_put(nth(o, 1), "statusText", "OK") in
-  let _ = fmap_put(nth(o, 1), "response", bytes_new()) in
+  let _ = fmap_put(nth(o, 1), "readyState", 0) in
+  let _ = fmap_put(nth(o, 1), "status", 0) in
+  let _ = fmap_put(nth(o, 1), "statusText", "") in
+  let _ = fmap_put(nth(o, 1), "response", "") in
   let _ = fmap_put(nth(o, 1), "responseText", "") in
   let _ = fmap_put(nth(o, 1), "responseType", "") in
   let _ = fmap_put(nth(o, 1), "onerror", 0) in
   let _ = fmap_put(nth(o, 1), "onload", 0) in
   let _ = fmap_put(nth(o, 1), "onprogress", 0) in
   let _ = fmap_put(nth(o, 1), "onreadystatechange", 0) in
-  let _ = fmap_put(nth(o, 1), "withCredentials", false) in
+  let _ = fmap_put(nth(o, 1), "withCredentials", true) in
   o
+
+/* ---- WebSocket ----
+ * The online client needs a real socket: connect through the native client,
+ * pump events from the frame loop, and deliver text as a string / binary as a
+ * Uint8Array (the codec wraps it in DataView). */
+let _js_st_ws_list = box_new()
+let _ = box_set(_js_st_ws_list, list_new())
+let _js_st_ws_buf = zbuf(65536)
+let _js_st_ws_event(o, t, data) =
+  let ev = ["$o", fmap_new(0)] in
+  let _ = fmap_put(nth(ev, 1), "type", t) in
+  let _ = fmap_put(nth(ev, 1), "target", o) in
+  let _ = fmap_put(nth(ev, 1), "currentTarget", o) in
+  let _ = fmap_put(nth(ev, 1), "data", data) in
+  let _ = fmap_put(nth(ev, 1), "code", 1000) in
+  let _ = fmap_put(nth(ev, 1), "reason", "") in
+  let _ = fmap_put(nth(ev, 1), "wasClean", true) in
+  let _ = fmap_put(nth(ev, 1), "preventDefault", _js_st_noop) in
+  let _ = fmap_put(nth(ev, 1), "stopPropagation", _js_st_noop) in
+  ev
+let _js_st_ws_emit(o, t, ev) =
+  let ls = fmap_get(nth(o, 1), "$l") in
+  let xs = if ls == 0 then 0 else fmap_get(nth(ls, 1), t) in
+  let n = if xs == 0 then 0 else len(xs) in
+  let rec(i) =
+    if i >= n then 0
+    else (let f = nth(xs, i) in (let _ = if kind(f) == 6 then f(ev) else 0 in rec(i + 1))) in
+  let _ = rec(0) in
+  let h = fmap_get(nth(o, 1), str_cat("on", t)) in
+  if kind(h) == 6 then h(ev) else 0
+let _js_st_ws_make_binary(s) =
+  let n = str_len(s) in
+  let ab = _js_ab_new([n]) in
+  let bs = _js_ab_bytes(ab) in
+  let rec(i) =
+    if i >= n then 0
+    else (let _ = bytes_put(bs, i, str_ref(s, i)) in rec(i + 1)) in
+  let _ = rec(0) in
+  _js_ta_new("Uint8Array", [ab])
+let _js_st_ws_bytes_of(x) =
+  let bb = bytes_new() in
+  if kind(x) == 3 then
+    (let n = str_len(x) in
+     (let rec(i) = if i >= n then 0 else (let _ = bytes_append(bb, str_ref(x, i)) in rec(i + 1)) in
+      rec(0)))
+  else if kind(x) == 2 and fmap_get(nth(x, 1), "$ab") != 0 then
+    (let bs = _js_ab_bytes(x) in
+     (let n = bytes_len(bs) in
+      (let rec(i) = if i >= n then 0 else (let _ = bytes_append(bb, bytes_ref(bs, i)) in rec(i + 1)) in
+       rec(0))))
+  else if kind(x) == 5 or kind(x) == 2 then
+    (let n = len(x) in
+     (let bpe0 = _js_get(x, "BYTES_PER_ELEMENT") in
+      (let bpe = if kind(bpe0) == 7 then ftoi(bpe0) else 1 in
+       (let bpe = if bpe < 1 then 1 else bpe in
+        (let rec(i) =
+           if i >= n then 0
+           else
+             (let v = _js_int(nth(x, i)) in
+              (let rec2(b) =
+                 if b >= bpe then 0
+                 else (let _ = bytes_append(bb, band(bshr(v, b * 8), 255)) in rec2(b + 1)) in
+               (let _ = rec2(0) in rec(i + 1)))) in
+         rec(0))))))
+  else 0
+let _js_st_ws_send(o, data) =
+  let id = fmap_get(nth(o, 1), "$wsid") in
+  if id < 0 or fmap_get(nth(o, 1), "readyState") != 1 then 0
+  else
+    (let op = if kind(data) == 3 then 1 else 2 in
+     (let bb = _js_st_ws_bytes_of(data) in
+      (let p = yui_sym2("yui_yac_ws_send") in
+       (if p == 0 then 0 else ccall(p, id, bytes_to_str(bb), bytes_len(bb), op)))))
+let _js_st_ws_close(o) =
+  let id = fmap_get(nth(o, 1), "$wsid") in
+  let _ = if id >= 0 then
+    (let p = yui_sym2("yui_yac_ws_close") in if p == 0 then 0 else ccall(p, id)) else 0 in
+  let _ = fmap_put(nth(o, 1), "readyState", 3) in
+  if fmap_get(nth(o, 1), "$closed") != 0 then 0
+  else (let _ = fmap_put(nth(o, 1), "$closed", 1) in
+        _js_st_ws_emit(o, "close", _js_st_ws_event(o, "close", 0)))
+let _js_st_ws_listen(o, t, cb) =
+  let ls = fmap_get(nth(o, 1), "$l") in
+  let xs = fmap_get(nth(ls, 1), t) in
+  if xs == 0 then fmap_put(nth(ls, 1), t, [cb])
+  else (let _ = list_push(xs, cb) in 0)
+let _js_st_ws_unlisten(o, t, cb) =
+  let ls = fmap_get(nth(o, 1), "$l") in
+  let xs = fmap_get(nth(ls, 1), t) in
+  if xs == 0 then 0
+  else
+    (let r = list_new() in
+     (let n = len(xs) in
+      (let rec(i) = if i >= n then 0 else (let _ = if nth(xs, i) != cb then list_push(r, nth(xs, i)) else 0 in rec(i + 1)) in
+       (let _ = rec(0) in fmap_put(nth(ls, 1), t, r)))))
+let _js_st_wsC(url) =
+  let o = ["$o", fmap_new(0)] in
+  let m = nth(o, 1) in
+  let u = if kind(url) == 3 then url else "" in
+  let _ = fmap_put(m, "url", u) in
+  let _ = fmap_put(m, "binaryType", "arraybuffer") in
+  let _ = fmap_put(m, "readyState", 0) in
+  let _ = fmap_put(m, "$l", fmap_new(0)) in
+  let _ = fmap_put(m, "$closed", 0) in
+  let _ = fmap_put(m, "$pendingopen", 0) in
+  let p = yui_sym2("yui_yac_ws_open") in
+  let id = if p == 0 then 0 - 1 else ccall(p, u, "", 0) in
+  let _ = fmap_put(m, "$wsid", id) in
+  let _ = if id >= 0 then
+    (let _ = fmap_put(m, "readyState", 1) in
+     (let _ = fmap_put(m, "$pendingopen", 1) in
+      list_push(box_get(_js_st_ws_list), o)))
+  else
+    (let _ = fmap_put(m, "readyState", 3) in fmap_put(m, "$pendingopen", 2)) in
+  let _ = fmap_put(m, "send", fun(data) -> _js_st_ws_send(o, data)) in
+  let _ = fmap_put(m, "close", fun(...a) -> _js_st_ws_close(o)) in
+  let _ = fmap_put(m, "addEventListener", fun(t, cb) -> _js_st_ws_listen(o, t, cb)) in
+  let _ = fmap_put(m, "removeEventListener", fun(t, cb) -> _js_st_ws_unlisten(o, t, cb)) in
+  let _ = fmap_put(m, "dispatchEvent", fun(ev) -> _js_st_ws_emit(o, _js_get(ev, "type"), ev)) in
+  o
+let _ = _js_set(_js_st_wsC, "CONNECTING", 0)
+let _ = _js_set(_js_st_wsC, "OPEN", 1)
+let _ = _js_set(_js_st_wsC, "CLOSING", 2)
+let _ = _js_set(_js_st_wsC, "CLOSED", 3)
+let _js_st_ws_pump(_) =
+  let ws = box_get(_js_st_ws_list) in
+  let n = len(ws) in
+  let rec(i) =
+    if i >= n then 0
+    else
+      (let o = nth(ws, i) in
+       (let m = nth(o, 1) in
+        (let po = fmap_get(m, "$pendingopen") in
+         (let _ =
+            if po == 1 then
+              (let _ = fmap_put(m, "$pendingopen", 0) in
+               _js_st_ws_emit(o, "open", _js_st_ws_event(o, "open", 0)))
+            else if po == 2 then
+              (let _ = fmap_put(m, "$pendingopen", 0) in
+               (let _ = _js_st_ws_emit(o, "error", _js_st_ws_event(o, "error", 0)) in
+                _js_st_ws_close(o)))
+            else if fmap_get(m, "readyState") == 1 then
+              (let id = fmap_get(m, "$wsid") in
+               (let p = yui_sym2("yui_yac_ws_poll") in
+                (let n2 = if p == 0 then 0 else ccall(p, id, _js_st_ws_buf, 65536) in
+                 (if n2 < 0 then _js_st_ws_close(o)
+                  else if n2 > 0 then
+                    (let op = yui_sym2("yui_yac_ws_op") in
+                     (let oc = if op == 0 then 0 else ccall(op, id) in
+                      (let payload = str_slice(_js_st_ws_buf, 0, n2) in
+                       (let data = if oc == 1 then payload else _js_st_ws_make_binary(payload) in
+                        _js_st_ws_emit(o, "message", _js_st_ws_event(o, "message", data))))))
+                  else 0))))
+            else 0 in
+          rec(i + 1))))) in
+  rec(0)
 
 /* AudioContext instance + constructor wrappers. */
 let _js_st_ctx0 = ["$o", fmap_new(0)]
@@ -426,7 +659,7 @@ let _ = fmap_put(nth(_js_st_win0, 1), "performance", _js_st_perf0)
 let _ = fmap_put(nth(_js_st_win0, 1), "localStorage", _js_st_store0)
 let _ = fmap_put(nth(_js_st_win0, 1), "sessionStorage", _js_st_store0)
 let _ = fmap_put(nth(_js_st_win0, 1), "setTimeout", _js_st_timeout)
-let _ = fmap_put(nth(_js_st_win0, 1), "setInterval", _js_st_timeout)
+let _ = fmap_put(nth(_js_st_win0, 1), "setInterval", _js_st_interval)
 let _ = fmap_put(nth(_js_st_win0, 1), "clearTimeout", _js_st_clear_timeout)
 let _ = fmap_put(nth(_js_st_win0, 1), "clearInterval", _js_st_clear_timeout)
 let _ = fmap_put(nth(_js_st_win0, 1), "requestAnimationFrame", _js_st_raf)
@@ -434,6 +667,7 @@ let _ = fmap_put(nth(_js_st_win0, 1), "cancelAnimationFrame", _js_st_caf)
 let _ = fmap_put(nth(_js_st_win0, 1), "AudioContext", _js_st_ctxC)
 let _ = fmap_put(nth(_js_st_win0, 1), "webkitAudioContext", _js_st_ctxC)
 let _ = fmap_put(nth(_js_st_win0, 1), "XMLHttpRequest", _js_st_xhrC)
+let _ = fmap_put(nth(_js_st_win0, 1), "WebSocket", _js_st_wsC)
 let _ = fmap_put(nth(_js_st_win0, 1), "Audio", _js_st_audioC)
 /* .getGlobal requires window.Math == Math (identity). Tag objects are
  * singletons now, so expose the built-in namespaces on the global. */
@@ -2226,6 +2460,14 @@ let _browser_key_event(t, code, key, kc) =
   let _ = fmap_put(nth(o, 1), "target", _browser_body_target) in
   let _ = fmap_put(nth(o, 1), "srcElement", _browser_body_target) in
   let _ = fmap_put(nth(o, 1), "repeat", false) in
+  let _ = fmap_put(nth(o, 1), "isTrusted", true) in
+  let _ = fmap_put(nth(o, 1), "ctrlKey", false) in
+  let _ = fmap_put(nth(o, 1), "shiftKey", false) in
+  let _ = fmap_put(nth(o, 1), "altKey", false) in
+  let _ = fmap_put(nth(o, 1), "metaKey", false) in
+  let _ = fmap_put(nth(o, 1), "location", 0) in
+  let _ = fmap_put(nth(o, 1), "charCode", 0) in
+  let _ = fmap_put(nth(o, 1), "getModifierState", fun(...a) -> false) in
   let _ = fmap_put(nth(o, 1), "defaultPrevented", false) in
   let _ = fmap_put(nth(o, 1), "preventDefault", _js_st_noop) in
   let _ = fmap_put(nth(o, 1), "stopPropagation", _js_st_noop) in
@@ -2646,7 +2888,7 @@ let _spaces(n) =
   let rec(i, acc) = if i >= n then acc else rec(i + 1, str_cat(acc, " ")) in
   rec(0, "")
 let _browser_stage_walk(n, d, maxd) =
-  if n == 0 or kind(n) != 2 or d > maxd then 0
+  if n == 0 or n == _js_nullv or n == _js_undefv or kind(n) != 2 or d > maxd then 0
   else
     let f = nth(n, 1) in
     let label = _dom_strval(fmap_get(f, "label")) in
@@ -2671,12 +2913,15 @@ let _browser_stage_walk(n, d, maxd) =
       if i >= nch then 0
       else (let _ = _browser_stage_walk(nth(ch, i), d + 1, maxd) in rec(i + 1)) in
     rec(0)
-let _browser_pixi_probe(_) =
+let _browser_pixi_probe_body(_) =
   let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
   let ex = box_get(_js_excbox) in
   let nc = len(_browser_cvlist) in
   let _ = print(str_cat("PIXIAPP app=", str_cat(_js_typeof(app),
             str_cat(" exc=", _js_str(ex))))) in
+  /* The probe intentionally reads optional fields; a null child must not
+   * leave the shared exception box set for the app's promise/await code. */
+  let _ = box_set(_js_excbox, 0) in
   let _ = if app == 0 or kind(app) != 2 then 0
     else
       (let st = fmap_get(nth(app, 1), "stage") in
@@ -2695,6 +2940,23 @@ let _browser_pixi_probe(_) =
             str_cat(" rname=", str_cat(if kind(r) == 2 then _dom_strval(fmap_get(nth(r, 1), "name")) else "-",
             str_cat(" stage=", str_cat(_js_typeof(st),
             str_cat(" ticker=", _js_typeof(tk))))))))))))) in
+  /* A stopped ticker or an empty listener list leaves the game frozen even
+   * though the renderer paints the initial scene. Read the two plain
+   * properties; walking TickerListener.next by hand used to crash. */
+  let _ = if env_get("YAC_DEBUG_TICKER") != 0 and app != 0 and kind(app) == 2 then
+    (let tk = _js_get(app, "ticker") in
+     (if tk == 0 or kind(tk) != 2 then print("TICKER none")
+      else
+        (let _ = box_set(_js_excbox, 0) in
+         (let st = _js_get(tk, "started") in
+          (let cnt = _js_get(tk, "count") in
+           (let _ = print(str_cat("TICKER started=", str_cat(_js_str(st),
+             str_cat(" count=", str_cat(_js_str(cnt),
+             str_cat(" exc=", _js_str(box_get(_js_excbox)))))))) in
+            (let _ = print(str_cat("TICKER last=", _js_str(_js_get(tk, "lastTime")))) in
+            (let _ = print(str_cat("TICKER lf=", _js_str(_js_get(tk, "_lastFrame")))) in
+            print(str_cat("TICKER rid=", _js_str(_js_get(tk, "_requestId"))))))))))))
+  else 0 in
   /* Which canvas is the renderer actually drawing into? The view canvas is
    * attached; a same-size scratch canvas from the pool is not. */
   let _ = if app == 0 or kind(app) != 2 then 0
@@ -2724,6 +2986,14 @@ let _browser_pixi_probe(_) =
          rec(i + 1)))) in
   rec(0)
 
+/* The probe reads optional fields; a null read must not leave the shared
+ * exception box set, or the next ticker update sees a pending exception and
+ * skips its own rAF re-registration. */
+let _browser_pixi_probe(_) =
+  let r = _browser_pixi_probe_body(0) in
+  let _ = box_set(_js_excbox, 0) in
+  r
+
 let _browser_pixi_ready(_) =
   let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
   app != 0 and kind(app) == 2
@@ -2748,6 +3018,62 @@ let _ = box_set(_browser_frame_ref, 0)
  * and would overflow after a few thousand frames of real play. A local `rec`
  * driver also miscompiled its closure env (r13=0) in this hot path, so the
  * loop lives in its own top-level proc. */
+/* YAC_TICK_AT=<frame>: inspect the ticker listener list and call the first
+ * listener by hand. This separates "the ticker stopped scheduling" from
+ * "the listener itself does nothing". */
+let _browser_tick_call(fn, tk, n) =
+  if n <= 0 then 0
+  else (let _ = _js_apply(fn, [tk]) in _browser_tick_call(fn, tk, n - 1))
+
+let _browser_render_probe(app) =
+  let rf = _js_get(app, "render") in
+  if kind(rf) != 6 then print("TICKREND none")
+  else
+    let s = box_get(_js_this) in
+    let _ = box_set(_js_this, app) in
+    let _ = box_set(_js_excbox, 0) in
+    let r = _js_apply(rf, []) in
+    let _ = box_set(_js_this, s) in
+    print(str_cat("TICKREND exc=", str_cat(_js_str(box_get(_js_excbox)),
+      str_cat(" r=", _js_str(r)))))
+
+let _browser_restart_tick(tk) =
+  let st = _js_get(tk, "start") in
+  let _ = _js_set(tk, "started", false) in
+  if kind(st) != 6 then print("TICKRESTART none")
+  else
+    let s = box_get(_js_this) in
+    let _ = box_set(_js_this, tk) in
+    let r = _js_apply(st, []) in
+    let _ = box_set(_js_this, s) in
+    print(str_cat("TICKRESTART r=", _js_str(r)))
+
+let _browser_tick_probe(_) =
+  let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
+  let tk = if app == 0 or kind(app) != 2 then 0 else _js_get(app, "ticker") in
+  if tk == 0 or kind(tk) != 2 then print("TICKED none")
+  else
+    let hd = _js_get(tk, "_head") in
+    let nx = if hd == 0 or kind(hd) != 2 then 0 else _js_get(hd, "next") in
+    let fn = if nx == 0 or kind(nx) != 2 then 0 else _js_get(nx, "_fn") in
+    let _ = print(str_cat("TICKHEAD started=", _js_str(_js_get(tk, "started")))) in
+    let _ = print(str_cat("TICKHEAD count=", _js_str(_js_get(tk, "count")))) in
+    let _ = print(str_cat("TICKHEAD next=", _js_typeof(nx))) in
+    let _ = print(str_cat("TICKHEAD fn=", _js_typeof(fn))) in
+    let _ = print(str_cat("TICKHEAD rid=", _js_str(_js_get(tk, "_requestId")))) in
+    let _ = print(str_cat("TICKHEAD last=", _js_str(_js_get(tk, "lastTime")))) in
+    if kind(fn) != 6 then print("TICKFN none")
+    else
+      let _ = box_set(_js_excbox, 0) in
+      let n = _browser_env_int("YAC_TICK_N", 1) in
+      let _ = _browser_tick_call(fn, tk, n) in
+      let _ = print(str_cat("TICKFN exc=", str_cat(_js_str(box_get(_js_excbox)),
+        str_cat(" n=", int_to_str(n))))) in
+      let _ = if _browser_env_int("YAC_RENDER", 0) != 0 then _browser_render_probe(app) else 0 in
+      let _ = if _browser_env_int("YAC_RESTART_TICK", 0) != 0 then _browser_restart_tick(tk) else 0 in
+      let _ = print("TICKDONE") in
+      box_set(_js_excbox, 0)
+
 let _browser_frame_once(_) =
   let fn0 = box_get(_browser_fn) + 1 in
   let _ = _btrace(str_cat("frame", int_to_str(fn0))) in
@@ -2784,6 +3110,7 @@ let _browser_frame_once(_) =
   let _ = yui_canvas_set_draw(if drawfrom == 0 or fn0 >= drawfrom then 1 else 0) in
   let _ = _browser_run_load(0) in
   let _ = _js_st_run_msgs(0) in
+  let _ = _js_st_ws_pump(0) in
   let _ = _js_st_run_timers(0) in
   let _ = _browser_run_raf(0) in
   /* Mouse: dispatch any layer click recorded by the previous native tick.
@@ -2840,6 +3167,11 @@ let _browser_frame_once(_) =
     print(str_cat("LEAK tq=", str_cat(int_to_str(len(box_get(_js_st_timerq))),
       str_cat(" raf=", str_cat(int_to_str(len(box_get(_browser_rafq))),
       str_cat(" msg=", int_to_str(len(box_get(_js_st_msgq))))))))) else 0 in
+  /* YAC_TICK_AT=<frame>: run one ticker update by hand. If the scene advances,
+   * the listener is fine and rAF/start is the problem; if not, the game state
+   * itself is not ticking. */
+  let tickat = _browser_env_int("YAC_TICK_AT", 0 - 1) in
+  let _ = if tickat >= 0 and fn0 == tickat then _browser_tick_probe(0) else 0 in
   let quit = yui_bridge_tick_quit(0) in
   let _ = _browser_present(0) in
   let _ = if quit != 0 then

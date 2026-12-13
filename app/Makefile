@@ -42,7 +42,8 @@ YUI_LIBS = \
 	$(YUI_LIBDIR)/libtsm.a \
 	$(YUI_LIBDIR)/libsocket.a \
 	$(SDL_LIBS) -lfreetype -lm -ldl -lpthread \
-	-ldwmapi -luser32 -lgdi32 -lcomdlg32 -lshell32 -lole32 -luuid -lwinmm
+	-ldwmapi -luser32 -lgdi32 -lcomdlg32 -lshell32 -lole32 -luuid -lwinmm \
+	-lws2_32
 
 .PHONY: all so canvas apps nogui counter hello lantern llm llm-trigram llm-transformer llm-train llm-infer llm-snapshot llm-snapshot-train llm-snapshot-infer clean
 
