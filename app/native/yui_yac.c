@@ -326,7 +326,42 @@ int yui_yac_rand(int n) {
     return rand() % n;
 }
 
+/* Game-canvas mode: the browser presents the Pixi canvas directly. YUI's
+ * DIRTY full-window frame would be copied over it (black client area) and is
+ * slow, so only pump SDL events here; rendering is left to yui_canvas_present. */
+static int g_canvas_only = 0;
+
+int yui_yac_set_canvas_only(int on) {
+    g_canvas_only = on ? 1 : 0;
+    if (getenv("YAC_DEBUG_PRESENT")) {
+        printf("CANVAS_ONLY %d\n", g_canvas_only);
+        fflush(stdout);
+    }
+    return g_canvas_only;
+}
+
+static void yac_pump_sdl_keys(void) {
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_QUIT) {
+            backend_request_quit(0);
+        } else if (ev.type == SDL_KEYDOWN || ev.type == SDL_KEYUP) {
+            KeyEvent ke;
+            memset(&ke, 0, sizeof(ke));
+            ke.type = (ev.type == SDL_KEYDOWN) ? KEY_EVENT_DOWN : KEY_EVENT_UP;
+            ke.data.key.key_code = ev.key.keysym.sym;
+            ke.data.key.mod = ev.key.keysym.mod;
+            ke.data.key.repeat = ev.key.repeat;
+            yac_on_key(&ke);
+        }
+    }
+}
+
 int yui_yac_tick(void) {
+    if (g_canvas_only) {
+        yac_pump_sdl_keys();
+        return backend_should_quit();
+    }
     yui_tick();
     if (g_auto_left >= 0) {
         if (g_auto_left == 0) {
@@ -1139,6 +1174,10 @@ void yui_yac_canvas_present(int id, int x, int y, int w, int h) {
         printf("PRESENT id=%d %dx%d at %d,%d px=%08x rp=%08x urc=%d crc=%d\n",
                id, dst.w, dst.h, dst.x, dst.y, px, rp, urc, crc);
         fflush(stdout);
+    }
+    if (getenv("YAC_PRESENT_RED")) {
+        SDL_SetRenderDrawColor(renderer, 255, 0, 0, 255);
+        SDL_RenderClear(renderer);
     }
     SDL_RenderPresent(renderer);
 }

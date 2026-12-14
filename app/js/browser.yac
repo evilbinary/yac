@@ -842,12 +842,24 @@ let _dom_json_esc(s) =
       rec(i + 1, str_cat(acc, e)) in
   rec(0, "")
 
+let _browser_cvlist = list_new()
+let _browser_attached_go(i, n) =
+  if i >= n then false
+  else
+    (let c = nth(_browser_cvlist, i) in
+     if fmap_get(nth(c, 1), "$attached") != 0 then true
+     else _browser_attached_go(i + 1, n))
+let _browser_canvas_attached(_) = _browser_attached_go(0, len(_browser_cvlist))
+
 /* `r` here is boot's RETURN CODE, which is 0 on success -- testing it meant no
  * frame was ever pumped and the window stayed blank (2026-10-29). Gate on the
- * library handle instead. */
+ * library handle instead.
+ * While the game canvas is attached, a DOM update must not run a YUI tick:
+ * its DIRTY frame is presented on top of the game canvas and the window
+ * flashes black. The main frame loop still ticks YUI for input/quit. */
 let _dom_pump(_) =
   let _ = _dom_ensure(0) in
-  if _dom_ok(0) then yui_bridge_pump(0) else 0
+  if _dom_ok(0) and not _browser_canvas_attached(0) then yui_bridge_pump(0) else 0
 
 /* ---- minimal CSS for the DOM bridge ------------------------------------
  * The app injects rules through CSSStyleSheet.insertRule / style text. Parse
@@ -1565,7 +1577,6 @@ let _ = fmap_put(nth(_js_st_doc0, 1), "head", ["$acc", fun(_) -> _dom_document(0
  * exposes the JS-visible canvas/context objects, an event queue and the frame
  * loop appended by the embedding compiler. Colors are 170RRGGBB. */
 
-let _browser_cvlist = list_new()
 let _browser_loadq = box_new()
 let _ = box_set(_browser_loadq, list_new())
 let _browser_rafq = box_new()
@@ -2905,6 +2916,12 @@ let _browser_present(_) =
    * 200-frame regression runs time out. */
   if env_get("YUI_HEADLESS") != 0 then 0
   else
+    /* Once the game canvas is attached, stop YUI's full-window DIRTY frame:
+     * it was presented over the canvas and kept the client area black. YUI
+     * still pumps SDL keys from yui_yac_tick's canvas-only branch. */
+    let _ = (let p = yui_sym2("yui_yac_set_canvas_only") in
+             if p == 0 then 0
+             else ccall(p, if _browser_canvas_attached(0) then 1 else 0)) in
     let _ = _browser_sync_pixi(0) in
     let n = len(_browser_cvlist) in
     let go(i) =
