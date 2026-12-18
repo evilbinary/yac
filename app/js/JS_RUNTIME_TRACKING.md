@@ -2285,10 +2285,13 @@ scene-state；首帧照样渲染，但之后永远不再推进。
   `tests/pkg/lang_js*.yac` 增加 `args_tostring_tag`、`array_custom_props`、
   `arith_integral_float`，并更新已过时的 `do-while`（无跳转循环已不生成
   `_sc`）与 `proto_cycle`（应输出 `undefined`）期望。
-- 构建/验证：`build/test_tmp/main_tetris_new82.exe`（当前 `main_opt21.yac`，
-  `yc_e2` 07:15 编译）；headless（`YUI_HEADLESS=1 YUI_AUTO_FRAMES=260`
+- 构建/验证：最新 `build/test_tmp/main_tetris_new83.exe`（当前 `main_opt21.yac`，
+  含函数 length/alen 修复）；headless（`YUI_HEADLESS=1 YUI_AUTO_FRAMES=260`
   `YAC_CLICK_TEXT=单人` `YAC_AUTO_KEY=Enter`）菜单→单人→游戏正常，
-  游戏帧 `fill=6695`，无 JS 异常；`tests/app/catchup.yac` rc=42。
+  `YUI_DOM app=1 root=2`、`new83_final.png` 已生成、无 JS 异常；
+  `tests/app/catchup.yac` rc=42；`make test-app` 7/7 PASS；
+  `probe83` 验证 `function_indexed_props`/函数 `.length` 修改。
+  性能分析基于 new82 与 new83（改动只涉及函数 length 侧表）。
   性能从 new78 中位 72.55ms/frame 降到约 64–67ms/frame（new82 中位
   66.83ms，波动 65–68ms）。
 - 已知剩余：headless 每帧仍约 65ms（大量 Pixi 指令构建/运行时调用与
