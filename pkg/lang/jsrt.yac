@@ -18,7 +18,7 @@ export _js_unwrap, _js_undef, _js_hole, _js_fnum, _js_seq, _js_int, _js_band, _j
 import text.str {find, trim, starts_with, ends_with}
 import text.re { re_exec }
 import data.fmap { fmap_get, fmap_new, fmap_put, fmap_put_h, fmap_has, fmap_entry, fmap_entry_h, fmap_get_h }
-import lang.object { obj_exc as _js_exc, obj_gone as _js_gone, obj_del as _js_del0, obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_fn_proto as _js_fnproto, obj_getp as _js_obj_getp0, obj_get_found as _js_obj_found0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc as _js_acc, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown, obj_imap_new, obj_imap_get, obj_imap_put, obj_getp_h as _js_obj_getp0_h, obj_proto_key as _js_obj_proto_key, obj_new_tag as _js_obj_tag, obj_proto_map as _js_obj_proto_map, obj_map_proto as _js_obj_map_proto, obj_proto_set, obj_rest_get, obj_ctor_lookup as _js_ctor_lookup, obj_setp_h as _js_obj_setp0_h }
+import lang.object { obj_exc as _js_exc, obj_gone as _js_gone, obj_del as _js_del0, obj_this as _js_this, obj_fnprops as _js_fnprops, obj_ctors as _js_ctors, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_find_proto as _js_find_proto, obj_new as _js_obj, obj_ctor_fn as _js_ctor_fn, obj_fn_proto as _js_fnproto, obj_getp as _js_obj_getp0, obj_get_found as _js_obj_found0, obj_setp as _js_obj_setp0, obj_has as _js_obj_has, obj_keys as _js_obj_keys, obj_acc as _js_acc, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_unknown, obj_imap_new, obj_imap_get, obj_imap_put, obj_getp_h as _js_obj_getp0_h, obj_proto_key as _js_obj_proto_key, obj_new_tag as _js_obj_tag, obj_proto_map as _js_obj_proto_map, obj_map_proto as _js_obj_map_proto, obj_proto_set, obj_rest_get, obj_ctor_lookup as _js_ctor_lookup, obj_setp_h as _js_obj_setp0_h, obj_fnprops_hook_set }
 import lang.jsabi { _js_chk, _js_apply, _js_call0, _js_call1, _js_call2, _js_call3, _js_call4, _js_call5, _js_rest_fn, _js_wide_fn, _js_pre4, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_boolv, _js_watch_add, _js_dbg_call, js_arity_get, js_arity_set, jsabi_set_arr_push }
 import num.math { ftoi, log, powf }
 
@@ -26,6 +26,21 @@ import num.math { ftoi, log, powf }
  * helper made every call parse the decimal and allocate a new box. */
 let _js_obj_proto_hash = str_hash(_js_obj_proto_key)
 let _js_len_hash = str_hash("length")
+let _js_fn_len_tbl = box_new()
+let _ = box_set(_js_fn_len_tbl, 0)
+let _js_fn_len_ck = list_new_cap(256)
+let _js_fn_len_cv = list_new_cap(256)
+let _js_fn_len_get(f) =
+  if kind(f) != 6 then 0
+  else
+    let key = funptr(f) in
+    let slot = band(bshr(key, 4), 255) in
+    if nth(_js_fn_len_ck, slot) == key then nth(_js_fn_len_cv, slot)
+    else
+      let m = box_get(_js_fn_len_tbl) in
+      let v = if m == 0 then 0 else obj_imap_get(m, key) in
+      let _ = list_set(_js_fn_len_cv, slot, v) in
+      (let _ = list_set(_js_fn_len_ck, slot, key) in v)
 let _js_obj_proto_set(o, p) = (let _ = obj_proto_set(o, p) in p)
 let _js_f0 = 0.0
 let _js_f1 = 1.0
@@ -614,6 +629,12 @@ let _js_fnprops_find(o) =
       let _ = list_set(_js_fnprops_cv, slot, v) in
       (let _ = list_set(_js_fnprops_ck, slot, key) in v)
 let _js_hprops(f) = _js_fnprops_find(f)
+let _ = obj_fnprops_hook_set(fun(fn) ->
+  if kind(fn) != 6 then 0
+  else
+    let key = funptr(fn) in
+    let slot = band(bshr(key, 4), 255) in
+    if nth(_js_fnprops_ck, slot) == key then list_set(_js_fnprops_ck, slot, 0) else 0)
 let _js_is_arrlist(o) =
   kind(o) == 5
   or (kind(o) == 2 and (nth(o, 0) != "$o" and nth(o, 0) != "$b" and nth(o, 0) != "$p" and nth(o, 0) != "$proxy" and nth(o, 0) != "$acc"))
@@ -653,7 +674,7 @@ let _js_alen(o) =
            if n < 0 then 0 else n)))
   else if kind(o) == 6 then
     (let m = _js_hprops(o) in
-     let n = if m == 0 then 0 else fmap_get(m, "length") in
+     let n = if m != 0 and fmap_has(m, "length") then fmap_get(m, "length") else _js_fn_len_get(o) in
      if _js_undef(n) then 0 else _js_int(n))
   else 0
 /* Arrays are listbufs, so they have no property map of their own. Keep a
@@ -1714,21 +1735,6 @@ let _js_fnproto_early(v) = _js_fnproto(v)
  * expression share it), like the rest-arity table. Keeping it out of the
  * per-function property fmap avoids allocating two map objects for every
  * closure created in hot game code. n==0 needs no entry (miss reads 0). */
-let _js_fn_len_tbl = box_new()
-let _ = box_set(_js_fn_len_tbl, 0)
-let _js_fn_len_ck = list_new_cap(256)
-let _js_fn_len_cv = list_new_cap(256)
-let _js_fn_len_get(f) =
-  if kind(f) != 6 then 0
-  else
-    let key = funptr(f) in
-    let slot = band(bshr(key, 4), 255) in
-    if nth(_js_fn_len_ck, slot) == key then nth(_js_fn_len_cv, slot)
-    else
-      let m = box_get(_js_fn_len_tbl) in
-      let v = if m == 0 then 0 else obj_imap_get(m, key) in
-      let _ = list_set(_js_fn_len_cv, slot, v) in
-      (let _ = list_set(_js_fn_len_ck, slot, key) in v)
 let _js_fn_len(f, n) =
   if n <= 0 or kind(f) != 6 then f
   else

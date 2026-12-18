@@ -8,7 +8,7 @@ export obj_tag, obj_acc_tag, obj_proto_key, obj_unk_key,
   obj_acc_get, obj_acc_set, obj_acc_put, obj_getp, obj_get_found, obj_get, obj_setp, obj_set,
   obj_del, obj_has, obj_keys, obj_proto, obj_proto_put, obj_statics_m, obj_static_set, obj_static_acc, obj_static_get, obj_ctor, obj_reg, obj_find_proto, obj_ctor_fn, obj_fn_proto, obj_fn_proto_set, obj_static_bind, obj_fnprops_put, obj_omit,
   obj_imap_new, obj_imap_get, obj_imap_put, obj_getp_h, obj_new_tag,
-  obj_ctor_lookup, obj_setp_h, obj_proto_map, obj_map_proto, obj_proto_set
+  obj_ctor_lookup, obj_setp_h, obj_proto_map, obj_map_proto, obj_proto_set, obj_fnprops_hook_set
 
 let obj_tag = "$o"
 let obj_acc_tag = "$acc"
@@ -47,6 +47,7 @@ let obj_int_id(v) =
 let obj_this = box_new()
 let obj_exc = box_new()
 let obj_fnprops = box_new()
+let obj_fnprops_hook = box_new()
 let obj_statics = box_new()
 let obj_ctors = box_new()
 let obj_ctors_other = box_new()
@@ -55,6 +56,8 @@ let obj_rest_marks = box_new()
 let _ = box_set(obj_this, 0)
 let _ = box_set(obj_exc, 0)
 let _ = box_set(obj_fnprops, 0)
+let _ = box_set(obj_fnprops_hook, 0)
+let obj_fnprops_hook_set(fn) = box_set(obj_fnprops_hook, fn)
 let _ = box_set(obj_statics, 0)
 let _ = box_set(obj_ctors, 0)
 let _ = box_set(obj_ctors_other, 0)
@@ -377,7 +380,10 @@ let obj_fnprops_put(fn, k, v) =
   let p2 =
     if p != 0 then p
     else (let x = fmap_new(0) in (let _ = obj_imap_put(m, key, x) in x)) in
-  fmap_put(p2, k, v)
+  let r = fmap_put(p2, k, v) in
+  let h = box_get(obj_fnprops_hook) in
+  let _ = if h != 0 then h(fn) else 0 in
+  r
 let obj_static_bind(nm, fn) =
   let m = box_get(obj_static_binds) in
   let m2 = if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_static_binds, x) in x)) else m in

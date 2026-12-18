@@ -2264,6 +2264,10 @@ scene-state；首帧照样渲染，但之后永远不再推进。
   `_js_proto_map_has/_js_proto_has_any/_js_isproto/_js_instanceof` 改为顶层尾
   递归，去掉每次调用分配闭包；构造器→原型、rest 标记、函数属性/长度、
   `call/apply/bind` 增加直接映射缓存（512/256 槽）。
+- 函数 `.length` 移到代码指针侧表后，`_js_alen` 对函数 kind6 仍要合并
+  自身属性 map 的 `length` 与侧表长度，修复 `Array.prototype.filter.call(fn)`
+  把函数当数组类对象时的长度（`function_indexed_props`）；对象侧
+  `obj_fnprops_put` 增加缓存失效 hook，避免静态函数属性写入后 jsrt 缓存陈旧。
 - 浏览器 catch-up 预算计划 `js_browser_catchup_plan`（未测量 tick 最多 1 个，
   慢 frame/慢 tick 自动禁用），扩展 `tests/app/catchup.yac` 覆盖 p1..p5。
 
