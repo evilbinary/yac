@@ -2299,3 +2299,87 @@ scene-state；首帧照样渲染，但之后永远不再推进。
   重力仍比 60Hz 慢数倍；CanvasRenderer 不支持 `OutlineFilter`，底部 ghost
   仍呈实心；真实窗口 SDL present/层叠问题未变。原生
   `app/native/yui_yac.c` 已恢复 HEAD，`libyui_yac.so` 已按 HEAD 重建。
+
+#### 2026-12-18 晚：ghost 空心化、flat fmap 收尾、数组字面量预分配、物理 arena GC
+
+##### A 类：翻译器/运行时语义与性能
+
+- **flat hashless inline fmap 收尾**（`pkg/data/fmap.yac`）：
+  - map 布局仍为 inline listbuf `[proto,count,cap,magic,k0,v0,...]`（50% 负载上限），
+    新增 `lgetb` 原语（`src-self/front/lir.yac` + `emit/emit_x86_64.yac`）兼容
+    bootstrap 旧 kernel 的 external listbuf 与新 inline 布局。
+  - 运行时 `list_new_cap` 动态 inline 阈值从 9000 提到 300000 槽，保证翻译器生成的
+    大对象字面量（如 HTML_ENTITIES 的 cap8192 map）和所有 fmap 都走 inline 槽；
+    `fmap`/对象属性路径改用 `lgeti`/`lseti`（原来 `list_set` 每次带类型/边界检查），
+    去掉逐次 `fmap_inline` 分支；watch 表用 `lgeti/lseti`。
+  - 新增 `fmap_hash`/`obj_hash` 直接映射字符串哈希缓存（按活字符串指针，缓存持有
+    key 防止回收后别名），去掉动态属性读写/重哈希的重复 `str_hash`。
+- **属性热点路径**（`pkg/lang/jsrt.yac`、`pkg/lang/object.yac`、`pkg/lang/jsabi.yac`）：
+  - `_js_get_h/_js_set_h/_js_get_proto_fast/_js_proto_has_any_cached` 使用
+    `ieq/ine/ilt/ile/igt/ige` 整数比较原语与 inline `lgeti/lseti`；
+    `_js_map_slot_h`、内联空槽插入、构造器对象 cap8 预分配。
+  - `_js_idx_get/_js_idx_set` 整数索引跳过 `_js_idx_num` 调用；数组/字符串 mask 表、
+    原型缓存、函数长度/属性缓存、rest 标记缓存、call/apply/bind 缓存、构造器缓存
+    全部从 `nth/list_set` 改为 `lgeti/lseti`（inline listbuf 直读直写）。
+  - `_js_apply` 定长参数表及 rest 参数表用 `list_new_cap(n)` 一次分配 + `lseti` 填充，
+    不再 `list_new` + 每参数 `list_push` 检查/扩容。
+- **翻译器数组字面量/参数表**（`pkg/lang/js.yac`）：
+  - 无 spread、长度 ≤32 的数组字面量及定长参数包改为
+    `list_new_cap(n)` + 顺序 `lseti(slot, expr)`；含 spread/hole/超长仍走旧路径
+    （hole 写 `_js_hole`）。生成 `main_opt26.yac` 中 `list_push` 静态点从 20655
+    降到 179，`list_new_cap` 出现 4794 次。
+  - `tests/pkg/lang_js.yac` 的过时断言同步更新（静态对象 `lsetkv`、数组
+    `list_new_cap`）。
+- **分配器/GC**（`src-self/rt/runtime.yac`）：
+  - `yac_alloc` 的 temp 小对象路径内联 ctrl/bin 选择（此前每次 fcall
+    `yac_ctrl`/`yac_abin`），去掉分配时 G+0 全局对象链表写入。
+  - GC 改为按 arena 物理扫描：对象在 arena 内从 base+32 连续排布、步长
+    `align8(16+class)`，`[hdr]==arena` 校验 header；clear/fill/sweep 三个辅助
+    过程均由 arena 链表顺序遍历。标记时用 `arena+16` 统计每 arena 标记对象数；
+    标记后直接把 live=0 的 temp arena 标 flags=2 并挂到 ctrl+160，sweep 整 arena
+    跳过，purge 仅解链/munmap（仍保留 per-arena 的 bin 清理避免已 bin 对象在
+    arena 死亡后悬空）。修复中间实验中的 `$jcc ">"`（x86 emitter 不支持 `>`，
+    实际落成 `!=`）和 `$and` 寄存器/立即数误用、循环结束标签写反等问题。
+  - 实测：编译 `main_opt26.yac` 耗时从约 3m10s 降到 2m09s（编译器自身分配/GC
+    受益明显）；游戏 GC 单次停顿从约 1.8s 降到约 1.2s（仍偏大，clear/fill 两遍
+    对象扫描每约 1GiB 分配发生一次）。`--dump-obj` 的 heap stats 仍遍历已不再维护
+    的 G+0 链表，故会输出 0（已知限制，未影响编译/运行路径）。
+
+##### B 类：对象/浏览器 stub 完整性
+
+- **Canvas2D OutlineFilter 兜底**（`app/js/browser.yac`）：
+  - 根因确认：`CanvasRenderer: filter "Filter" is not supported in Canvas2D and
+    will be skipped.` 导致 Tetris ghost 的 `OutlineFilter({knockout:true})` 被跳过，
+    ghost 容器按普通实心精灵绘制。
+  - 通用兼容：在浏览器帧循环/present/sync 中一次性挂接
+    `renderer.filter._warnUnsupportedFilter`；遇到不支持 Canvas2D 的 filter 时
+    给它补 `getCanvasFilterString()`，从公开字段 `thickness/color/alpha/knockout`
+    生成 `outline(t,color,alphaByte,knockout)` 描述串（缺字段返回 0）。ctx 的
+    `filter` 属性改为 accessor，解析后缓存状态；`drawImage` 在 outline 状态只画
+    四条边（knockout 时不画原图），alpha 按 filter.alpha 混合，实现空心 ghost 及
+    锁延迟淡出；非 knockout 则正常画图 + 描边。钩子 save/restore 共享异常盒，
+    清掉 `CanvasRenderer: filter ... skipped` 警告。
+  - 回归：`tests/app/canvas.yac` 增加 `ctx.filter="outline(2,16777215,255,1)"`
+    的像素断言：边框像素白色不透明、内部像素保持透明（`rc=42`）。
+  - 视觉验证：`build/test_tmp/new98_300.bmp`/`new98_300.png`（frame 300，800x600）
+    底部 ghost 已显示为白色空心边框方块，不再是实心方块。
+- `tests/app/canvas.yac`/`catchup.yac`/`image.yac` 复跑 rc=42；
+  `probe_fmap`/`probe_final_new`/`probe_obj2` 通过；`gc_stress`（12M 循环触发多次
+  GC）输出正确；`gc_keep`（8M 杂垃圾循环 + 保留列表跨 GC）输出 `11,15,19`；
+  `bigobj`（3000 属性对象，cap8192）输出 `0 2999 3000`。
+- 原生 `app/native/yui_yac.c` 未改，保持 HEAD；`app/native/yui_canvas.c` 实验后已
+  恢复 HEAD；真实窗口 SDL present/层叠问题未变。
+
+##### 性能记录（headless，`YAC_CATCHUP=0`）
+
+- 对比同条件 560 帧（`YAC_FRAME_SLEEP=20/UNTIL=195`，统计 frame 200..520，单位
+  ms/frame；含 YUI 每帧 tick 16ms sleep）：new96 约 65.6，new97 57.1，
+  new99 均 58.84/中位 53.81，new100 均 57.64/中位 52.58，new101 均 56.82/中位
+  50.8，new102 均 55.16/中位 51.2；GC 尖峰（10 帧均值）从约 181→约 124。
+- 额外 RD tick（`YAC_DEBUG_CATCHUP=1`，禁用渲染以外 listener 的 catch-up 成本）
+  new102 正常约 31ms（min 29），仍大于 16ms 预算；固定每 tick 一步的重力因此
+  仍慢于 60Hz（真实窗口去掉 YUI sleep 后约 33ms/frame，约 30fps；catch-up 受
+  单 tick 成本限制，最高约 32Hz）。**下落速度仍未达到 60Hz 正常速度**，后续需要
+  继续大幅降低 RD/属性访问/调用运行时开销，或把逻辑 tick 与渲染解耦。
+- ghost 实心问题已修复；剩余已知：GC 仍有约 1.2s 长停顿（每约 1GiB 分配）、
+  headless 每帧 YUI tick 约 16ms、真实窗口 SDL 层叠。

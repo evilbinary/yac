@@ -5,7 +5,7 @@
  * translator and runtime have a clean boundary. */
 
 package lang.jsabi
-import lang.object { obj_rest_put, obj_rest_get, obj_keys as _js_dbg_keys, obj_new as _js_obj }
+import lang.object { obj_rest_put, obj_rest_get, obj_rest_cache_k as _obj_rest_ck, obj_rest_cache_v as _obj_rest_cv, obj_keys as _js_dbg_keys, obj_new as _js_obj }
 export _js_chk, _js_chk2, _js_apply, _js_call0, _js_call1, _js_call2, _js_call3, _js_call4, _js_call5, _js_call6, _js_call7, _js_call8, _js_rest_fn, _js_wide_fn, _js_pre4, _js_pre16, _js_pre32, _js_list_cat4, _js_undefv, _js_nullv, _js_true, _js_false, _js_noret, _js_boolv, _js_watch_add, _js_dbg_call, js_dbg_call_set, js_arity_get, js_arity_set, _js_dbg_keys, jsabi_set_arr_push
 
 /* Unique value for an absent object property. yac boxes coerce `false` to
@@ -21,6 +21,8 @@ let _js_nullv = _js_obj(0)
  * objects survive boxing and compare by identity. */
 let _js_true = _js_obj(0)
 let _js_false = _js_obj(0)
+let _js_undefv_p = ptr_id(_js_undefv)
+let _js_nullv_p = ptr_id(_js_nullv)
 /* Sentinel stored in the single return slot of a function that needs an
  * early-return guard: anything else means a return value was set. */
 let _js_noret = _js_obj(0)
@@ -85,9 +87,11 @@ let _js_watch_name(f) =
  * report the exact path and receiver shape instead of letting _js_apply print
  * a context-free "not a function: 0". */
 let _js_bad(t, extra) = fun(...a) -> (let _ = print(str_cat("error: ", str_cat(t, str_cat(" is not a function", extra)))) in 0)
-let _js_chk(f, t) = if f == 0 or f == _js_undefv then _js_bad(t, "") else f
+let _js_chk(f, t) =
+  if is_int(f) then (if f == 0 then _js_bad(t, "") else f)
+  else if ptr_id(f) == _js_undefv_p then _js_bad(t, "") else f
 let _js_chk2(f, t, o) =
-  if f == 0 or f == _js_undefv then
+  if (is_int(f) and f == 0) or ((not (is_int(f))) and ptr_id(f) == _js_undefv_p) then
     let ks = _js_dbg_keys(o) in
     let n = len(ks) in
     let kd = int_to_str(kind(o)) in
@@ -136,7 +140,12 @@ let _js_apply(f0, xs) =
        else (let _ = box_set(_js_watch_printed, box_get(_js_watch_printed) + 1) in
              print(str_cat("CALL ", nm))))
     else 0 in
-  let ra = obj_rest_get(f) in
+  let ra =
+    (if kind(f) == 6 then
+       let key = funptr(f) in
+       let slot = band(bshr(key, 4), 511) in
+       if lgeti(_obj_rest_ck, slot) == key then lgeti(_obj_rest_cv, slot) else obj_rest_get(f)
+     else 0) in
   let old = box_get(_js_arity) in
   let res =
     if ra <= 0 then
@@ -161,25 +170,31 @@ let jsabi_set_arr_push(fn, hook) =
   box_set(_js_arr_push_hook_box, hook)
 let _js_rl0(_) = list_new()
 let _js_rl1(a0) =
-  let r = list_new_cap(1) in (let _ = list_set(r, 0, a0) in r)
+  let r = list_new_cap(1) in (let _ = lseti(r, 0, a0) in r)
 let _js_rl2(a0, a1) =
-  let r = list_new_cap(2) in (let _ = list_set(r, 0, a0) in (let _ = list_set(r, 1, a1) in r))
+  let r = list_new_cap(2) in (let _ = lseti(r, 0, a0) in (let _ = lseti(r, 1, a1) in r))
 let _js_rl3(a0, a1, a2) =
   let r = list_new_cap(3) in
-  (let _ = list_set(r, 0, a0) in (let _ = list_set(r, 1, a1) in (let _ = list_set(r, 2, a2) in r)))
+  (let _ = lseti(r, 0, a0) in (let _ = lseti(r, 1, a1) in (let _ = lseti(r, 2, a2) in r)))
 let _js_rl4(a0, a1, a2, a3) =
   let r = list_new_cap(4) in
-  (let _ = list_set(r, 0, a0) in (let _ = list_set(r, 1, a1) in (let _ = list_set(r, 2, a2) in (let _ = list_set(r, 3, a3) in r))))
+  (let _ = lseti(r, 0, a0) in (let _ = lseti(r, 1, a1) in (let _ = lseti(r, 2, a2) in (let _ = lseti(r, 3, a3) in r))))
 let _js_rl5(a0, a1, a2, a3, a4) =
   let r = list_new_cap(5) in
-  (let _ = list_set(r, 0, a0) in (let _ = list_set(r, 1, a1) in (let _ = list_set(r, 2, a2) in (let _ = list_set(r, 3, a3) in (let _ = list_set(r, 4, a4) in r)))))
+  (let _ = lseti(r, 0, a0) in (let _ = lseti(r, 1, a1) in (let _ = lseti(r, 2, a2) in (let _ = lseti(r, 3, a3) in (let _ = lseti(r, 4, a4) in r)))))
 
 /* Positional fast path for 0 argument(s): no list allocation for ordinary
  * functions; rest functions (marker nfixed+1, <=5) are called directly with
  * their positional parameters plus a fresh rest list. */
 let _js_call0(f0) =
-  let f = if f0 == 0 or f0 == _js_undefv then _js_bad("apply", "") else f0 in
-  let ra = obj_rest_get(f) in
+  let f = if is_int(f0) then (if f0 == 0 then _js_bad("apply", "") else f0)
+          else if ptr_id(f0) == _js_undefv_p then _js_bad("apply", "") else f0 in
+  let ra =
+    (if kind(f) == 6 then
+       let key = funptr(f) in
+       let slot = band(bshr(key, 4), 511) in
+       if lgeti(_obj_rest_ck, slot) == key then lgeti(_obj_rest_cv, slot) else obj_rest_get(f)
+     else 0) in
   if ra == 0 then f(_js_undefv, _js_undefv, _js_undefv, _js_undefv, _js_undefv)
   else if ra == 1 then
     let pf = box_get(_js_arr_push_fn_box) in
@@ -195,8 +210,14 @@ let _js_call0(f0) =
 
 /* Positional fast path for 1 argument(s). */
 let _js_call1(f0, a0) =
-  let f = if f0 == 0 or f0 == _js_undefv then _js_bad("apply", "") else f0 in
-  let ra = obj_rest_get(f) in
+  let f = if is_int(f0) then (if f0 == 0 then _js_bad("apply", "") else f0)
+          else if ptr_id(f0) == _js_undefv_p then _js_bad("apply", "") else f0 in
+  let ra =
+    (if kind(f) == 6 then
+       let key = funptr(f) in
+       let slot = band(bshr(key, 4), 511) in
+       if lgeti(_obj_rest_ck, slot) == key then lgeti(_obj_rest_cv, slot) else obj_rest_get(f)
+     else 0) in
   if ra == 0 then f(a0, _js_undefv, _js_undefv, _js_undefv, _js_undefv)
   else if ra == 1 then
     let pf = box_get(_js_arr_push_fn_box) in
@@ -212,8 +233,14 @@ let _js_call1(f0, a0) =
 
 /* Positional fast path for 2 argument(s). */
 let _js_call2(f0, a0, a1) =
-  let f = if f0 == 0 or f0 == _js_undefv then _js_bad("apply", "") else f0 in
-  let ra = obj_rest_get(f) in
+  let f = if is_int(f0) then (if f0 == 0 then _js_bad("apply", "") else f0)
+          else if ptr_id(f0) == _js_undefv_p then _js_bad("apply", "") else f0 in
+  let ra =
+    (if kind(f) == 6 then
+       let key = funptr(f) in
+       let slot = band(bshr(key, 4), 511) in
+       if lgeti(_obj_rest_ck, slot) == key then lgeti(_obj_rest_cv, slot) else obj_rest_get(f)
+     else 0) in
   if ra == 0 then f(a0, a1, _js_undefv, _js_undefv, _js_undefv)
   else if ra == 1 then
     let pf = box_get(_js_arr_push_fn_box) in
@@ -229,8 +256,14 @@ let _js_call2(f0, a0, a1) =
 
 /* Positional fast path for 3 argument(s). */
 let _js_call3(f0, a0, a1, a2) =
-  let f = if f0 == 0 or f0 == _js_undefv then _js_bad("apply", "") else f0 in
-  let ra = obj_rest_get(f) in
+  let f = if is_int(f0) then (if f0 == 0 then _js_bad("apply", "") else f0)
+          else if ptr_id(f0) == _js_undefv_p then _js_bad("apply", "") else f0 in
+  let ra =
+    (if kind(f) == 6 then
+       let key = funptr(f) in
+       let slot = band(bshr(key, 4), 511) in
+       if lgeti(_obj_rest_ck, slot) == key then lgeti(_obj_rest_cv, slot) else obj_rest_get(f)
+     else 0) in
   if ra == 0 then f(a0, a1, a2, _js_undefv, _js_undefv)
   else if ra == 1 then
     let pf = box_get(_js_arr_push_fn_box) in
@@ -246,8 +279,14 @@ let _js_call3(f0, a0, a1, a2) =
 
 /* Positional fast path for 4 argument(s). */
 let _js_call4(f0, a0, a1, a2, a3) =
-  let f = if f0 == 0 or f0 == _js_undefv then _js_bad("apply", "") else f0 in
-  let ra = obj_rest_get(f) in
+  let f = if is_int(f0) then (if f0 == 0 then _js_bad("apply", "") else f0)
+          else if ptr_id(f0) == _js_undefv_p then _js_bad("apply", "") else f0 in
+  let ra =
+    (if kind(f) == 6 then
+       let key = funptr(f) in
+       let slot = band(bshr(key, 4), 511) in
+       if lgeti(_obj_rest_ck, slot) == key then lgeti(_obj_rest_cv, slot) else obj_rest_get(f)
+     else 0) in
   if ra == 0 then f(a0, a1, a2, a3, _js_undefv)
   else if ra == 1 then
     let pf = box_get(_js_arr_push_fn_box) in
@@ -263,8 +302,14 @@ let _js_call4(f0, a0, a1, a2, a3) =
 
 /* Positional fast path for 5 argument(s). */
 let _js_call5(f0, a0, a1, a2, a3, a4) =
-  let f = if f0 == 0 or f0 == _js_undefv then _js_bad("apply", "") else f0 in
-  let ra = obj_rest_get(f) in
+  let f = if is_int(f0) then (if f0 == 0 then _js_bad("apply", "") else f0)
+          else if ptr_id(f0) == _js_undefv_p then _js_bad("apply", "") else f0 in
+  let ra =
+    (if kind(f) == 6 then
+       let key = funptr(f) in
+       let slot = band(bshr(key, 4), 511) in
+       if lgeti(_obj_rest_ck, slot) == key then lgeti(_obj_rest_cv, slot) else obj_rest_get(f)
+     else 0) in
   if ra == 0 then f(a0, a1, a2, a3, a4)
   else if ra == 1 then
     let pf = box_get(_js_arr_push_fn_box) in
@@ -280,20 +325,41 @@ let _js_call5(f0, a0, a1, a2, a3, a4) =
 
 /* Positional fast path for 6 argument(s): no list allocation. */
 let _js_call6(f0, a0, a1, a2, a3, a4, a5) =
-  let f = if f0 == 0 or f0 == _js_undefv then _js_bad("apply", "") else f0 in
-  if obj_rest_get(f) == 0 then f(a0, a1, a2, a3, a4)
+  let f = if is_int(f0) then (if f0 == 0 then _js_bad("apply", "") else f0)
+          else if ptr_id(f0) == _js_undefv_p then _js_bad("apply", "") else f0 in
+  let ra =
+    (if kind(f) == 6 then
+       let key = funptr(f) in
+       let slot = band(bshr(key, 4), 511) in
+       if lgeti(_obj_rest_ck, slot) == key then lgeti(_obj_rest_cv, slot) else obj_rest_get(f)
+     else 0) in
+  if ra == 0 then f(a0, a1, a2, a3, a4, a5)
   else _js_apply(f, [a0, a1, a2, a3, a4, a5])
 
 /* Positional fast path for 7 argument(s): no list allocation. */
 let _js_call7(f0, a0, a1, a2, a3, a4, a5, a6) =
-  let f = if f0 == 0 or f0 == _js_undefv then _js_bad("apply", "") else f0 in
-  if obj_rest_get(f) == 0 then f(a0, a1, a2, a3, a4)
+  let f = if is_int(f0) then (if f0 == 0 then _js_bad("apply", "") else f0)
+          else if ptr_id(f0) == _js_undefv_p then _js_bad("apply", "") else f0 in
+  let ra =
+    (if kind(f) == 6 then
+       let key = funptr(f) in
+       let slot = band(bshr(key, 4), 511) in
+       if lgeti(_obj_rest_ck, slot) == key then lgeti(_obj_rest_cv, slot) else obj_rest_get(f)
+     else 0) in
+  if ra == 0 then f(a0, a1, a2, a3, a4, a5, a6)
   else _js_apply(f, [a0, a1, a2, a3, a4, a5, a6])
 
 /* Positional fast path for 8 argument(s): no list allocation. */
 let _js_call8(f0, a0, a1, a2, a3, a4, a5, a6, a7) =
-  let f = if f0 == 0 or f0 == _js_undefv then _js_bad("apply", "") else f0 in
-  if obj_rest_get(f) == 0 then f(a0, a1, a2, a3, a4)
+  let f = if is_int(f0) then (if f0 == 0 then _js_bad("apply", "") else f0)
+          else if ptr_id(f0) == _js_undefv_p then _js_bad("apply", "") else f0 in
+  let ra =
+    (if kind(f) == 6 then
+       let key = funptr(f) in
+       let slot = band(bshr(key, 4), 511) in
+       if lgeti(_obj_rest_ck, slot) == key then lgeti(_obj_rest_cv, slot) else obj_rest_get(f)
+     else 0) in
+  if ra == 0 then f(a0, a1, a2, a3, a4, a5, a6, a7)
   else _js_apply(f, [a0, a1, a2, a3, a4, a5, a6, a7])
 
 let _js_pre4(p0, p1, p2, p3) =

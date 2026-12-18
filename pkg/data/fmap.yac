@@ -1,202 +1,266 @@
-/* fmap.yac — open-addressing string map. Mutates in place. */
+/* fmap.yac — flat inline open-addressing string map (hashless table).
+ *
+ * Layout: kind-5 listbuf, inline slots from obj+80:
+ *   slot 0 : prototype link (tagged object or 0)
+ *   slot 1 : entry count (tagged int)
+ *   slot 2 : bucket capacity (tagged int, power of two; -1 = forwarded)
+ *   slot 3 : magic marker
+ *   slot 4+2*i : key slot of bucket i       (0 = empty; keys are strings)
+ *   slot 5+2*i : value slot of bucket i
+ * Total inline slots = 4 + 2*cap. A forwarded map stores the canonical map
+ * in slot 0 and -1 in slot 2. Reads go through lgetb, which adapts to the
+ * bootstrap kernel's external listbuf blob and the final inline layout. */
 
 package data.fmap
-export fmap_new, fmap_init_n, fmap_get, fmap_put, fmap_put_h, fmap_has, fmap_entry, fmap_entry_h, fmap_get_h
+export fmap_new, fmap_init_n, fmap_new_cap, fmap_get, fmap_get_h, fmap_put,
+  fmap_put_h, fmap_put_ret, fmap_put_ret_h, fmap_has, fmap_find, fmap_find_h,
+  fmap_val, fmap_ok, fmap_resolve, fmap_proto_watch, fmap_proto_gen,
+  fmap_proto_invalidate, fmap_proto_mutated
 
-let fmap_fill(b, i, cap) =
-  if i >= cap then b
-  else
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    let _ = list_push(b, 0) in
-    fmap_fill(b, i + 16, cap)
+let fmap_magic = 1234567
 
-let fmap_new(_) = list_new_cap(4)
+let fmap_new_cap(cap) =
+  let slots = if ile(cap, 0) then 4 else iadd(4, bshl(cap, 1)) in
+  let m = list_new_cap(slots) in
+  let _ = if igt(cap, 0) then lseti(m, 2, cap) else 0 in
+  let _ = lseti(m, 3, fmap_magic) in
+  m
 
-let fmap_cap_ok(cap) =
-  if is_int(cap) then
-    if cap < 1 then false
-    else if cap > 1048576 then false
-    else band(cap, cap - 1) == 0
-  else false
+let fmap_new(_) = fmap_new_cap(0)
 
-/* Keep the probe walk as a top-level tail-recursive function. A local `rec`
- * allocates a closure/environment on every lookup, and property access on
- * every JS object goes through fmap_get/fmap_has. */
-let fmap_probe_go(vec, k, h, i, mask, n) =
-  if n <= 0 then 0 - 1
-  else
-    let e = nth(vec, i) in
-    if e == 0 then i
-    else
-      let ek = nth(e, 0) in
-      let hit =
-        if kind(ek) == 3 and nth(e, 2) == h then ek == k
-        else false in
-      if hit then i
-      else
-        let i2 = band(i + 1, mask) in
-        if i2 == band(h, mask) then 0 - 1
-        else fmap_probe_go(vec, k, h, i2, mask, n - 1)
-/* Bound the probe walk: a full table with a missing key would otherwise
- * recurse once per slot; capped misses are still misses. */
-let fmap_probe(vec, k, h, i, mask) =
-  fmap_probe_go(vec, k, h, i, mask, 65536)
+let fmap_ok(m) =
+  if ine(kind(m), 5) then false
+  else if ilt(len(m), 4) then false
+  else ieq(lgeti(m, 3), fmap_magic)
 
-/* Single-probe lookup returning the stored entry [key value hash] or 0.
- * Callers that need presence and value (objects store 0 and undefined) use
- * this instead of fmap_get followed by fmap_has (two hashes and probes).
- * The home-slot fast path avoids the recursive probe call for the common
- * non-colliding property lookup. */
-let fmap_entry_h(m, k, h) =
-  if kind(k) != 3 then 0
-  else
-    let cap = nth(m, 2) in
-    if cap > 0 and band(cap, cap - 1) == 0 then
-      let vec = nth(m, 0) in
-      let mask = cap - 1 in
-      let i = band(h, mask) in
-      let e = nth(vec, i) in
-      if e == 0 then 0
-      else if nth(e, 0) == k and nth(e, 2) == h then e
-      else
-        let p = fmap_probe(vec, k, h, i, mask) in
-        if p < 0 then 0
-        else
-          let e2 = nth(vec, p) in
-          if e2 == 0 then 0 else e2
-    else 0
+let fmap_resolve_go(m, n) =
+  if igt(n, 40) then m
+  else if ilt(lgeti(m, 2), 0) then fmap_resolve_go(lgeti(m, 0), iadd(n, 1))
+  else m
 
-let fmap_entry(m, k) =
-  if kind(k) != 3 then 0
-  else
-    let cap = nth(m, 2) in
-    if cap == 0 then 0 else fmap_entry_h(m, k, str_hash(k))
+let fmap_resolve_ok_go(m, n) =
+  if igt(n, 40) then 0
+  else if not (fmap_ok(m)) then 0
+  else if ilt(lgeti(m, 2), 0) then fmap_resolve_ok_go(lgeti(m, 0), iadd(n, 1))
+  else m
 
-let fmap_get_h(m, k, h) =
-  let e = fmap_entry_h(m, k, h) in
-  if e == 0 then 0 else nth(e, 1)
+let fmap_resolve_ok(m) = fmap_resolve_ok_go(m, 0)
 
-let fmap_get(m, k) =
-  /* data.fmap is a string map (object property tables). A non-string key
-   * here is a caller type confusion; hashing it would call toString and can
-   * recurse back into this lookup. Treat it as a miss. */
-  if kind(k) != 3 then 0
-  else
-  let cap = nth(m, 2) in
-  if cap == 0 then 0
-  else fmap_get_h(m, k, str_hash(k))
-
-/* Presence, independent of the stored value: a present 0 is not a miss. */
-let fmap_has(m, k) =
-  if kind(k) != 3 then false
-  else
-  let cap = nth(m, 2) in
-  if fmap_cap_ok(cap) then
-    let h = str_hash(k) in
-    let p = fmap_probe(nth(m, 0), k, h, band(h, cap - 1), cap - 1) in
-    if p < 0 then false
-    else
-      let e = nth(nth(m, 0), p) in
-      if e == 0 then false
-      else (let ek = nth(e, 0) in if kind(ek) == 3 then ek == k else false)
-  else false
-
-let fmap_mk(k, v, h) =
-  let e = list_new_cap(3) in
-  let _ = list_set(e, 0, k) in
-  let _ = list_set(e, 1, v) in
-  let _ = list_set(e, 2, h) in e
-
-let fmap_put_at(m, k, v, h, i) =
-  let vec = nth(m, 0) in
-  let e = nth(vec, i) in
-  if e == 0 then
-    let _ = list_set(vec, i, fmap_mk(k, v, h)) in
-    list_set(m, 1, nth(m, 1) + 1)
-  else if nth(e, 0) == k and nth(e, 2) == h then
-    (let _ = list_set(e, 1, v) in 0)
-  else list_set(vec, i, fmap_mk(k, v, h))
-
-let fmap_install_hash(m, k, v, h) =
-  let vec = nth(m, 0) in
-  let mask = nth(m, 2) - 1 in
-  let p = fmap_probe(vec, k, h, band(h, mask), mask) in
-  if p < 0 then fmap_put_at(m, k, v, h, band(h, mask))
-  else fmap_put_at(m, k, v, h, p)
-
-let fmap_rehash(oldv, m, i, oldc) =
-  if i >= oldc then 0
-  else
-    let e = nth(oldv, i) in
-    if e == 0 then fmap_rehash(oldv, m, i + 1, oldc)
-    else
-      let _ = fmap_install_hash(m, nth(e, 0), nth(e, 1), nth(e, 2)) in
-      fmap_rehash(oldv, m, i + 1, oldc)
-
-let fmap_grow_prep(m, oldc) =
-  let _ = list_set(m, 0, list_new_cap(oldc * 2)) in
-  let _ = list_set(m, 1, 0) in
-  list_set(m, 2, oldc * 2)
+let fmap_resolve(m) =
+  if ieq(kind(m), 5) and ilt(lgeti(m, 2), 0) then fmap_resolve_go(lgeti(m, 0), 1)
+  else m
 
 let fmap_init_n(m, cap) =
-  let _ = list_set(m, 0, list_new_cap(cap)) in
-  let _ = list_set(m, 1, 0) in
-  list_set(m, 2, cap)
+  if fmap_ok(m) and ieq(lgeti(m, 1), 0) and ige(lgeti(m, 2), 0) then
+    let m2 = fmap_new_cap(cap) in
+    let _ = lseti(m2, 0, lgeti(m, 0)) in
+    let _ = lseti(m, 0, m2) in
+    let _ = lseti(m, 2, 0 - 1) in 0
+  else 0
 
-let fmap_grow(m) =
-  let oldv = nth(m, 0) in
-  let _ = fmap_grow_prep(m, nth(m, 2)) in
-  fmap_rehash(oldv, m, 0, nth(m, 2))
+/* Prototype watch table and negative-lookup generation. */
+let fmap_watch_slots = list_new_cap(2048)
+let fmap_gen_box = box_new()
+let _ = box_set(fmap_gen_box, 1)
+let fmap_proto_gen(_) = box_get(fmap_gen_box)
+let fmap_proto_invalidate(_) = box_set(fmap_gen_box, iadd(box_get(fmap_gen_box), 1))
+let fmap_proto_watch(m) =
+  let pid = ptr_id(m) in
+  let slot = band(bshr(pid, 4), 2047) in
+  let cur = lgeti(fmap_watch_slots, slot) in
+  if ieq(cur, pid) then 0
+  else
+    let _ = if ine(cur, 0) then fmap_proto_invalidate(0) else 0 in
+    lseti(fmap_watch_slots, slot, pid)
+let fmap_proto_mutated(m) =
+  let pid = ptr_id(m) in
+  if ieq(lgeti(fmap_watch_slots, band(bshr(pid, 4), 2047)), pid) then
+    fmap_proto_invalidate(0)
+  else 0
 
-let fmap_maybe_grow(m) =
-  let cap = nth(m, 2) in
-  if fmap_cap_ok(cap) then
-    if nth(m, 1) * 2 >= cap then fmap_grow(m) else 0
-  /* JS objects and maps are created constantly by application/render code.
-   * 64 slots for every fresh `{}` wasted memory and fill time; start at the
-   * smallest fmap_fill chunk and grow on demand. */
-  else fmap_init_n(m, 16)
+/* Direct-mapped hash cache keyed by live string pointer; storing the key in
+ * the cache keeps it alive, so a slot can never alias a freed string. */
+let fmap_hk = list_new_cap(1024)
+let fmap_hv = list_new_cap(1024)
+let fmap_hash(k) =
+  if kind(k) != 3 then str_hash(k)
+  else
+    let p = ptr_id(k) in
+    let slot = band(bshr(p, 4), 1023) in
+    let kk = lgeti(fmap_hk, slot) in
+    if ieq(ptr_id(kk), p) and ine(kk, 0) then lgeti(fmap_hv, slot)
+    else
+      let h = str_hash(k) in
+      let _ = lseti(fmap_hk, slot, k) in
+      let _ = lseti(fmap_hv, slot, h) in h
 
-let fmap_put_h_slow(m, k, v, h) =
-  let _ = fmap_maybe_grow(m) in
-  fmap_install_hash(m, k, v, h)
+/* Key match: pointer identity first, content equality for dynamic keys. */
+let fmap_probe_go(m, k, cap, mask, i, n) =
+  if igt(n, cap) then 0
+  else
+    let koff = iadd(bshl(i, 1), 4) in
+    let ek = lgeti(m, koff) in
+    if ieq(ek, 0) then 0
+    else if ieq(ek, k) then iadd(koff, 1)
+    else if (ek == k) then iadd(koff, 1)
+    else fmap_probe_go(m, k, cap, mask, band(iadd(i, 1), mask), iadd(n, 1))
+
+let fmap_find_h(m, k, h) =
+  if ine(kind(k), 3) then 0
+  else
+    let cap = lgeti(m, 2) in
+    if ilt(cap, 0) then fmap_find_h(lgeti(m, 0), k, h)
+    else if ile(cap, 0) then 0
+    else
+      let mask = isub(cap, 1) in
+      let i = band(h, mask) in
+      let koff = iadd(bshl(i, 1), 4) in
+      let ek = lgeti(m, koff) in
+      if ieq(ek, 0) then 0
+      else if ieq(ek, k) then iadd(koff, 1)
+      else if (ek == k) then iadd(koff, 1)
+      else fmap_probe_go(m, k, cap, mask, band(iadd(i, 1), mask), 1)
+
+let fmap_find(m, k) =
+  if ine(kind(k), 3) or not (fmap_ok(m)) then 0
+  else fmap_find_h(m, k, fmap_hash(k))
+
+let fmap_val(m, idx) =
+  let mm = if ieq(kind(m), 5) and ilt(lgeti(m, 2), 0) then fmap_resolve(m) else m in
+  lgeti(mm, idx)
+
+let fmap_get_probe_go(m, k, cap, mask, i, n) =
+  if igt(n, cap) then 0
+  else
+    let koff = iadd(bshl(i, 1), 4) in
+    let ek = lgeti(m, koff) in
+    if ieq(ek, 0) then 0
+    else if ieq(ek, k) then lgeti(m, iadd(koff, 1))
+    else if (ek == k) then lgeti(m, iadd(koff, 1))
+    else fmap_get_probe_go(m, k, cap, mask, band(iadd(i, 1), mask), iadd(n, 1))
+
+let fmap_get_raw_h(m, k, h) =
+  let cap = lgeti(m, 2) in
+  if ilt(cap, 0) then fmap_get_raw_h(lgeti(m, 0), k, h)
+  else if ile(cap, 0) then 0
+  else
+    let mask = isub(cap, 1) in
+    let i = band(h, mask) in
+    let koff = iadd(bshl(i, 1), 4) in
+    let ek = lgeti(m, koff) in
+    if ieq(ek, 0) then 0
+    else if ieq(ek, k) then lgeti(m, iadd(koff, 1))
+    else if (ek == k) then lgeti(m, iadd(koff, 1))
+    else fmap_get_probe_go(m, k, cap, mask, band(iadd(i, 1), mask), 1)
+
+let fmap_get_h(m, k, h) =
+  if ine(kind(k), 3) or ine(kind(m), 5) then 0
+  else fmap_get_raw_h(m, k, h)
+
+let fmap_get(m, k) =
+  if ine(kind(k), 3) or not (fmap_ok(m)) then 0
+  else fmap_get_raw_h(m, k, fmap_hash(k))
+
+let fmap_has(m, k) =
+  if ine(kind(k), 3) or not (fmap_ok(m)) then false
+  else ine(fmap_find_h(m, k, fmap_hash(k)), 0)
+
+/* Locate key: >0 empty key-slot, -1 at 1/2 load limit, <0 existing slot. */
+let fmap_locate_go(m, k, cap, mask, i, n) =
+  if igt(n, cap) then 0 - 1
+  else
+    let koff = iadd(bshl(i, 1), 4) in
+    let ek = lgeti(m, koff) in
+    if ieq(ek, 0) then
+      if ilt(bshl(lgeti(m, 1), 1), cap) then koff else 0 - 1
+    else if ieq(ek, k) or (ek == k) then 0 - koff
+    else fmap_locate_go(m, k, cap, mask, band(iadd(i, 1), mask), iadd(n, 1))
+
+let fmap_insert_fresh_go(m, k, v, cap, mask, i) =
+  let koff = iadd(bshl(i, 1), 4) in
+  if ieq(lgeti(m, koff), 0) then
+    let _ = lseti(m, koff, k) in
+    let _ = lseti(m, iadd(koff, 1), v) in
+    lseti(m, 1, iadd(lgeti(m, 1), 1))
+  else fmap_insert_fresh_go(m, k, v, cap, mask, band(iadd(i, 1), mask))
+
+let fmap_rehash_go(old, m, cap, i) =
+  if ige(i, cap) then 0
+  else
+    let koff = iadd(bshl(i, 1), 4) in
+    let kk = lgeti(old, koff) in
+    if ieq(kk, 0) then fmap_rehash_go(old, m, cap, iadd(i, 1))
+    else
+      let vv = lgeti(old, iadd(koff, 1)) in
+      let ncap = lgeti(m, 2) in
+      let nmask = isub(ncap, 1) in
+      let _ = fmap_insert_fresh_go(m, kk, vv, ncap, nmask,
+        band(fmap_hash(kk), nmask)) in
+      fmap_rehash_go(old, m, cap, iadd(i, 1))
+
+let fmap_grow(m, cap) =
+  let ncap = if ile(cap, 0) then 8 else bshl(cap, 1) in
+  let m2 = fmap_new_cap(ncap) in
+  let _ = lseti(m2, 0, lgeti(m, 0)) in
+  let _ = if igt(cap, 0) then fmap_rehash_go(m, m2, cap, 0) else 0 in
+  let _ = lseti(m, 0, m2) in
+  let _ = lseti(m, 2, 0 - 1) in
+  m2
+
+let fmap_put_ret_h(m, k, v, h) =
+  if ine(kind(k), 3) or ine(kind(m), 5) then m
+  else
+    let cap = lgeti(m, 2) in
+    if ilt(cap, 0) then fmap_put_ret_h(lgeti(m, 0), k, v, h)
+    else if ieq(cap, 0) then
+      let _ = fmap_proto_mutated(m) in
+      let m2 = fmap_grow(m, 0) in
+      let ncap = lgeti(m2, 2) in
+      let mask = isub(ncap, 1) in
+      let _ = fmap_insert_fresh_go(m2, k, v, ncap, mask, band(h, mask)) in
+      m2
+    else
+      let mask = isub(cap, 1) in
+      let i = band(h, mask) in
+      let koff = iadd(bshl(i, 1), 4) in
+      let ek = lgeti(m, koff) in
+      let cnt = lgeti(m, 1) in
+      if ieq(ek, k) or (ek == k) then
+        (let _ = lseti(m, iadd(koff, 1), v) in m)
+      else if ieq(ek, 0) and ilt(bshl(cnt, 1), cap) then
+        let _ = fmap_proto_mutated(m) in
+        let _ = lseti(m, koff, k) in
+        let _ = lseti(m, iadd(koff, 1), v) in
+        let _ = lseti(m, 1, iadd(cnt, 1)) in
+        m
+      else
+        let r = fmap_locate_go(m, k, cap, mask, i, 0) in
+        if igt(r, 0) then
+          let _ = fmap_proto_mutated(m) in
+          let _ = lseti(m, r, k) in
+          let _ = lseti(m, iadd(r, 1), v) in
+          let _ = lseti(m, 1, iadd(lgeti(m, 1), 1)) in
+          m
+        else if ieq(r, 0 - 1) then
+          let _ = fmap_proto_mutated(m) in
+          let m2 = fmap_grow(m, cap) in
+          let ncap = lgeti(m2, 2) in
+          let mask2 = isub(ncap, 1) in
+          let _ = fmap_insert_fresh_go(m2, k, v, ncap, mask2,
+            band(h, mask2)) in
+          m2
+        else
+          let koff2 = isub(0, r) in
+          let _ = lseti(m, iadd(koff2, 1), v) in
+          m
 
 let fmap_put_h(m, k, v, h) =
-  let cap = nth(m, 2) in
-  if cap > 0 and band(cap, cap - 1) == 0 and nth(m, 1) * 2 < cap then
-    let vec = nth(m, 0) in
-    let mask = cap - 1 in
-    let i = band(h, mask) in
-    let e = nth(vec, i) in
-    if e == 0 then
-      (let _ = list_set(vec, i, fmap_mk(k, v, h)) in
-       list_set(m, 1, nth(m, 1) + 1))
-    else if nth(e, 0) == k and nth(e, 2) == h then
-      (let _ = list_set(e, 1, v) in 0)
-    else fmap_put_h_slow(m, k, v, h)
-  else if cap == 0 then
-    /* First property of a fresh object map: allocate the 16-slot table and
-     * install the entry at its home slot in one step. */
-    let vec = list_new_cap(16) in
-    let i = band(h, 15) in
-    let _ = list_set(vec, i, fmap_mk(k, v, h)) in
-    let _ = list_set(m, 0, vec) in
-    let _ = list_set(m, 1, 1) in
-    list_set(m, 2, 16)
-  else fmap_put_h_slow(m, k, v, h)
+  let _ = fmap_put_ret_h(m, k, v, h) in 0
 
-let fmap_put(m, k, v) = if kind(k) != 3 then 0 else fmap_put_h(m, k, v, str_hash(k))
+let fmap_put_ret(m, k, v) =
+  if ine(kind(k), 3) or not (fmap_ok(m)) then m
+  else fmap_put_ret_h(m, k, v, fmap_hash(k))
+
+let fmap_put(m, k, v) =
+  if ine(kind(k), 3) or not (fmap_ok(m)) then 0
+  else (let _ = fmap_put_ret_h(m, k, v, fmap_hash(k)) in 0)

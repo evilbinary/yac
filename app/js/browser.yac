@@ -2134,28 +2134,63 @@ let _browser_img_cv(img) =
                (let r = fmap_get(nth(img, 1), "resource") in
                 if r != 0 and kind(r) == 2 and fmap_get(nth(r, 1), "$cvid") != 0 then r else 0))))))))
 
-let _browser_draw_image(cid, m, img, sx, sy, sw, sh, dx, dy, dw, dh) =
+/* Outline filter fallback (used when a GPU filter has no Canvas2D path).
+ * `fs` is [1, thickness, rgb, alphaByte, knockout] parsed from ctx.filter. */
+let _browser_draw_outline(cid, m, fs, dx, dy, dw, dh, sw) =
+  let b = _browser_bbox(m, dx, dy, dw, dh) in
+  if not (_browser_bbox_ok(b)) then 0
+  else
+    (let x0 = _browser_i(nth(b, 0)) in
+     (let y0 = _browser_i(nth(b, 1)) in
+      (let x1 = _browser_i(nth(b, 2)) in
+       (let y1 = _browser_i(nth(b, 3)) in
+        (let w = x1 - x0 in
+         (let h = y1 - y0 in
+          (let al = nth(fs, 3) in
+           if w <= 0 or h <= 0 or al <= 0 then 0
+           else
+             (let color = bor(bshl(al, 24), band(nth(fs, 2), 16777215)) in
+              (let swi = if sw > 0 then sw else 32 in
+               (let t0 = (nth(fs, 1) * w + swi - 1) / swi in
+                (let t1 = if t0 < 1 then 1 else t0 in
+                 (let half = (if w < h then w else h) / 2 in
+                  (let t = if t1 > half then (if half < 1 then 1 else half) else t1 in
+                   (let hh = h - t - t in
+                    (let ww = w - t - t in
+                     (let _ = yui_canvas_fill_rect(cid, x0, y0, w, t, color) in
+                      (let _ = yui_canvas_fill_rect(cid, x0, y1 - t, w, t, color) in
+                       (if ww > 0 and hh > 0 then
+                          (let _ = yui_canvas_fill_rect(cid, x0, y0 + t, t, hh, color) in
+                           yui_canvas_fill_rect(cid, x1 - t, y0 + t, t, hh, color))
+                        else 0))))))))))))))))))
+
+let _browser_draw_image(cid, m, img, sx, sy, sw, sh, dx, dy, dw, dh, fs) =
   let _ = _browser_trace4("drawImage", sx, sy, dx, dy) in
   let _ = _browser_tracec("drawImage", cid, sx, dy) in
   let _ = _browser_snap_draw(cid) in
+  let outl = fs != 0 and nth(fs, 0) == 1 in
   let cv = _browser_img_cv(img) in
   let sid = if cv == 0 then 0 else fmap_get(nth(cv, 1), "$cvid") in
-  if sid == 0 then 0
+  let ko = outl and nth(fs, 4) != 0 in
+  if sid == 0 then (if outl then _browser_draw_outline(cid, m, fs, dx, dy, dw, dh, sw) else 0)
+  else if ko then _browser_draw_outline(cid, m, fs, dx, dy, dw, dh, sw)
   else
-    (let b = _browser_bbox(m, dx, dy, dw, dh) in
-     (if not (_browser_bbox_ok(b)) then 0
-      else
-       (let x0 = _browser_i(nth(b, 0)) in
-        (let y0 = _browser_i(nth(b, 1)) in
-         (let x1 = _browser_i(nth(b, 2)) in
-          (let y1 = _browser_i(nth(b, 3)) in
-           yui_canvas_draw_canvas(cid, sid, _browser_i(sx), _browser_i(sy),
-             _browser_i(sw), _browser_i(sh), x0, y0, x1 - x0, y1 - y0)))))))
+    (let r =
+       (let b = _browser_bbox(m, dx, dy, dw, dh) in
+        (if not (_browser_bbox_ok(b)) then 0
+         else
+          (let x0 = _browser_i(nth(b, 0)) in
+           (let y0 = _browser_i(nth(b, 1)) in
+            (let x1 = _browser_i(nth(b, 2)) in
+             (let y1 = _browser_i(nth(b, 3)) in
+              yui_canvas_draw_canvas(cid, sid, _browser_i(sx), _browser_i(sy),
+                _browser_i(sw), _browser_i(sh), x0, y0, x1 - x0, y1 - y0))))))) in
+     (if outl then _browser_draw_outline(cid, m, fs, dx, dy, dw, dh, sw) else r))
 
 /* Arity normalisation lives outside _browser_ctx: the stub builder is one
  * long `let ... in` chain and a few extra nested lets push the parser over
  * its recursion limit. */
-let _browser_draw_image_args(cid, m, img, a1, a2, a3, a4, a5, a6, a7, a8) =
+let _browser_draw_image_args(cid, m, img, a1, a2, a3, a4, a5, a6, a7, a8, fs) =
   let cv = _browser_img_cv(img) in
   let iw = if cv == 0 then 0 else fmap_get(nth(cv, 1), "$cw") in
   let ih = if cv == 0 then 0 else fmap_get(nth(cv, 1), "$ch") in
@@ -2164,7 +2199,7 @@ let _browser_draw_image_args(cid, m, img, a1, a2, a3, a4, a5, a6, a7, a8) =
           else if a4 != _js_undefv then [a1, a2, a3, a4]
           else [a1, a2, iw, ih] in
   _browser_draw_image(cid, m, img, nth(src, 0), nth(src, 1),
-    nth(src, 2), nth(src, 3), nth(d, 0), nth(d, 1), nth(d, 2), nth(d, 3))
+    nth(src, 2), nth(src, 3), nth(d, 0), nth(d, 1), nth(d, 2), nth(d, 3), fs)
 
 let _browser_grad_obj(_) =
   let r = ["$o", fmap_new(0)] in
@@ -2332,9 +2367,9 @@ let _browser_imagedata(w, h) =
   let _ = fmap_put(nth(r, 1), "data", data) in
   r
 
-let _browser_ctx_misc(o, cid, mb) =
+let _browser_ctx_misc(o, cid, mb, fsb) =
   let _ = fmap_put(nth(o, 1), "drawImage", fun(img, a1, a2, a3, a4, a5, a6, a7, a8) ->
-    _browser_draw_image_args(cid, box_get(mb), img, a1, a2, a3, a4, a5, a6, a7, a8)) in
+    _browser_draw_image_args(cid, box_get(mb), img, a1, a2, a3, a4, a5, a6, a7, a8, box_get(fsb))) in
   let _ = fmap_put(nth(o, 1), "getImageData", fun(x, y, w, h) -> _browser_imagedata(w, h)) in
   let _ = fmap_put(nth(o, 1), "putImageData", fun(img, dx, dy) -> 0) in
   let _ = fmap_put(nth(o, 1), "createImageData", fun(w, h) -> _browser_imagedata(w, h)) in
@@ -2343,6 +2378,47 @@ let _browser_ctx_misc(o, cid, mb) =
   let _ = fmap_put(nth(o, 1), "createPattern", fun(a, b) ->
     (let _ = _browser_trace("createPattern", 0, 0) in 0)) in
   o
+
+/* Generic Canvas2D filter bridge. Pixi's CanvasFilterSystem skips any GPU
+ * filter that lacks getCanvasFilterString(), leaving e.g. OutlineFilter's
+ * container solid. The fallback turns public filter parameters into a small
+ * descriptor string our context parses; drawImage then rasterizes an outline
+ * (knockout) or normal blit plus outline. */
+let _browser_filter_isnum(x) = is_int(x) or kind(x) == 7
+let _browser_filter_css(f) =
+  let th = _js_get(f, "thickness") in
+  let col = _js_get(f, "color") in
+  let al = _js_get(f, "alpha") in
+  if _browser_filter_isnum(th) and _browser_filter_isnum(col) and _browser_filter_isnum(al) then
+    (let av =
+       if is_int(al) then (if al >= 1 then 255 else if al <= 0 then 0 else al * 255)
+       else if al >= 1.0 then 255
+       else if al <= 0.0 then 0
+       else _browser_i(al * 255.0) in
+     (let thv = _browser_i(th) in
+      (let colv = band(_browser_i(col), 16777215) in
+       (let k = if _js_truth(_js_get(f, "knockout")) then 1 else 0 in
+        str_cat("outline(", str_cat(int_to_str(thv),
+          str_cat(",", str_cat(int_to_str(colv),
+          str_cat(",", str_cat(int_to_str(av),
+          str_cat(",", str_cat(int_to_str(k), ")"))))))))))))
+  else 0
+
+let _browser_filter_parse(s) =
+  if kind(s) != 3 then 0
+  else
+    (let n = str_len(s) in
+     if n >= 8 and str_slice(s, 0, 8) == "outline(" then
+       (let i0 = _browser_skipnos(s, 8, n) in
+        (let t = _browser_digv(s, i0, n, 0) in
+         (let i1 = _browser_skipnos(s, _browser_afternum(s, i0, n), n) in
+          (let c = _browser_digv(s, i1, n, 0) in
+           (let i2 = _browser_skipnos(s, _browser_afternum(s, i1, n), n) in
+            (let a = _browser_digv(s, i2, n, 0) in
+             (let i3 = _browser_skipnos(s, _browser_afternum(s, i2, n), n) in
+              (let k = _browser_digv(s, i3, n, 0) in
+               [1, t, c, a, k]))))))))
+     else 0)
 
 let _browser_ctx(cv) =
   let o = ["$o", fmap_new(0)] in
@@ -2359,11 +2435,18 @@ let _browser_ctx(cv) =
   let _ = fmap_put(nth(o, 1), "$pb", pb) in
   let _ = fmap_put(nth(o, 1), "$pp", pp) in
   let _ = fmap_put(nth(o, 1), "$sb", sb) in
+  let fstr = box_new() in
+  let _ = box_set(fstr, "none") in
+  let fsb = box_new() in
+  let _ = box_set(fsb, 0) in
+  let _ = fmap_put(nth(o, 1), "filter", ["$acc",
+    fun(_) -> box_get(fstr),
+    fun(v) -> (let _ = box_set(fstr, v) in box_set(fsb, _browser_filter_parse(v)))]) in
   let o = _browser_ctx_base(o, cv, cid, mb) in
   let o = _browser_ctx_text(o, cid, mb, sb) in
   let o = _browser_ctx_xform(o, mb) in
   let o = _browser_ctx_path(o, cid, mb, pb, pp) in
-  _browser_ctx_misc(o, cid, mb)
+  _browser_ctx_misc(o, cid, mb, fsb)
 
 let _browser_ctx_kind(kind) =
   if kind == "2d" then "2d"
@@ -2989,6 +3072,30 @@ let _browser_run_load(_) =
 let _browser_obj(x) =
   x != 0 and x != _js_nullv and x != _js_undefv and kind(x) == 2
 
+let _browser_filter_hooked = box_new()
+let _ = box_set(_browser_filter_hooked, 0)
+let _browser_filter_patch_one(f) =
+  if kind(f) == 2 then
+    (let _ = _js_set(f, "getCanvasFilterString", fun(_) -> _browser_filter_css(f)) in 0)
+  else 0
+let _browser_filter_hook(_) =
+  if box_get(_browser_filter_hooked) != 0 then 0
+  else
+    (let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
+     (if not _browser_obj(app) then 0
+      else
+        (let r = fmap_get(nth(app, 1), "renderer") in
+         (let fsystem = if _browser_obj(r) then _js_get(r, "filter") else 0 in
+          (if not _browser_obj(fsystem) then 0
+           else
+             (let _ = box_set(_browser_filter_hooked, 1) in
+              (let _ = _js_set(fsystem, "_warnUnsupportedFilter",
+                        fun(f) -> _browser_filter_patch_one(f)) in 0)))))))
+let _browser_filter_hook_safe(_) =
+  let old = box_get(_js_excbox) in
+  let r = _browser_filter_hook(0) in
+  let _ = box_set(_js_excbox, old) in r
+
 /* Browser rAF normally fires at ~60Hz. Our host frame includes raster upload
  * and SDL presentation, so a slow frame would otherwise make frame-based game
  * logic (gravity adds 1/60 per rAF tick) run several times slower than real
@@ -3084,6 +3191,7 @@ let _browser_catchup(_) =
              (let _ = box_set(_browser_tick_cost_ms, per) in 0))))))
 
 let _browser_sync_pixi_body(_) =
+  let _ = _browser_filter_hook_safe(0) in
   let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
   let dbg = _browser_dbg_gl in
   let _ = if dbg then print(str_cat("SYNC app=", _js_typeof(app))) else 0 in
@@ -3128,6 +3236,7 @@ let _browser_sync_pixi(_) =
 let js_browser_sync_pixi(_) = _browser_sync_pixi(0)
 
 let _browser_present(_) =
+  let _ = _browser_filter_hook_safe(0) in
   /* Headless CI only needs the CPU canvas buffer for snapshots; uploading
    * every canvas to the SDL renderer each frame costs ~1s/frame and makes
    * 200-frame regression runs time out. */

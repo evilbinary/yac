@@ -2473,23 +2473,34 @@ let js_plain_args(args, ctx, st) =
 /* One list of every argument, spreading `...x` elements in order. */
 let js_pack_list(args, ctx, st) =
   let a = js_fresh(st, "av") in
-  let go(i, acc) =
-    if i >= len(args) then js_cat(["(let ", a, " = list_new() in ", acc, a, ")"])
-    else
-      let el = nth(args, i) in
-      if nth(el, 0) == "spread" then
-        let sv = js_fresh(st, "sv") in
-        let sw = js_fresh(st, "sw") in
-        let si = str_cat(sw, "i") in
-        let se = js_call_expr(nth(el, 1), ctx, st) in
-        let code =
-          js_cat(["(let ", sv, " = _js_iter(", se, ") in (let ", sw, "(", si, ") = (if ", si, " < len(", sv,
-            ") then (let _ = list_push(", a, ", nth(", sv, ", ", si, ")) in ", sw, "(", si,
-            " + 1)) else 0) in ", sw, "(0)))"]) in
-        go(i + 1, js_cat([acc, "let _ = ", code, " in "]))
+  let nargs = len(args) in
+  if nargs > 0 and nargs <= 32 and not (js_has_spread(args)) then
+    /* Fixed-size argument array: allocate it once at the exact length and
+     * fill slots inline (no list_push checks/growth allocations). */
+    let go(i) =
+      if i >= nargs then "0"
+      else js_cat(["(let _ = lseti(", a, ", ", int_to_str(i), ", ",
+        js_call_expr(nth(args, i), ctx, st), ") in ", go(i + 1), ")"]) in
+    js_cat(["(let ", a, " = list_new_cap(", int_to_str(nargs),
+      ") in (let _ = ", go(0), " in ", a, "))"])
+  else
+    let go(i, acc) =
+      if i >= len(args) then js_cat(["(let ", a, " = list_new() in ", acc, a, ")"])
       else
-        go(i + 1, js_cat([acc, "let _ = list_push(", a, ", ", js_call_expr(el, ctx, st), ") in "])) in
-  go(0, "")
+        let el = nth(args, i) in
+        if nth(el, 0) == "spread" then
+          let sv = js_fresh(st, "sv") in
+          let sw = js_fresh(st, "sw") in
+          let si = str_cat(sw, "i") in
+          let se = js_call_expr(nth(el, 1), ctx, st) in
+          let code =
+            js_cat(["(let ", sv, " = _js_iter(", se, ") in (let ", sw, "(", si, ") = (if ", si, " < len(", sv,
+              ") then (let _ = list_push(", a, ", nth(", sv, ", ", si, ")) in ", sw, "(", si,
+              " + 1)) else 0) in ", sw, "(0)))"]) in
+          go(i + 1, js_cat([acc, "let _ = ", code, " in "]))
+        else
+          go(i + 1, js_cat([acc, "let _ = list_push(", a, ", ", js_call_expr(el, ctx, st), ") in "])) in
+    go(0, "")
 
 /* Fast positional call helpers skip the temporary argument list for small
  * fixed-arity calls (the common case). Evaluation order is still callee then
@@ -3764,25 +3775,40 @@ let js_arr_segs(ys, a, ctx, st) =
 let js_emit_arr(e, ctx, st) =
   let a = js_fresh(st, "arr") in
   let elems = nth(e, 1) in
-  if len(elems) == 0 then js_cat(["(let ", a, " = list_new() in ", a, ")"])
+  let n = len(elems) in
+  if n == 0 then js_cat(["(let ", a, " = list_new() in ", a, ")"])
+  else if n <= 32 and not (js_has_spread(elems)) then
+    /* Plain fixed-size literal (holes included): one exact-size listbuf and
+     * inline slot stores; list_push would check/grow capacity per element. */
+    let fill(i) =
+      if i >= n then "0"
+      else
+        let el = nth(elems, i) in
+        let code = if nth(el, 0) == "hole" then "_js_hole" else js_ex(el, ctx, st) in
+        js_cat(["(let _ = lseti(", a, ", ", int_to_str(i), ", ", code, ") in ", fill(i + 1), ")"]) in
+    js_cat(["(let ", a, " = list_new_cap(", int_to_str(n), ") in (let _ = ",
+      fill(0), " in ", a, "))"])
   else js_cat(["(let ", a, " = list_new() in (let _ = ", js_arr_segs(elems, a, ctx, st), " in ", a, "))"])
 
 let js_obj_key(kn, ctx, st) =
   if nth(kn, 0) == "str" then js_cat(["\"", js_esc(js_lit_quote(kn)), "\""])
   else js_ex(kn, ctx, st)
 
-let js_obj_split(ps, ka, va, na) =
-  if js_empty(ps) then [list_rev(ka), list_rev(va), list_rev(na)]
+let js_obj_split(ps, ka, va, na, ha) =
+  if js_empty(ps) then [list_rev(ka), list_rev(va), list_rev(na), list_rev(ha)]
   else
     let p = nth(ps, 0) in
     let num = if len(p) > 2 then nth(p, 2) else 0 in
-    js_obj_split(tail(ps), cons(nth(p, 0), ka), cons(nth(p, 1), va), cons(num, na))
+    let hh = if len(p) > 3 then nth(p, 3) else 0 - 1 in
+    js_obj_split(tail(ps), cons(nth(p, 0), ka), cons(nth(p, 1), va),
+      cons(num, na), cons(hh, ha))
 
 let js_obj_plain(ps, o, st) =
-  let both = js_obj_split(ps, [], [], []) in
+  let both = js_obj_split(ps, [], [], [], []) in
   let keys = nth(both, 0) in
   let vals = nth(both, 1) in
   let nums = nth(both, 2) in
+  let hashes = nth(both, 3) in
   /* Only numeric LITERALS need the int-0 -> float-0 marker. Applying
    * `_js_fnum` to every property value turned `{ pending: null }` into a
    * float zero, so `null === pending` was false and React's update queue
@@ -3800,7 +3826,14 @@ let js_obj_plain(ps, o, st) =
   if n <= 32 then
     let go(i) =
       if i >= n then "0"
-      else js_cat(["(let _ = fmap_put(nth(", o, ", 1), ", nth(keys, i), ", ", nth(vals2, i), ") in ", go(i + 1), ")"]) in
+      else
+        let hh = nth(hashes, i) in
+        let put =
+          if hh >= 0 then
+            js_cat(["fmap_put_h(nth(", o, ", 1), ", nth(keys, i), ", ", nth(vals2, i), ", ", int_to_str(hh), ")"])
+          else
+            js_cat(["fmap_put(nth(", o, ", 1), ", nth(keys, i), ", ", nth(vals2, i), ")"]) in
+        js_cat(["(let _ = ", put, " in ", go(i + 1), ")"]) in
     go(0)
   else
     let ks = js_fresh(st, "ks") in
@@ -3841,7 +3874,11 @@ let js_obj_take(ys, ctx, st, acc) =
         ["funexpr", "", nth(v, 2), nth(v, 3), "method"]
       else v in
     let isnum = if kind(v2) == 2 and len(v2) > 0 and nth(v2, 0) == "num" then 1 else 0 in
-    js_obj_take(tail(ys), ctx, st, cons([js_obj_key(nth(p, 0), ctx, st), js_ex(v2, ctx, st), isnum], acc))
+    let kn = nth(p, 0) in
+    let kh = if kind(kn) == 2 and len(kn) > 0 and nth(kn, 0) == "str"
+      then str_hash(js_lit_quote(kn)) else 0 - 1 in
+    js_obj_take(tail(ys), ctx, st,
+      cons([js_obj_key(kn, ctx, st), js_ex(v2, ctx, st), isnum, kh], acc))
 
 let js_obj_segs(ys, o, ctx, st) =
   if js_empty(ys) then "0"
@@ -3853,13 +3890,94 @@ let js_obj_segs(ys, o, ctx, st) =
     let got = js_obj_take(ys, ctx, st, []) in
     js_cat(["(let _ = ", js_obj_plain(nth(got, 0), o, st), " in ", js_obj_segs(nth(got, 1), o, ctx, st), ")"])
 
+let js_obj_cap_for(n) =
+  if n <= 0 then 0
+  else
+    let rec(cap) =
+      if n * 2 <= cap then cap
+      else rec(cap * 2) in
+    rec(4)
+
+/* Compile-time table placement for a fully static plain object literal.
+ * The runtime map is populated with direct slot writes in source evaluation
+ * order, avoiding a hash/probe call for each literal property. */
+let js_obj_lit_value(v, ctx, st) =
+  let v2 =
+    if kind(v) == 2 and nth(v, 0) == "funexpr" and (len(v) < 5 or nth(v, 4) == "")
+        and (len(v) < 6 or nth(v, 5) != "arrow") then
+      ["funexpr", "", nth(v, 2), nth(v, 3), "method"]
+    else v in
+  let isnum = if kind(v2) == 2 and len(v2) > 0 and nth(v2, 0) == "num" then 1 else 0 in
+  let ve = js_ex(v2, ctx, st) in
+  if isnum != 0 then js_cat(["_js_fnum(", ve, ")"]) else ve
+
+let js_obj_lit_entries(pairs, ctx, st) =
+  let rec(ys, acc) =
+    if js_empty(ys) then list_rev(acc)
+    else
+      let p = nth(ys, 0) in
+      if kind(p) != 2 or len(p) < 2 or nth(p, 0) == "spread" then 0
+      else
+        let kn = nth(p, 0) in
+        let v = nth(p, 1) in
+        if kind(kn) != 2 or len(kn) == 0 or nth(kn, 0) != "str" then 0
+        else if kind(v) == 2 and len(v) > 0 and nth(v, 0) == "acc" then 0
+        else
+          let ke = js_obj_key(kn, ctx, st) in
+          let ve = js_obj_lit_value(v, ctx, st) in
+          let kstr = js_lit_quote(kn) in
+          rec(tail(ys), cons([ke, ve, str_hash(kstr), kstr], acc)) in
+  rec(pairs, [])
+
+let js_obj_place_go(tbl, kstr, cap, mask, i, n) =
+  if n >= cap then 0 - 1
+  else
+    let cur = nth(tbl, i) in
+    if cur == 0 then (let _ = list_set(tbl, i, kstr) in i)
+    else if cur == kstr then i
+    else js_obj_place_go(tbl, kstr, cap, mask, band(i + 1, mask), n + 1)
+
+let js_obj_placed_go(entries, tbl, cap, i, acc) =
+  if i >= len(entries) then list_rev(acc)
+  else
+    let e = nth(entries, i) in
+    let b = js_obj_place_go(tbl, nth(e, 3), cap, cap - 1, band(nth(e, 2), cap - 1), 0) in
+    let _ = if b < 0 then 0 else 0 in
+    js_obj_placed_go(entries, tbl, cap, i + 1,
+      cons([iadd(4, bshl(b, 1)), nth(e, 0), nth(e, 1)], acc))
+
+let js_obj_tbl_count(tbl, cap, i, acc) =
+  if i >= cap then acc
+  else js_obj_tbl_count(tbl, cap, i + 1, if nth(tbl, i) == 0 then acc else acc + 1)
+
+let js_obj_fill_emit(placed, o, i) =
+  if i >= len(placed) then "0"
+  else
+    let e = nth(placed, i) in
+    js_cat(["(let _ = lsetkv(nth(", o, ", 1), ", int_to_str(nth(e, 0)), ", ", nth(e, 1), ", ", nth(e, 2), ") in ", js_obj_fill_emit(placed, o, i + 1), ")"]) 
+
+let js_obj_lit_fill(entries, o, cap) =
+  let tbl = list_new_cap(cap) in
+  let placed = js_obj_placed_go(entries, tbl, cap, 0, []) in
+  let cnt = js_obj_tbl_count(tbl, cap, 0, 0) in
+  js_cat(["(let _ = lseti(nth(", o, ", 1), 1, ", int_to_str(cnt), ") in ", js_obj_fill_emit(placed, o, 0), ")"])
+
 let js_emit_obj(e, ctx, st) =
   let o = js_fresh(st, "obj") in
   let _ = box_set(st_fmap(st), 1) in
   let _ = box_set(st_obj(st), 1) in
   let pairs = nth(e, 1) in
-  if len(pairs) == 0 then js_cat(["(let ", o, " = _js_obj(0) in ", o, ")"])
-  else js_cat(["(let ", o, " = _js_obj(0) in (let _ = ", js_obj_segs(pairs, o, ctx, st), " in ", o, "))"])
+  let np = len(pairs) in
+  let cap = js_obj_cap_for(np) in
+  if np == 0 then js_cat(["(let ", o, " = _js_obj(0) in ", o, ")"])
+  else if np <= 32 then
+    let entries = js_obj_lit_entries(pairs, ctx, st) in
+    if entries != 0 then
+      js_cat(["(let ", o, " = _js_obj_cap(", int_to_str(cap), ") in (let _ = ", js_obj_lit_fill(entries, o, cap), " in ", o, "))"])
+    else
+      js_cat(["(let ", o, " = _js_obj_cap(", int_to_str(cap), ") in (let _ = ", js_obj_segs(pairs, o, ctx, st), " in ", o, "))"])
+  else
+    js_cat(["(let ", o, " = _js_obj_cap(", int_to_str(cap), ") in (let _ = ", js_obj_segs(pairs, o, ctx, st), " in ", o, "))"])
 
 /* Replace the outer chain's hole. A nested `?.` keeps its own hole. */
 let js_opt_fill(e, name) =
@@ -6163,8 +6281,8 @@ let _js_len(v) =
   else len(w)
 /* Calling a non-function is reported by the runtime guard (yac_not_fn), which
  * prints `error: not a function: <callee>`; this shim stays a passthrough. */\n" in
-    let h1 = if box_get(ufmap) == 1 or box_get(uobj) == 1 or has_browser then "import data.fmap { fmap_new, fmap_get, fmap_put }\n" else "" in
-    let hobj = "import lang.object { obj_new as _js_obj, obj_this as _js_this, obj_exc as _js_exc, obj_fnprops as _js_fnprops, obj_statics as _js_statics, obj_ctors as _js_ctors, obj_gone as _js_gone, obj_acc as _js_acc, obj_acc_put as _js_acc_put, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_keys as _js_keys, obj_del as _js_del, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_unknown, obj_statics_m as _js_statics_m, obj_static_set as _js_static_set, obj_static_acc as _js_static_acc, obj_static_get as _js_static_get, obj_ctor as _js_ctor, obj_reg as _js_reg, obj_find_proto as _js_find_proto, obj_ctor_fn as _js_ctor_fn, obj_fn_proto as _js_fn_proto, obj_fn_proto_set as _js_fn_proto_set, obj_omit as _js_omit, obj_static_bind as _js_static_bind }\n" in
+    let h1 = if box_get(ufmap) == 1 or box_get(uobj) == 1 or has_browser then "import data.fmap { fmap_new, fmap_get, fmap_put, fmap_put_h }\n" else "" in
+    let hobj = "import lang.object { obj_new as _js_obj, obj_new_cap as _js_obj_cap, obj_this as _js_this, obj_exc as _js_exc, obj_fnprops as _js_fnprops, obj_statics as _js_statics, obj_ctors as _js_ctors, obj_gone as _js_gone, obj_acc as _js_acc, obj_acc_put as _js_acc_put, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_keys as _js_keys, obj_del as _js_del, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_unknown, obj_statics_m as _js_statics_m, obj_static_set as _js_static_set, obj_static_acc as _js_static_acc, obj_static_get as _js_static_get, obj_ctor as _js_ctor, obj_reg as _js_reg, obj_find_proto as _js_find_proto, obj_ctor_fn as _js_ctor_fn, obj_fn_proto as _js_fn_proto, obj_fn_proto_set as _js_fn_proto_set, obj_omit as _js_omit, obj_static_bind as _js_static_bind }\n" in
     let h2 = if box_get(umath) == 1 then "import num.math { abs, min, max, pow, sqrt, pi, e, sin, cos, exp, log, log2, powf, sign, hypot }\n" else "" in
     let h6 = if box_get(ustrpkg) == 1 then "import text.str { split, starts_with, ends_with, join, trim, find, contains }\n" else "" in
     /* `Object` needs the core-constructor part of the header, and the header

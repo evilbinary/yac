@@ -36,8 +36,8 @@ let _ = assert_lacks("immutable var unboxed", "function f(){ var zz = 7; return 
 let _ = assert_has("hoisted fn keeps var box", "function f(){ var zz = 7; function g(){ return zz; } return g(); }", "box_set(_v_zz")
 
 /* Arrays -> list_new / list_push; objects -> data.fmap. */
-let _ = assert_has("array literal", "let a = [1, 2, 3];", "list_new")
-let _ = assert_has("object put", "let o = { a: 1 };", "fmap_put")
+let _ = assert_has("array literal", "let a = [1, 2, 3];", "list_new_cap")
+let _ = assert_has("object put", "let o = { a: 1 };", "lsetkv")
 let _ = assert_has("object import", "let o = { a: 1 };", "import data.fmap")
 let _ = assert_has("object string key", "let o = { a: 1 }; console.log(o[\"a\"]);", "fmap_get")
 
@@ -884,3 +884,4 @@ let _ = check("args_tostring_tag", "function f(){return Object.prototype.toStrin
 let _ = check("array_custom_props", "let a=[1,2,3]; a.foo=7; a[1]=5; console.log(a.length,a[0],a[1],a[2],a.foo,a.hasOwnProperty('foo'),a.hasOwnProperty('1')); let b=[1,2,3]; b[2]=9; console.log(b.length,b[0],b[2]);", "3 1 5 3 7 true true
 3 1 9")
 let _ = check("arith_integral_float", "let s=0; for(let i=0;i<10;i++) s+=i; console.log(s,5.5+0.5,7%3,-7%3);", "45 6 1 -1")
+let _ = check("object_fmap_grow", "let o={}; for(let i=0;i<20;i++) o[\"k\"+i]=i*3; let s=0; for(let i=0;i<20;i++) s+=o[\"k\"+i]; delete o.k5; console.log(s,Object.keys(o).length,o.k5,o.k19,o.hasOwnProperty(\"k7\"));", "570 19 undefined 57 true")

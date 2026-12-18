@@ -10,7 +10,7 @@ export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite
   js_install, js_re_test, js_re_exec, js_regex_exec, js_promise_new, js_promise_of, js_promise_then,
   js_promise_all, js_await, js_promise_proto, js_set_from, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_gopd, js_obj_assign, js_obj_assign_rest,
   js_obj_values, js_obj_assign2, js_keys_of, js_debug_set
-import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
+import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has, fmap_ok, fmap_resolve }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
 import lang.jsrt { _js_iter, _js_str, _js_int, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set, _js_is_array, _js_band, _js_bxor, _js_bshl, _js_bshr, _js_get, _js_set, _js_objproto }
 import lang.object { obj_this as _js_this, obj_proto_map as _js_obj_proto_map, obj_proto_set as _js_obj_proto_set }
@@ -128,21 +128,22 @@ let js_json_stringify(x) =
   let obj_go(m, i, cap, first) =
     if i >= cap then ""
     else
-      let e = nth(nth(m, 0), i) in
-      if e == 0 then obj_go(m, i + 1, cap, first)
+      let koff = iadd(bshl(i, 1), 4) in
+      let kk = lgeti(m, koff) in
+      if kk == 0 then obj_go(m, iadd(i, 1), cap, first)
+      else if kk == "__proto__" then obj_go(m, iadd(i, 1), cap, first)
       else
-        let kk = nth(e, 0) in
-        if kk == "__proto__" then obj_go(m, i + 1, cap, first)
-        else
-          let piece = str_cat(js_json_quote(kk), str_cat(":", js_json_stringify(nth(e, 1)))) in
-          if first == 1 then str_cat(piece, obj_go(m, i + 1, cap, 0))
-          else str_cat(",", str_cat(piece, obj_go(m, i + 1, cap, 0))) in
+        let piece = str_cat(js_json_quote(kk), str_cat(":", js_json_stringify(lgeti(m, iadd(koff, 1))))) in
+        if first == 1 then str_cat(piece, obj_go(m, iadd(i, 1), cap, 0))
+        else str_cat(",", str_cat(piece, obj_go(m, iadd(i, 1), cap, 0))) in
   let k = kind(x) in
   if k == 3 then js_json_quote(x)
   else if k == 0 then int_to_str(x)
   else if k == 7 then _js_str(x)
   else if js_json_is_obj(x) then
-    str_cat("{", str_cat(obj_go(nth(x, 1), 0, nth(nth(x, 1), 2), 1), "}"))
+    let m0 = nth(x, 1) in
+    let mm = if lgeti(m0, 2) < 0 then fmap_resolve(m0) else m0 in
+    str_cat("{", str_cat(obj_go(mm, 0, lgeti(mm, 2), 1), "}"))
   else if k == 2 or k == 5 then str_cat("[", str_cat(arr_go(x, 0, len(x)), "]"))
   else "null"
 
@@ -249,7 +250,7 @@ let jw_work(op, s, i, acc) =
     if j >= n then 0
     else if str_ref(s, j) == 125 then
       (let m = fmap_new(0) in
-       (let _ = list_set(m, 3, _js_objproto) in
+       (let _ = list_set(m, 0, _js_objproto) in
         (let _ = jw_putall(m, list_rev(acc)) in [["$o", m], j + 1])))
     else
       let kr = jw_str(s, j) in
@@ -268,7 +269,7 @@ let jw_work(op, s, i, acc) =
             else if str_ref(s, k) == 44 then jw_work(2, s, k + 1, cons(pair, acc))
             else if str_ref(s, k) == 125 then
               (let m = fmap_new(0) in
-               (let _ = list_set(m, 3, _js_objproto) in
+               (let _ = list_set(m, 0, _js_objproto) in
                 (let _ = jw_putall(m, list_rev(cons(pair, acc))) in [["$o", m], k + 1])))
             else 0
 
@@ -296,20 +297,21 @@ let js_obj_defprop(o, k, d) =
 let js_keys_of(o) =
   if kind(o) != 2 and kind(o) != 5 then list_new()
   else
-    let m = nth(o, 1) in
-    let vec = nth(m, 0) in
-    let cap = nth(m, 2) in
-    let r = list_new() in
+    let m0 = nth(o, 1) in
+    if not (fmap_ok(m0)) then list_new()
+    else
+      let m = if lgeti(m0, 2) < 0 then fmap_resolve(m0) else m0 in
+      let cap = lgeti(m, 2) in
+      let r = list_new() in
     let rec(i) =
       if i >= cap then r
       else
-        let e = nth(vec, i) in
+        let koff = iadd(bshl(i, 1), 4) in
+        let kk = lgeti(m, koff) in
         let _ =
-          if e == 0 then 0
-          else
-            let kk = nth(e, 0) in
-            if kk == "__proto__" then 0 else list_push(r, kk) in
-        rec(i + 1) in
+          if kk == 0 then 0
+          else if kk == "__proto__" then 0 else list_push(r, kk) in
+        rec(iadd(i, 1)) in
     rec(0)
 
 /* Object.assign(target, ...sources) — mutates + returns target. */
