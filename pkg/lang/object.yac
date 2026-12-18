@@ -1,16 +1,28 @@
 package lang.object
 
-import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has }
+import data.fmap { fmap_new, fmap_get, fmap_put, fmap_put_h, fmap_has, fmap_entry, fmap_entry_h, fmap_get_h }
 
 export obj_tag, obj_acc_tag, obj_proto_key, obj_unk_key,
   obj_this, obj_exc, obj_fnprops, obj_statics, obj_ctors,
   obj_gone, obj_rest_put, obj_rest_get, obj_new, obj_noop, obj_unknown, obj_acc,
-  obj_acc_get, obj_acc_set, obj_acc_put, obj_getp, obj_get, obj_setp, obj_set,
-  obj_del, obj_has, obj_keys, obj_proto, obj_proto_put, obj_statics_m, obj_static_set, obj_static_acc, obj_static_get, obj_ctor, obj_reg, obj_find_proto, obj_ctor_fn, obj_fn_proto, obj_fn_proto_set, obj_static_bind, obj_fnprops_put, obj_omit
+  obj_acc_get, obj_acc_set, obj_acc_put, obj_getp, obj_get_found, obj_get, obj_setp, obj_set,
+  obj_del, obj_has, obj_keys, obj_proto, obj_proto_put, obj_statics_m, obj_static_set, obj_static_acc, obj_static_get, obj_ctor, obj_reg, obj_find_proto, obj_ctor_fn, obj_fn_proto, obj_fn_proto_set, obj_static_bind, obj_fnprops_put, obj_omit,
+  obj_imap_new, obj_imap_get, obj_imap_put, obj_getp_h, obj_new_tag,
+  obj_ctor_lookup, obj_setp_h, obj_proto_map, obj_map_proto, obj_proto_set
 
 let obj_tag = "$o"
 let obj_acc_tag = "$acc"
 let obj_proto_key = "__proto__"
+let obj_proto_hash = str_hash(obj_proto_key)
+/* The prototype link lives in fmap slot 3 (fmap_new allocates four slots).
+ * Legacy tables that still contain an explicit "__proto__" entry fall back to
+ * the string map lookup, so pre-generated code keeps working. */
+let obj_map_proto(m) =
+  let p = nth(m, 3) in
+  if p != 0 then p else fmap_get_h(m, obj_proto_key, obj_proto_hash)
+let obj_proto_map(o) =
+  if kind(o) == 2 and nth(o, 0) == obj_tag then obj_map_proto(nth(o, 1)) else 0
+let obj_proto_set(o, p) = (let _ = list_set(nth(o, 1), 3, p) in p)
 let obj_unk_key = "$unk"
 /* JS object keys are strings: `o[0]` and `o["0"]` are the same property.
  * data.fmap is a string map, so normalise numeric keys at this boundary. */
@@ -24,12 +36,20 @@ let obj_id_key(v) =
   else if k == 6 then int_to_str(ptr_id(v))
   else if k == 3 then str_cat("s", v)
   else int_to_str(v)
+/* Integer identity key for the constructor/prototype table. Heap objects use
+ * their untagged pointer id directly: no int_to_str/str_cat allocation on
+ * every instanceof/new/prototype lookup. Non-heap values keep the old string
+ * keyed fallback map (rare). */
+let obj_int_id(v) =
+  let k = kind(v) in
+  if k == 2 or k == 5 or k == 6 then ptr_id(v) else 0
 
 let obj_this = box_new()
 let obj_exc = box_new()
 let obj_fnprops = box_new()
 let obj_statics = box_new()
 let obj_ctors = box_new()
+let obj_ctors_other = box_new()
 let obj_gone = box_new()
 let obj_rest_marks = box_new()
 let _ = box_set(obj_this, 0)
@@ -37,34 +57,135 @@ let _ = box_set(obj_exc, 0)
 let _ = box_set(obj_fnprops, 0)
 let _ = box_set(obj_statics, 0)
 let _ = box_set(obj_ctors, 0)
+let _ = box_set(obj_ctors_other, 0)
 let _ = box_set(obj_gone, 0)
 let _ = box_set(obj_rest_marks, 0)
+
+/* Integer-key open-addressing map used for pointer identity tables
+ * (function rest markers / function property maps). Avoids allocating an
+ * int_to_str key string on every JS call or function property read. */
+let obj_imap_new(cap0) =
+  let cap = if cap0 < 16 then 16 else cap0 in
+  let m = list_new_cap(3) in
+  let _ = list_set(m, 0, list_new_cap(cap)) in
+  let _ = list_set(m, 1, cap) in
+  let _ = list_set(m, 2, 0) in m
+
+let obj_imap_hash(k, mask) = band(k + bshr(k, 12), mask)
+
+let obj_imap_probe_go(vec, k, cap, mask, i, steps) =
+  if steps >= cap then 0
+  else
+    let e = nth(vec, i) in
+    if e == 0 then 0
+    else if nth(e, 0) == k then nth(e, 1)
+    else obj_imap_probe_go(vec, k, cap, mask, band(i + 1, mask), steps + 1)
+
+let obj_imap_get(m, k) =
+  if m == 0 then 0
+  else
+    let cap = nth(m, 1) in
+    if cap <= 0 then 0
+    else
+      let vec = nth(m, 0) in
+      let mask = cap - 1 in
+      let i = obj_imap_hash(k, mask) in
+      let e = nth(vec, i) in
+      if e == 0 then 0
+      else if nth(e, 0) == k then nth(e, 1)
+      else obj_imap_probe_go(vec, k, cap, mask, band(i + 1, mask), 1)
+
+let obj_imap_put_go(m, vec, k, v, mask, i, steps) =
+  if steps >= nth(m, 1) then 0
+  else
+    let e = nth(vec, i) in
+    if e == 0 then
+      (let _ = list_set(vec, i, [k, v]) in
+       list_set(m, 2, nth(m, 2) + 1))
+    else if nth(e, 0) == k then list_set(vec, i, [k, v])
+    else obj_imap_put_go(m, vec, k, v, mask, band(i + 1, mask), steps + 1)
+
+let obj_imap_put_raw(m, k, v) =
+  let cap = nth(m, 1) in
+  let mask = cap - 1 in
+  obj_imap_put_go(m, nth(m, 0), k, v, mask, obj_imap_hash(k, mask), 0)
+
+let obj_imap_rehash_go(old, oldcap, m, i) =
+  if i >= oldcap then 0
+  else
+    let e = nth(old, i) in
+    if e == 0 then obj_imap_rehash_go(old, oldcap, m, i + 1)
+    else
+      (let _ = obj_imap_put_raw(m, nth(e, 0), nth(e, 1)) in
+       obj_imap_rehash_go(old, oldcap, m, i + 1))
+
+let obj_imap_put(m, k, v) =
+  let cap = nth(m, 1) in
+  if cap <= 0 then
+    (let _ = list_set(m, 0, list_new_cap(16)) in
+     (let _ = list_set(m, 1, 16) in
+      (let _ = list_set(m, 2, 0) in obj_imap_put_raw(m, k, v))))
+  else if nth(m, 2) * 2 >= cap then
+    let old = nth(m, 0) in
+    let oldcap = cap in
+    let newcap = cap * 2 in
+    let _ = list_set(m, 0, list_new_cap(newcap)) in
+    let _ = list_set(m, 1, newcap) in
+    let _ = list_set(m, 2, 0) in
+    let _ = obj_imap_rehash_go(old, oldcap, m, 0) in
+    obj_imap_put_raw(m, k, v)
+  else obj_imap_put_raw(m, k, v)
 
 /* Mark a function whose last parameter is a rest list. `n` is nfixed+1;
  * 0 means a plain positional function. Used by dynamic call/apply so a
  * rest function receives its tail as one list instead of spread args.
  * Keyed by the closure's code pointer (fnptr@16): all closures of the same
- * function expression share the arity, so this stays a small fmap instead
+ * function expression share the arity, so this stays a small table instead
  * of growing one entry per closure instance. */
+/* Direct-mapped cache over the rest-marker table. Every JS call consults the
+ * marker; most code pointers are queried repeatedly, so avoid probing the
+ * shared imap (and its pointer hash) on the hot call path. */
+let obj_rest_cache_k = list_new_cap(512)
+let obj_rest_cache_v = list_new_cap(512)
+let obj_rest_cache_set(key, v) =
+  let slot = band(bshr(key, 4), 511) in
+  let _ = list_set(obj_rest_cache_v, slot, v) in
+  list_set(obj_rest_cache_k, slot, key)
 let obj_rest_get(fn) =
-  let m = box_get(obj_rest_marks) in
-  if m == 0 or kind(fn) != 6 then 0
-  else fmap_get(m, int_to_str(funptr(fn)))
+  if kind(fn) != 6 then 0
+  else
+    let key = funptr(fn) in
+    let slot = band(bshr(key, 4), 511) in
+    if nth(obj_rest_cache_k, slot) == key then nth(obj_rest_cache_v, slot)
+    else
+      let m = box_get(obj_rest_marks) in
+      let v = if m == 0 then 0 else obj_imap_get(m, key) in
+      let _ = list_set(obj_rest_cache_v, slot, v) in
+      (let _ = list_set(obj_rest_cache_k, slot, key) in v)
 let obj_rest_put(fn, n) =
   if kind(fn) != 6 then 0
   else
-    let key = int_to_str(funptr(fn)) in
-    let m0 = box_get(obj_rest_marks) in
-    let m =
-      if m0 == 0 then
-        (let x = fmap_new(0) in (let _ = box_set(obj_rest_marks, x) in x))
-      else m0 in
-    if fmap_has(m, key) then 0 else fmap_put(m, key, n)
+    let key = funptr(fn) in
+    let slot = band(bshr(key, 4), 511) in
+    if nth(obj_rest_cache_k, slot) == key and nth(obj_rest_cache_v, slot) != 0 then 0
+    else
+      let m0 = box_get(obj_rest_marks) in
+      let r =
+        if m0 == 0 then
+          let m = obj_imap_new(16) in
+          (let _ = box_set(obj_rest_marks, m) in obj_imap_put(m, key, n))
+        else if obj_imap_get(m0, key) != 0 then 0
+        else obj_imap_put(m0, key, n) in
+      let m = box_get(obj_rest_marks) in
+      let v = if m == 0 then n else obj_imap_get(m, key) in
+      let _ = obj_rest_cache_set(key, v) in
+      r
 
-let obj_new(proto) =
+let obj_new_tag(tag, proto) =
   let m = fmap_new(0) in
-  let _ = fmap_put(m, obj_proto_key, proto) in
-  [obj_tag, m]
+  let _ = if proto != 0 then list_set(m, 3, proto) else 0 in
+  [tag, m]
+let obj_new(proto) = obj_new_tag(obj_tag, proto)
 
 let obj_noop(...a) = 0
 
@@ -111,62 +232,93 @@ let obj_acc_put(m, k, isget, f) =
   let s = if isget then (if obj_acc(cur) then nth(cur, 2) else 0) else f in
   let _ = fmap_put(m, k, [obj_acc_tag, g, s]) in 0
 
+/* Top-level walks: property access is the hottest runtime path, and a local
+ * `rec` would allocate a closure/environment on every lookup. */
+let obj_found = box_new()
+let _ = box_set(obj_found, 0)
+let obj_get_found(_) = box_get(obj_found)
+
+let obj_getp_go(w, n, k, h, self, th) =
+  if w == 0 or n > 100 then (let _ = box_set(obj_found, 0) in 0)
+  else if kind(w) != 2 or (nth(w, 0) != obj_tag and nth(w, 0) != "$b") then
+    (let _ = box_set(obj_found, 0) in 0)
+  else
+    let m = nth(w, 1) in
+    if h == obj_proto_hash and k == obj_proto_key then
+      (let p = obj_map_proto(m) in
+       (let _ = box_set(obj_found, if p != 0 then 1 else 0) in p))
+    else
+      let e = fmap_entry_h(m, k, h) in
+      if e != 0 then
+        let v = nth(e, 1) in
+        if v == obj_gone then
+          let p = obj_map_proto(m) in
+          if p == 0 then (let _ = box_set(obj_found, 0) in 0)
+          else obj_getp_go(p, n + 1, k, h, self, th)
+        else if obj_acc(v) then
+          (let r = obj_acc_get(v, self, th) in (let _ = box_set(obj_found, 1) in r))
+        else (let _ = box_set(obj_found, 1) in v)
+      else
+        let p = obj_map_proto(m) in
+        if p == 0 then (let _ = box_set(obj_found, 0) in 0)
+        else obj_getp_go(p, n + 1, k, h, self, th)
+
 let obj_getp(o, self, k0, th) =
   let k = obj_key(k0) in
-  /* A cyclic `__proto__` chain would recurse forever; real JS rejects such
-   * cycles. Stop at a generous depth instead of exhausting the stack. */
-  let rec(w, n) =
-    if w == 0 or n > 100 then 0
-    else if kind(w) != 2 or len(w) == 0 or nth(w, 0) != obj_tag then 0
-    else
-      let m = nth(w, 1) in
-      let v = fmap_get(m, k) in
-      if fmap_has(m, k) then
-        if v == obj_gone then
-          let p = fmap_get(m, obj_proto_key) in
-          if p == 0 then 0 else rec(p, n + 1)
-        else if obj_acc(v) then obj_acc_get(v, self, th)
-        else v
-      else
-        let p = fmap_get(m, obj_proto_key) in
-        if p == 0 then 0 else rec(p, n + 1) in
-  rec(o, 0)
+  obj_getp_go(o, 0, k, str_hash(k), self, th)
+let obj_getp_h(o, self, k, h, th) = obj_getp_go(o, 0, k, h, self, th)
 
 let obj_get(o, k) = obj_getp(o, o, k, 0)
 
-let obj_setp(o, self, k0, x, th) =
-  let k = obj_key(k0) in
-  let rec(w, n) =
-    if w == 0 or n > 100 then x
+/* Property write with a precomputed key hash. A present own data property
+ * shadows prototype accessors and can be updated in place with the cached
+ * hash; missing/deleted keys still walk the prototype chain for setters. */
+let obj_setp_go_h(w, n, k, h, self, x, th) =
+  if w == 0 or n > 100 then x
+  else if h == obj_proto_hash and k == obj_proto_key then
+    (let _ = list_set(nth(self, 1), 3, x) in x)
+  else
+    let m = nth(w, 1) in
+    let e = fmap_entry_h(m, k, h) in
+    let cur = if e != 0 then nth(e, 1) else 0 in
+    if w == self and e != 0 and cur != obj_gone and not (obj_acc(cur)) then
+      (let _ = fmap_put_h(m, k, x, h) in x)
+    else if obj_acc(cur) then obj_acc_set(cur, self, x, th)
     else
-      let m = nth(w, 1) in
-      let cur = fmap_get(m, k) in
-      if obj_acc(cur) then obj_acc_set(cur, self, x, th)
-      else
-        let p = fmap_get(m, obj_proto_key) in
-        if p == 0 then
-          let _ = fmap_put(nth(self, 1), k, x) in x
-        else rec(p, n + 1) in
-  rec(o, 0)
+      let p = obj_map_proto(m) in
+      if p == 0 then
+        let _ = fmap_put_h(nth(self, 1), k, x, h) in x
+      else obj_setp_go_h(p, n + 1, k, h, self, x, th)
+
+let obj_setp_h(o, self, k0, h, x, th) =
+  obj_setp_go_h(o, 0, obj_key(k0), h, self, x, th)
+let obj_setp(o, self, k0, x, th) =
+  let k = obj_key(k0) in obj_setp_go_h(o, 0, k, str_hash(k), self, x, th)
 
 let obj_set(o, k, x) = obj_setp(o, o, k, x, 0)
 
 let obj_del(o, k0) = (let k = obj_key(k0) in (let _ = fmap_put(nth(o, 1), k, obj_gone) in true))
 
+let obj_has_go(w, n, k) =
+  if w == 0 or n > 100 then false
+  else
+    let m = nth(w, 1) in
+    if k == obj_proto_key and obj_map_proto(m) != 0 then true
+    else
+      let e = fmap_entry(m, k) in
+      if e != 0 then
+        let v = nth(e, 1) in
+        if v == obj_gone then
+          let p = obj_map_proto(m) in
+          if p == 0 then false else obj_has_go(p, n + 1, k)
+        else true
+      else
+        let p = obj_map_proto(m) in
+        if p == 0 then false else obj_has_go(p, n + 1, k)
+
 let obj_has(o, k0) =
   let k = obj_key(k0) in
-  if is_int(o) then false
-  else
-    let rec(w, n) =
-      if w == 0 or n > 100 then false
-      else
-      let m = nth(w, 1) in
-      let v = fmap_get(m, k) in
-      if fmap_has(m, k) then
-        (if v == obj_gone then (let p = fmap_get(m, obj_proto_key) in if p == 0 then false else rec(p, n + 1))
-         else true)
-      else (let p = fmap_get(m, obj_proto_key) in if p == 0 then false else rec(p, n + 1)) in
-    rec(o, 0)
+  if is_int(o) then false else obj_has_go(o, 0, k)
 
 let obj_keys_go(vec, cap, i, r, m) =
   if i >= cap then r
@@ -183,7 +335,7 @@ let obj_keys_go(vec, cap, i, r, m) =
 
 let obj_keys(o) =
   if is_int(o) then list_new()
-  else if kind(o) == 5 or (kind(o) == 2 and (len(o) == 0 or (nth(o, 0) != obj_tag and nth(o, 0) != obj_acc_tag))) then
+  else if kind(o) == 5 or (kind(o) == 2 and ((nth(o, 0) != obj_tag and nth(o, 0) != obj_acc_tag and nth(o, 0) != "$b"))) then
     (let r = list_new() in
      let rec(i) = if i >= len(o) then r else (let _ = list_push(r, int_to_str(i)) in rec(i + 1)) in
      rec(0))
@@ -218,13 +370,13 @@ let _ = box_set(obj_static_binds, 0)
 let obj_fnprops_put(fn, k, v) =
   let m0 = box_get(obj_fnprops) in
   let m =
-    if m0 == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_fnprops, x) in x))
+    if m0 == 0 then (let x = obj_imap_new(16) in (let _ = box_set(obj_fnprops, x) in x))
     else m0 in
-  let key = if kind(fn) == 6 then int_to_str(funptr(fn)) else obj_id_key(fn) in
-  let p = fmap_get(m, key) in
+  let key = if kind(fn) == 6 then funptr(fn) else ptr_id(fn) in
+  let p = obj_imap_get(m, key) in
   let p2 =
     if p != 0 then p
-    else (let x = fmap_new(0) in (let _ = fmap_put(m, key, x) in x)) in
+    else (let x = fmap_new(0) in (let _ = obj_imap_put(m, key, x) in x)) in
   fmap_put(p2, k, v)
 let obj_static_bind(nm, fn) =
   let m = box_get(obj_static_binds) in
@@ -283,41 +435,66 @@ let obj_ctor(fn, proto) =
   let _ = fmap_put(nth(o, 1), "$ctor", fn) in
   let _ = fmap_put(nth(o, 1), "prototype", proto) in
   o
-let obj_reg(fn, proto) =
+let obj_ctor_map() =
   let m = box_get(obj_ctors) in
-  let m2 =
-    if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_ctors, x) in x))
-    else m in
+  if m == 0 then (let x = obj_imap_new(16) in (let _ = box_set(obj_ctors, x) in x))
+  else m
+let obj_ctor_other_map() =
+  let m = box_get(obj_ctors_other) in
+  if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_ctors_other, x) in x))
+  else m
+/* Direct-mapped cache for constructor -> prototype lookup. `new` and
+ * `instanceof` hit this on every construction/type check; the table itself is
+ * keyed by pointer identity and would otherwise probe the shared imap. */
+let obj_ctor_ck = list_new_cap(128)
+let obj_ctor_cv = list_new_cap(128)
+let obj_ctor_lookup(v) =
+  let k0 = kind(v) in
+  let k = if k0 == 2 or k0 == 5 or k0 == 6 then ptr_id(v) else 0 in
+  if k != 0 then
+    let slot = band(bshr(k, 4), 127) in
+    if nth(obj_ctor_ck, slot) == k then nth(obj_ctor_cv, slot)
+    else
+      let m = box_get(obj_ctors) in
+      let r = if m == 0 then 0 else obj_imap_get(m, k) in
+      let _ = list_set(obj_ctor_cv, slot, r) in
+      (let _ = list_set(obj_ctor_ck, slot, k) in r)
+  else
+    (let m = box_get(obj_ctors_other) in if m == 0 then 0 else fmap_get(m, obj_id_key(v)))
+let obj_ctor_put(v, p) =
+  let k0 = kind(v) in
+  let k = if k0 == 2 or k0 == 5 or k0 == 6 then ptr_id(v) else 0 in
+  if k != 0 then
+    let m = obj_ctor_map() in
+    let _ = obj_imap_put(m, k, p) in
+    let slot = band(bshr(k, 4), 127) in
+    let _ = list_set(obj_ctor_cv, slot, p) in
+    (let _ = list_set(obj_ctor_ck, slot, k) in 0)
+  else
+    let m = obj_ctor_other_map() in
+    fmap_put(m, obj_id_key(v), p)
+let obj_reg(fn, proto) =
   /* JS: `Ctor.prototype.constructor === Ctor`. Host libraries read
    * `instance.constructor.defaultOptions` (Pixi systems do), so the link
    * must exist on the prototype object. */
   let _ =
-    if kind(proto) == 2 and len(proto) > 0 and nth(proto, 0) == obj_tag then
+    if kind(proto) == 2 and nth(proto, 0) == obj_tag then
       fmap_put(nth(proto, 1), "constructor", fn)
     else 0 in
-  let _ = fmap_put(m2, obj_id_key(fn), proto) in 0
-let obj_find_proto(xs, c, i) =
-  if xs == 0 then 0 else fmap_get(xs, obj_id_key(c))
+  let _ = obj_ctor_put(fn, proto) in 0
+/* Lookup by value identity; kept for generated-code imports. */
+let obj_find_proto(xs, c, i) = obj_ctor_lookup(c)
 let obj_ctor_fn(c) =
   if is_int(c) then c
   else if kind(c) != 2 then c
   else if nth(c, 0) != obj_tag then c
   else fmap_get(nth(c, 1), "$ctor")
 let obj_fn_proto(v) =
-  let m = box_get(obj_ctors) in
-  let m2 =
-    if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_ctors, x) in x))
-    else m in
-  let key = obj_id_key(v) in
-  let p = fmap_get(m2, key) in
+  let p = obj_ctor_lookup(v) in
   if p != 0 then p
-  else (let x = obj_new(0) in (let _ = fmap_put(m2, key, x) in x))
+  else (let x = obj_new(0) in (let _ = obj_ctor_put(v, x) in x))
 let obj_fn_proto_set(v, p) =
-  let m = box_get(obj_ctors) in
-  let m2 =
-    if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_ctors, x) in x))
-    else m in
-  let _ = fmap_put(m2, obj_id_key(v), p) in p
+  let _ = obj_ctor_put(v, p) in p
 let obj_omit(o, keys) =
   if is_int(o) then obj_new(0)
   else

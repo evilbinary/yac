@@ -24,9 +24,16 @@ let has(s, sub) =
 let assert_has(name, js, sub) =
   if has(js_to_yac(js), sub) then 0 else fail(name)
 
+let assert_lacks(name, js, sub) =
+  if has(js_to_yac(js), sub) then fail(name) else 0
+
 /* Mutable variable -> box; early return -> per-call flag boxes. */
 let _ = assert_has("mutable var -> box", "let x = 1; x = x + 1;", "box_new")
 let _ = assert_has("early return -> flag", "function f(n){ if (n <= 0) { return 0; } return n; }", "_retf")
+/* A single-assignment top-level local var is an immutable let, not a box. */
+let _ = assert_lacks("immutable var unboxed", "function f(){ var zz = 7; return zz; }", "box_set(_v_zz")
+/* A hoisted function declaration can read the var: keep the box. */
+let _ = assert_has("hoisted fn keeps var box", "function f(){ var zz = 7; function g(){ return zz; } return g(); }", "box_set(_v_zz")
 
 /* Arrays -> list_new / list_push; objects -> data.fmap. */
 let _ = assert_has("array literal", "let a = [1, 2, 3];", "list_new")
@@ -50,7 +57,7 @@ let _ = assert_has("Math.PI", "console.log(Math.PI);", "import num.math")
 
 /* break / continue / do-while / switch use the status-box loop driver. */
 let _ = assert_has("break", "while (true) { break; }", "_sc")
-let _ = assert_has("do-while", "do { } while (false);", "_sc")
+let _ = assert_has("do-while", "do { break; } while (false);", "_sc")
 let _ = assert_has("switch", "switch (1) { case 1: break; }", "_sc")
 
 /* Malformed input is reported. */
@@ -156,7 +163,7 @@ let _ = check("label_continue", "let s=0; outer: for(let i=0;i<3;i++){ for(let j
 let _ = check("label_switch", "let r=0; a: switch(1){ case 1: r=1; break a; case 2: r=2; } console.log(r);", "1")
 let _ = check("label_block_value", "function A(a,b,c,d){this.ia=c} function Vi(a,b){ if(b instanceof A)a:{var c=a.length;b=b.ia;for(var d=0;;){if(c<=d){a=-1;break a}if(a[d]instanceof A&&b===a[d].ia){a=d;break a}d+=2}a=void 0} return a; } console.log(Vi([],new A(null,'hierarchy','hierarchy',1)));", "-1")
 let _ = check("numkey", "var o={}; o[0]=42; console.log(o[0], o['0']);", "42 42")
-let _ = check("proto_cycle", "var o={}; o.__proto__=o; console.log(o.x);", "0")
+let _ = check("proto_cycle", "var o={}; o.__proto__=o; console.log(o.x);", "undefined")
 let _ = check("retloop", "function f(){ let i=0; while(true){ i=i+1; if(i===4){ return i*10; } } } console.log(f());", "40")
 let _ = check("ifchain", "let x=3; if(x==1){ console.log('a'); } else if(x==3){ console.log('b'); } else { console.log('c'); }", "b")
 
@@ -823,3 +830,57 @@ let _ = check("typeof_reassigned", "function t(){ function La(){}; var La=0; con
  * on the host fiber and skipping the initial mount. */
 let _ = check("compound_assign_shadowed_fn", "function e(){return 1;} function f(e){e.flags&=-3;return e.flags;} function g(e){e.n|=1;return e.n;} var o={flags:134217730}; console.log(f(o)); var p={n:2}; console.log(g(p));", "134217728
 3")
+/* Regression: list storage inlines up to 6 elements in the listbuf body and
+ * grows to an external vector after that. Pushing past the inline capacity
+ * must preserve earlier elements and keep indexing/slicing working. */
+let _ = check("truthiness_ropes", "let x=1; console.log(x===1?'y':'n'); if (x===1) console.log('eq'); if (!0) console.log('not'); if (0) console.log('bad'); else console.log('zero'); console.log(Boolean(''), Boolean('a'), Boolean([]), Boolean(0), Boolean(NaN));", "y
+eq
+not
+zero
+false true true false false")
+let _ = check("function_call_fast", "function f(a,b){ return this.x + a + b; } console.log(f.call({x:1},2,3)); console.log(f.apply({x:4},[5,6])); function g(){ return arguments.length + ':' + arguments[0] + ':' + arguments[2]; } console.log(g.call(null, 7, 8, 9)); function r(...xs){ return xs.join('-'); } console.log(r.call(null,1,2,3)); function z(a,b){ return a*10+b; } console.log(z.call(null,0,0));", "6
+15
+3:7:9
+1-2-3
+0")
+let _ = check("array_grow_inline", "let a=[]; for(let i=0;i<20;i++){ a.push(i); } console.log(a.length); console.log(a[0],a[5],a[6],a[19]); console.log(a.slice(5,8).join(','));", "20
+0 5 6 19
+5,6,7")
+/* Regression: arr.length growth/shrink across inline and external storage. */
+let _ = check("array_grow_length", "let a=[1,2,3]; a.length=5; console.log(a.length, a[3], a.join(',')); a.length=9; console.log(a.length, a[8]); a.length=2; console.log(a.length, a.join(','));", "5 undefined 1,2,3,,
+9 undefined
+2 1,2")
+/* Regression: ftoi truncates toward zero (including negative fractions). */
+let _ = check("ftoi_trunc_neg", "console.log(3.9 | 0, (0 - 3.9) | 0, 0.9 | 0); let a=[10,20,30]; console.log(a[1.9], a[2.2]);", "3 -3 0
+20 30")
+let _ = check("own_proto_collision", "let proto={k10:77}; let o=Object.create(proto); o.k5=55; o.k10=99; console.log(o.k10, o.k5);", "99 55")
+let _ = check("for_let_closure_mut", "let fns=[]; for (let i=0;i<30;i++){ fns.push(function(){return i;}); i+=10; } console.log(fns.length + ':' + fns[0]() + ',' + fns[1]() + ',' + fns[2]());", "3:10,21,32")
+let _ = check("for_let_closure_skip", "let fns=[]; for (let i=0;i<3;i++){ if(i==1) continue; fns.push(function(){return i;}); } console.log(fns.length + ':' + fns[0]() + ',' + fns[1]());", "2:0,2")
+let _ = check("forin_closure_vals", "let fns=[]; for (let k in {a:1,b:2}) { fns.push(function(){return k;}); } console.log(fns[0]() + ',' + fns[1]());", "a,b")
+let _ = check("for_var_in_after", "for (var k in {a:1}) {} console.log(k);", "a")
+let _ = check("fn_length_side_table", "function f(a,b){} let g=function(x){} let h=(y,z)=>y+z; let r=function(...a){}; console.log(f.length,g.length,h.length,(function(){}).length,r.length); console.log(typeof (function(){}).length);", "2 1 2 0 0
+number")
+let _ = check("arrow_no_this", "let a=(x)=>x*2; console.log([1,2].map(a).join(',')); let f=(x=3)=>x+1; console.log(f());", "2,4
+4")
+let _ = check("arrow_lexical_this", "let o={v:7, f:function(){ return (()=>this.v)(); }, d:function(){ return ((x=this.v)=>x)(); }}; console.log(o.f(), o.d());", "7 7")
+let _ = check("arrow_nested_normal_this", "let o={v:3, f:function(){ let h=()=>function(){return this.v;}.call({v:9}); return h(); }}; console.log(o.f());", "9")
+let _ = check("arrow_nested_arrow_this", "let o={v:4, f:function(){ let a=()=>{ let b=()=>this.v; return b(); }; return a(); }}; console.log(o.f());", "4")
+let _ = check("arrow_rest_wide", "let fr=(a,...xs)=>a+xs.length; console.log(fr(1,2,3)); let fw=(a,b,c,d,e,f,g)=>a+b+c+d+e+f+g; console.log(fw(1,2,3,4,5,6,7));", "3
+28")
+let _ = check("rest_call_fast", "function r(...xs){ return xs.length + ':' + xs.join('-'); } console.log(r(1,2,3)); console.log(r()); function q(a,...xs){ return a + ':' + xs.join('-'); } console.log(q(1,2,3)); console.log(q(1)); console.log(q()); function g(a,b){ return arguments.length + ':' + arguments[0] + ':' + arguments[2]; } console.log(g(7,8,9));", "3:1-2-3
+0:
+1:2-3
+1:
+undefined:
+3:7:9")
+let _ = check("construct_fast", "function C(x,y){ this.x=x; this.y=y; } let c=new C(3,4); console.log(c.x,c.y,c instanceof C); function D(){this.v=9;return {v:11};} console.log(new D().v); function M(Ctor,a,b){ return new Ctor(a,b); } console.log(M(C,5,6).x);", "3 4 true
+11
+5")
+let _ = check("bind_apply_cache", "function f(a,b){ return this.x+a+b; } let b=f.bind({x:1},2); console.log(b(3)); console.log(f.apply({x:4},[5,6])); console.log(f.call({x:7},8,9));", "6
+15
+24")
+let _ = check("args_tostring_tag", "function f(){return Object.prototype.toString.call(arguments)+':'+arguments.length+':'+arguments[0];} console.log(f(1,2)); function g(){arguments.foo=3;return Object.prototype.toString.call(arguments)+':'+arguments.foo+':'+arguments[1];} console.log(g(4,5));", "[object Arguments]:2:1
+[object Arguments]:3:5")
+let _ = check("array_custom_props", "let a=[1,2,3]; a.foo=7; a[1]=5; console.log(a.length,a[0],a[1],a[2],a.foo,a.hasOwnProperty('foo'),a.hasOwnProperty('1')); let b=[1,2,3]; b[2]=9; console.log(b.length,b[0],b[2]);", "3 1 5 3 7 true true
+3 1 9")
+let _ = check("arith_integral_float", "let s=0; for(let i=0;i<10;i++) s+=i; console.log(s,5.5+0.5,7%3,-7%3);", "45 6 1 -1")

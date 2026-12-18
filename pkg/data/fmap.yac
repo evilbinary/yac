@@ -1,7 +1,7 @@
 /* fmap.yac — open-addressing string map. Mutates in place. */
 
 package data.fmap
-export fmap_new, fmap_init_n, fmap_get, fmap_put, fmap_has
+export fmap_new, fmap_init_n, fmap_get, fmap_put, fmap_put_h, fmap_has, fmap_entry, fmap_entry_h, fmap_get_h
 
 let fmap_fill(b, i, cap) =
   if i >= cap then b
@@ -24,12 +24,7 @@ let fmap_fill(b, i, cap) =
     let _ = list_push(b, 0) in
     fmap_fill(b, i + 16, cap)
 
-let fmap_new(_) =
-  let m = list_new() in
-  let _ = list_push(m, list_new()) in
-  let _ = list_push(m, 0) in
-  let _ = list_push(m, 0) in
-  m
+let fmap_new(_) = list_new_cap(4)
 
 let fmap_cap_ok(cap) =
   if is_int(cap) then
@@ -38,14 +33,12 @@ let fmap_cap_ok(cap) =
     else band(cap, cap - 1) == 0
   else false
 
-let fmap_probe(vec, k, h, i, mask) =
-  /* Bound the probe walk. A full table with a missing key would otherwise
-   * recurse once per slot; with a 1M-slot table that overflows the machine
-   * stack. Normal open-addressing probes are short, and a capped miss is
-   * still a miss. */
-  let rec(i, n) =
-    if n <= 0 then 0 - 1
-    else
+/* Keep the probe walk as a top-level tail-recursive function. A local `rec`
+ * allocates a closure/environment on every lookup, and property access on
+ * every JS object goes through fmap_get/fmap_has. */
+let fmap_probe_go(vec, k, h, i, mask, n) =
+  if n <= 0 then 0 - 1
+  else
     let e = nth(vec, i) in
     if e == 0 then i
     else
@@ -57,18 +50,45 @@ let fmap_probe(vec, k, h, i, mask) =
       else
         let i2 = band(i + 1, mask) in
         if i2 == band(h, mask) then 0 - 1
-        else rec(i2, n - 1) in
-  rec(i, 65536)
+        else fmap_probe_go(vec, k, h, i2, mask, n - 1)
+/* Bound the probe walk: a full table with a missing key would otherwise
+ * recurse once per slot; capped misses are still misses. */
+let fmap_probe(vec, k, h, i, mask) =
+  fmap_probe_go(vec, k, h, i, mask, 65536)
+
+/* Single-probe lookup returning the stored entry [key value hash] or 0.
+ * Callers that need presence and value (objects store 0 and undefined) use
+ * this instead of fmap_get followed by fmap_has (two hashes and probes).
+ * The home-slot fast path avoids the recursive probe call for the common
+ * non-colliding property lookup. */
+let fmap_entry_h(m, k, h) =
+  if kind(k) != 3 then 0
+  else
+    let cap = nth(m, 2) in
+    if cap > 0 and band(cap, cap - 1) == 0 then
+      let vec = nth(m, 0) in
+      let mask = cap - 1 in
+      let i = band(h, mask) in
+      let e = nth(vec, i) in
+      if e == 0 then 0
+      else if nth(e, 0) == k and nth(e, 2) == h then e
+      else
+        let p = fmap_probe(vec, k, h, i, mask) in
+        if p < 0 then 0
+        else
+          let e2 = nth(vec, p) in
+          if e2 == 0 then 0 else e2
+    else 0
+
+let fmap_entry(m, k) =
+  if kind(k) != 3 then 0
+  else
+    let cap = nth(m, 2) in
+    if cap == 0 then 0 else fmap_entry_h(m, k, str_hash(k))
 
 let fmap_get_h(m, k, h) =
-  let cap = nth(m, 2) in
-  if fmap_cap_ok(cap) then
-    let p = fmap_probe(nth(m, 0), k, h, band(h, cap - 1), cap - 1) in
-    if p < 0 then 0
-    else
-      let e = nth(nth(m, 0), p) in
-      if e == 0 then 0 else nth(e, 1)
-  else 0
+  let e = fmap_entry_h(m, k, h) in
+  if e == 0 then 0 else nth(e, 1)
 
 let fmap_get(m, k) =
   /* data.fmap is a string map (object property tables). A non-string key
@@ -95,12 +115,21 @@ let fmap_has(m, k) =
       else (let ek = nth(e, 0) in if kind(ek) == 3 then ek == k else false)
   else false
 
+let fmap_mk(k, v, h) =
+  let e = list_new_cap(3) in
+  let _ = list_set(e, 0, k) in
+  let _ = list_set(e, 1, v) in
+  let _ = list_set(e, 2, h) in e
+
 let fmap_put_at(m, k, v, h, i) =
   let vec = nth(m, 0) in
-  if nth(vec, i) == 0 then
-    let _ = list_set(vec, i, [k, v, h]) in
+  let e = nth(vec, i) in
+  if e == 0 then
+    let _ = list_set(vec, i, fmap_mk(k, v, h)) in
     list_set(m, 1, nth(m, 1) + 1)
-  else list_set(vec, i, [k, v, h])
+  else if nth(e, 0) == k and nth(e, 2) == h then
+    (let _ = list_set(e, 1, v) in 0)
+  else list_set(vec, i, fmap_mk(k, v, h))
 
 let fmap_install_hash(m, k, v, h) =
   let vec = nth(m, 0) in
@@ -119,12 +148,13 @@ let fmap_rehash(oldv, m, i, oldc) =
       fmap_rehash(oldv, m, i + 1, oldc)
 
 let fmap_grow_prep(m, oldc) =
-  let _ = list_set(m, 0, fmap_fill(list_new(), 0, oldc * 2)) in
+  let _ = list_set(m, 0, list_new_cap(oldc * 2)) in
   let _ = list_set(m, 1, 0) in
   list_set(m, 2, oldc * 2)
 
 let fmap_init_n(m, cap) =
-  let _ = list_set(m, 0, fmap_fill(list_new(), 0, cap)) in
+  let _ = list_set(m, 0, list_new_cap(cap)) in
+  let _ = list_set(m, 1, 0) in
   list_set(m, 2, cap)
 
 let fmap_grow(m) =
@@ -136,10 +166,37 @@ let fmap_maybe_grow(m) =
   let cap = nth(m, 2) in
   if fmap_cap_ok(cap) then
     if nth(m, 1) * 2 >= cap then fmap_grow(m) else 0
-  else fmap_init_n(m, 64)
+  /* JS objects and maps are created constantly by application/render code.
+   * 64 slots for every fresh `{}` wasted memory and fill time; start at the
+   * smallest fmap_fill chunk and grow on demand. */
+  else fmap_init_n(m, 16)
 
-let fmap_put_h(m, k, v, h) =
+let fmap_put_h_slow(m, k, v, h) =
   let _ = fmap_maybe_grow(m) in
   fmap_install_hash(m, k, v, h)
+
+let fmap_put_h(m, k, v, h) =
+  let cap = nth(m, 2) in
+  if cap > 0 and band(cap, cap - 1) == 0 and nth(m, 1) * 2 < cap then
+    let vec = nth(m, 0) in
+    let mask = cap - 1 in
+    let i = band(h, mask) in
+    let e = nth(vec, i) in
+    if e == 0 then
+      (let _ = list_set(vec, i, fmap_mk(k, v, h)) in
+       list_set(m, 1, nth(m, 1) + 1))
+    else if nth(e, 0) == k and nth(e, 2) == h then
+      (let _ = list_set(e, 1, v) in 0)
+    else fmap_put_h_slow(m, k, v, h)
+  else if cap == 0 then
+    /* First property of a fresh object map: allocate the 16-slot table and
+     * install the entry at its home slot in one step. */
+    let vec = list_new_cap(16) in
+    let i = band(h, 15) in
+    let _ = list_set(vec, i, fmap_mk(k, v, h)) in
+    let _ = list_set(m, 0, vec) in
+    let _ = list_set(m, 1, 1) in
+    list_set(m, 2, 16)
+  else fmap_put_h_slow(m, k, v, h)
 
 let fmap_put(m, k, v) = if kind(k) != 3 then 0 else fmap_put_h(m, k, v, str_hash(k))

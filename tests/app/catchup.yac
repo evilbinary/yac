@@ -1,0 +1,22 @@
+/* Catch-up frame budget regression: frame-based game logic advances once per
+ * 60Hz ticker call. When the host frame is slow, extra ticker calls must be
+ * bounded by elapsed time and a work budget, and disabled when a single tick
+ * is already too slow (otherwise catch-up would hang the frame loop). */
+import js.browser { js_browser_catchup_ticks, js_browser_catchup_plan }
+
+let a = js_browser_catchup_ticks(500, 10, 60, 120, 40)
+let b = js_browser_catchup_ticks(500, 200, 60, 120, 40)
+let c = js_browser_catchup_ticks(10, 5, 60, 120, 40)
+let d = js_browser_catchup_ticks(5000, 5, 60, 120, 40)
+let e = js_browser_catchup_ticks(500, 0, 60, 120, 40)
+let f = js_browser_catchup_ticks(1000, 1, 3, 120, 40)
+/* Planning wrapper: unmeasured ticks are capped at one and use normal frame
+ * work as the estimate; a slow frame/measured slow tick disables catch-up. */
+let p1 = js_browser_catchup_plan(500, 10, 0, 8, 120, 40)
+let p2 = js_browser_catchup_plan(500, 80, 0, 8, 120, 40)
+let p3 = js_browser_catchup_plan(500, 10, 75, 8, 120, 40)
+let p4 = js_browser_catchup_plan(500, 15, 10, 8, 120, 40)
+let p5 = js_browser_catchup_plan(100, 15, 10, 8, 120, 40)
+let ok = a == 12 and b == 0 and c == 0 and d == 0 and e == 30 and f == 3
+  and p1 == 1 and p2 == 0 and p3 == 0 and p4 == 8 and p5 == 5
+if ok then 42 else 0

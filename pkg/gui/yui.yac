@@ -113,18 +113,16 @@ let yui_ch_ok(c) =
   else if c >= 97 and c <= 122 then true
   else c == 95
 
-let yui_name_ok(name) =
-  let n = str_len(name) in
-  let rec(i) =
-    if i >= n then true
-    else if yui_ch_ok(str_ref(name, i)) then rec(i + 1)
-    else false in
-  rec(0)
+let yui_name_ok_go(name, i, n) =
+  if i >= n then true
+  else if yui_ch_ok(str_ref(name, i)) then yui_name_ok_go(name, i + 1, n)
+  else false
+let yui_name_ok(name) = yui_name_ok_go(name, 0, str_len(name))
 
 /* dlsym on the handle we dlopen'd. `yui_sym` uses handle 0 (the main module),
  * which never has these symbols -- the call then went to address 0 and the
  * program died with a null call (2026-10-28). */
-let yui_sym2(name) =
+let yui_sym2_miss(name) =
   /* Lazy open: a program that only calls yui_init (the documented surface)
    * never calls yui_bridge_open, and every symbol then looked "missing"
    * (2026-10-29). The default path matches app/js. */
@@ -165,6 +163,19 @@ let yui_sym2(name) =
           else (let h = yui_canvas_default(0) in (let _ = box_set(yui_cv_h, h) in h)) in
         if ch2 == 0 then 0 else ccall("GetProcAddress", ch2, name) in
     let _ = if p != 0 then fmap_put(m2, name, p) else 0 in
+    p
+
+let yui_last_name = box_new()
+let _ = box_set(yui_last_name, "")
+let yui_last_ptr = box_new()
+let _ = box_set(yui_last_ptr, 0)
+let yui_sym2(name) =
+  let lp = box_get(yui_last_ptr) in
+  if lp != 0 and name == box_get(yui_last_name) then lp
+  else
+    let p = yui_sym2_miss(name) in
+    let _ = if p != 0 then
+      (let _ = box_set(yui_last_name, name) in box_set(yui_last_ptr, p)) else 0 in
     p
 
 let yui_bridge_open(path) =
@@ -230,32 +241,111 @@ let yui_c10(name, a, b, c, d, e, f, g, h, i, j) =
   let p = yui_sym2(name) in
   if p == 0 then yui_missing(name) else ccall(p, a, b, c, d, e, f, g, h, i, j)
 
-/* Canvas2D framebuffer bridge (native/yui_yac.c). Colors are 0xAARRGGBB. */
-let yui_canvas_new(w, h) = yui_c2("yui_yac_canvas_new", w, h)
-let yui_canvas_resize(id, w, h) = yui_c3("yui_yac_canvas_resize", id, w, h)
-let yui_canvas_free(id) = yui_c1("yui_yac_canvas_free", id)
-let yui_canvas_clear(id, color) = yui_c2("yui_yac_canvas_clear", id, color)
+/* Canvas2D framebuffer bridge (native/yui_yac.c). Colors are 0xAARRGGBB.
+ * Each wrapper resolves its symbol once and caches the function pointer:
+ * fill_rect alone runs thousands of times per rendered frame, and re-hashing
+ * / validating the symbol name on every call dominated frame time. */
+let yui_pf_new = box_new()
+let _ = box_set(yui_pf_new, 0)
+let yui_pf_resize = box_new()
+let _ = box_set(yui_pf_resize, 0)
+let yui_pf_free = box_new()
+let _ = box_set(yui_pf_free, 0)
+let yui_pf_clear = box_new()
+let _ = box_set(yui_pf_clear, 0)
+let yui_pf_clear_rect = box_new()
+let _ = box_set(yui_pf_clear_rect, 0)
+let yui_pf_ticks = box_new()
+let _ = box_set(yui_pf_ticks, 0)
+let yui_pf_fill_rect = box_new()
+let _ = box_set(yui_pf_fill_rect, 0)
+let yui_pf_line = box_new()
+let _ = box_set(yui_pf_line, 0)
+let yui_pf_text = box_new()
+let _ = box_set(yui_pf_text, 0)
+let yui_pf_measure = box_new()
+let _ = box_set(yui_pf_measure, 0)
+let yui_pf_image = box_new()
+let _ = box_set(yui_pf_image, 0)
+let yui_pf_size = box_new()
+let _ = box_set(yui_pf_size, 0)
+let yui_pf_set_draw = box_new()
+let _ = box_set(yui_pf_set_draw, 0)
+let yui_pf_draw_canvas = box_new()
+let _ = box_set(yui_pf_draw_canvas, 0)
+let yui_pf_present = box_new()
+let _ = box_set(yui_pf_present, 0)
+let yui_pf_snapshot = box_new()
+let _ = box_set(yui_pf_snapshot, 0)
+let yui_pf_pixel = box_new()
+let _ = box_set(yui_pf_pixel, 0)
+let yui_cached_ptr(b, nm) =
+  let p = box_get(b) in
+  if p != 0 then p
+  else
+    let q = yui_sym2(nm) in
+    let _ = if q != 0 then box_set(b, q) else 0 in
+    q
+
+let yui_canvas_new(w, h) =
+  let p = yui_cached_ptr(yui_pf_new, "yui_yac_canvas_new") in
+  if p == 0 then yui_missing("yui_yac_canvas_new") else ccall(p, w, h)
+let yui_canvas_resize(id, w, h) =
+  let p = yui_cached_ptr(yui_pf_resize, "yui_yac_canvas_resize") in
+  if p == 0 then yui_missing("yui_yac_canvas_resize") else ccall(p, id, w, h)
+let yui_canvas_free(id) =
+  let p = yui_cached_ptr(yui_pf_free, "yui_yac_canvas_free") in
+  if p == 0 then yui_missing("yui_yac_canvas_free") else ccall(p, id)
+let yui_canvas_clear(id, color) =
+  let p = yui_cached_ptr(yui_pf_clear, "yui_yac_canvas_clear") in
+  if p == 0 then yui_missing("yui_yac_canvas_clear") else ccall(p, id, color)
 let yui_canvas_clear_rect(id, x, y, w, h) =
-  yui_c5("yui_yac_canvas_clear_rect", id, x, y, w, h)
-let yui_ticks(_) = yui_c0("backend_get_ticks")
+  let p = yui_cached_ptr(yui_pf_clear_rect, "yui_yac_canvas_clear_rect") in
+  if p == 0 then yui_missing("yui_yac_canvas_clear_rect")
+  else ccall(p, id, x, y, w, h)
+let yui_ticks(_) =
+  let p = yui_cached_ptr(yui_pf_ticks, "backend_get_ticks") in
+  if p == 0 then yui_missing("backend_get_ticks") else ccall(p)
 let yui_canvas_fill_rect(id, x, y, w, h, color) =
-  yui_c6("yui_yac_canvas_fill_rect", id, x, y, w, h, color)
+  let p = yui_cached_ptr(yui_pf_fill_rect, "yui_yac_canvas_fill_rect") in
+  if p == 0 then yui_missing("yui_yac_canvas_fill_rect")
+  else ccall(p, id, x, y, w, h, color)
 let yui_canvas_line(id, x1, y1, x2, y2, width, color) =
-  yui_c7("yui_yac_canvas_line", id, x1, y1, x2, y2, width, color)
+  let p = yui_cached_ptr(yui_pf_line, "yui_yac_canvas_line") in
+  if p == 0 then yui_missing("yui_yac_canvas_line")
+  else ccall(p, id, x1, y1, x2, y2, width, color)
 let yui_canvas_text(id, s, x, y, size, color, align, baseline) =
-  yui_c8("yui_yac_canvas_text", id, s, x, y, size, color, align, baseline)
-let yui_canvas_measure(s, size) = yui_c2("yui_yac_canvas_measure", s, size)
+  let p = yui_cached_ptr(yui_pf_text, "yui_yac_canvas_text") in
+  if p == 0 then yui_missing("yui_yac_canvas_text")
+  else ccall(p, id, s, x, y, size, color, align, baseline)
+let yui_canvas_measure(s, size) =
+  let p = yui_cached_ptr(yui_pf_measure, "yui_yac_canvas_measure") in
+  if p == 0 then yui_missing("yui_yac_canvas_measure") else ccall(p, s, size)
 let yui_canvas_image(id, path, x, y, w, h) =
-  yui_c6("yui_yac_canvas_image", id, path, x, y, w, h)
-let yui_canvas_size(id) = yui_c1("yui_yac_canvas_size", id)
-let yui_canvas_set_draw(on) = yui_c1("yui_yac_canvas_set_draw", on)
+  let p = yui_cached_ptr(yui_pf_image, "yui_yac_canvas_image") in
+  if p == 0 then yui_missing("yui_yac_canvas_image")
+  else ccall(p, id, path, x, y, w, h)
+let yui_canvas_size(id) =
+  let p = yui_cached_ptr(yui_pf_size, "yui_yac_canvas_size") in
+  if p == 0 then yui_missing("yui_yac_canvas_size") else ccall(p, id)
+let yui_canvas_set_draw(on) =
+  let p = yui_cached_ptr(yui_pf_set_draw, "yui_yac_canvas_set_draw") in
+  if p == 0 then yui_missing("yui_yac_canvas_set_draw") else ccall(p, on)
 let yui_canvas_draw_canvas(dst, src, sx, sy, sw, sh, dx, dy, dw, dh) =
-  yui_c10("yui_yac_canvas_draw_canvas", dst, src, sx, sy, sw, sh, dx, dy, dw, dh)
+  let p = yui_cached_ptr(yui_pf_draw_canvas, "yui_yac_canvas_draw_canvas") in
+  if p == 0 then yui_missing("yui_yac_canvas_draw_canvas")
+  else ccall(p, dst, src, sx, sy, sw, sh, dx, dy, dw, dh)
 let yui_canvas_present(id, x, y, w, h) =
-  yui_c5("yui_yac_canvas_present", id, x, y, w, h)
-let yui_canvas_snapshot(id, path) = yui_c2("yui_yac_canvas_snapshot", id, path)
+  let p = yui_cached_ptr(yui_pf_present, "yui_yac_canvas_present") in
+  if p == 0 then yui_missing("yui_yac_canvas_present")
+  else ccall(p, id, x, y, w, h)
+let yui_canvas_snapshot(id, path) =
+  let p = yui_cached_ptr(yui_pf_snapshot, "yui_yac_canvas_snapshot") in
+  if p == 0 then yui_missing("yui_yac_canvas_snapshot") else ccall(p, id, path)
 /* Test probe: 0xAARRGGBB pixel, -1 when the id/coordinate is invalid. */
-let yui_canvas_pixel(id, x, y) = yui_c3("yui_yac_canvas_pixel", id, x, y)
+let yui_canvas_pixel(id, x, y) =
+  let p = yui_cached_ptr(yui_pf_pixel, "yui_yac_canvas_pixel") in
+  if p == 0 then yui_missing("yui_yac_canvas_pixel") else ccall(p, id, x, y)
 
 /* yui_init(json_path, assets): boot the window, 0 = ok. */
 let yui_init(json, assets) = yui_c2("yui_yac_init", json, assets)

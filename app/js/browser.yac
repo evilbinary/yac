@@ -23,14 +23,14 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_false, _js_st_empty, _js_st_id, _js_st_spin,
   _js_st_raf, _js_st_caf, _js_st_timeout, _js_st_interval, _js_st_clear_timeout, _js_st_run_timers, _js_st_canvasC, _js_st_ctx2dC, _js_st_imageC,
   _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_urlC, _js_st_cib, js_browser_stub, js_browser_boot,
-  js_browser_canvas, js_browser_listener_count, js_browser_sync_pixi, js_browser_dispatch_test
-import data.fmap { fmap_new, fmap_get, fmap_put }
+  js_browser_canvas, js_browser_listener_count, js_browser_sync_pixi, js_browser_dispatch_test, js_browser_catchup_ticks, js_browser_catchup_plan
+import data.fmap { fmap_new, fmap_get, fmap_get_h, fmap_put }
 import fs.io { write_file, exists }
 import gui.yui { yui_bridge_open, yui_bridge_open_default, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_image, yui_canvas_size, yui_canvas_set_draw, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_click_is, yui_click_set, yui_key_poll, yui_key_set, yui_key_pop, yui_key_pop_type, yui_screenshot, yui_window_size, yui_update }
 import os.env { get as env_get }
 import text.str { trim, find }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
-import lang.jsrt { _js_ctor_proto, _js_set, _js_get, _js_typeof, _js_str, _js_int, js_dbg_null_set, _js_ta_new, _js_ab_new, _js_ab_bytes, js_dbg_fi_set, _js_tagobj }
+import lang.jsrt { _js_ctor_proto, _js_set, _js_get, _js_typeof, _js_str, _js_int, _js_truth, js_dbg_null_set, _js_ta_new, _js_ab_new, _js_ab_bytes, js_dbg_fi_set, _js_tagobj }
 import lang.object { obj_this as _js_this, obj_exc as _js_excbox }
 import lang.jsabi { _js_undefv, _js_nullv, js_dbg_call_set, _js_dbg_keys, _js_apply }
 import lang.jslib { js_debug_set }
@@ -41,6 +41,14 @@ let _ = js_debug_set(if env_get("YAC_DEBUG_JS") != 0 then 1 else 0)
 let _ = js_dbg_null_set(if env_get("YAC_DEBUG_JS") != 0 then 1 else 0)
 let _ = js_dbg_call_set(if env_get("YAC_DEBUG_CALL") != 0 then 1 else 0)
 let _ = js_dbg_fi_set(if env_get("YAC_DEBUG_FI") != 0 then 1 else 0)
+/* Cache feature/debug flags: these are consulted inside per-draw and
+ * per-frame paths, and env_get itself is a Win32 call + allocation. */
+let _browser_dbg_gl = env_get("YAC_DEBUG_GL") != 0
+let _browser_shot_on_draw = env_get("YAC_SHOT_ON_DRAW") != 0
+let _browser_no_text = env_get("YAC_NO_TEXT") != 0
+let _browser_no_yui_update = env_get("YAC_NO_YUI_UPDATE") != 0
+let _browser_dbg_catchup = env_get("YAC_DEBUG_CATCHUP") != 0
+let _browser_dbg_dom = env_get("YAC_DEBUG_DOM") != 0
 
 /* Name table: JS global identifier -> stub singleton exported above.
  * Returns "" for names that are not stubbed (lang.js keeps box(0) for those).
@@ -1131,7 +1139,7 @@ let _dom_attach_size(c) =
     else [16, 16]
 
 let _dom_attach_yui(pid, cid, c) =
-  if env_get("YAC_NO_YUI_UPDATE") != 0 then 0
+  if _browser_no_yui_update then 0
   else if not _dom_ok(0) then 0
   else if pid == 0 or cid == 0 then 0
   else
@@ -1201,7 +1209,7 @@ let _dom_update_size(x) =
     let j = str_cat("{\"target\":\"", str_cat(id,
       str_cat("\",\"change\":{\"size\":[", str_cat(int_to_str(nth(sz, 0)),
         str_cat(",", str_cat(int_to_str(nth(sz, 1)), "]}}")))))) in
-    let r = if env_get("YAC_NO_YUI_UPDATE") != 0 then 0 else yui_update(j) in
+    let r = if _browser_no_yui_update then 0 else yui_update(j) in
     let _ = if env_get("YAC_DEBUG_DOM") != 0 then
       print(str_cat("YUISZ ", str_cat(id, str_cat(" ", str_cat(j, str_cat(" rc=", int_to_str(r))))))) else 0 in
     r
@@ -1603,6 +1611,38 @@ let _browser_env_int(nm, dflt) =
         let c = str_ref(s, i) in
         if c >= 48 and c <= 57 then rec(i + 1, acc * 10 + (c - 48)) else acc in
     rec(0, 0)
+/* Opt-in first-exception report for headless diagnosis: an uncaught JS
+ * exception otherwise freezes all JS guards silently until exit. */
+let _browser_exc_seen = box_new()
+let _ = box_set(_browser_exc_seen, 0)
+let _browser_exc_report(tag) =
+  if env_get("YAC_DEBUG_EXC") != 0 and box_get(_js_excbox) != 0 and box_get(_browser_exc_seen) == 0 then
+    (let _ = box_set(_browser_exc_seen, 1) in
+     print(str_cat("EXC ", str_cat(tag, str_cat(" ", _js_str(box_get(_js_excbox)))))))
+  else 0
+/* Environment lookups are Win32 calls; frame-loop configuration is fixed for
+ * the process, so read it once instead of every frame. */
+let _browser_cfg_sleep = _browser_env_int("YAC_FRAME_SLEEP", 0)
+let _browser_cfg_until = _browser_env_int("YAC_FRAME_SLEEP_UNTIL", 0)
+let _browser_cfg_auto_wait = _browser_env_int("YAC_AUTO_WAIT", 0)
+let _browser_cfg_draw_from = _browser_env_int("YAC_DRAW_FROM", 0)
+let _browser_cfg_click_at = _browser_env_int("YAC_CLICK_AT", 0 - 1)
+let _browser_cfg_click_text = env_get("YAC_CLICK_TEXT")
+let _browser_cfg_key_at = _browser_env_int("YAC_KEY_AT", 0 - 1)
+let _browser_cfg_key_code = _browser_env_int("YAC_KEY_CODE", 0)
+let _browser_cfg_auto_n = env_get("YAC_AUTO_N")
+let _browser_cfg_auto_pre = env_get("YAC_AUTO_PRE")
+let _browser_cfg_auto_key = env_get("YAC_AUTO_KEY")
+let _browser_cfg_shot_ready_at = _browser_env_int("YAC_SHOT_READY_AT", 0 - 1)
+let _browser_cfg_shot_at = _browser_env_int("YAC_SHOT_AT", 0 - 1)
+let _browser_cfg_shot_every = _browser_env_int("YAC_SHOT_EVERY", 0)
+let _browser_cfg_gc_every = _browser_env_int("YAC_GC_EVERY", 0)
+let _browser_cfg_tick_at = _browser_env_int("YAC_TICK_AT", 0 - 1)
+let _browser_cfg_canvas_shot = env_get("YAC_CANVAS_SHOT")
+let _browser_cfg_catchup_work_max = _browser_env_int("YAC_CATCHUP_WORK_MAX", 40)
+let _browser_cfg_catchup_budget = _browser_env_int("YAC_CATCHUP_BUDGET", 120)
+let _browser_cfg_catchup_max = _browser_env_int("YAC_CATCHUP_MAX", 8)
+let _browser_cfg_catchup_on = (let v = env_get("YAC_CATCHUP") in if v == "0" then false else true)
 let _browser_fire = box_new()
 let _ = box_set(_browser_fire, _browser_env_int("YAC_AUTO_AT", 200))
 let _browser_keyleft = box_new()
@@ -1623,7 +1663,7 @@ let _ = box_set(_browser_draw_n, 0)
 /* CI: overwrite the capture file with the display canvas before each draw
  * op. The last write before a hang is the furthest rendered state. */
 let _browser_snap_draw(cid) =
-  if env_get("YAC_SHOT_ON_DRAW") == 0 or cid == 0
+  if not _browser_shot_on_draw or cid == 0
      or cid != box_get(_browser_game_cid) then 0
   else
     (let p = env_get("YAC_CANVAS_SHOT") in
@@ -1682,50 +1722,61 @@ let _browser_rgbnum(s, i, n, k) =
   bor(bshl(if alpha > 255 then 255 else alpha, 24),
       bor(bshl(band(a, 255), 16), bor(bshl(band(b8, 255), 8), band(c, 255))))
 
+let _browser_color_last = box_new()
+let _ = box_set(_browser_color_last, 0)
+let _browser_color_val = box_new()
+let _ = box_set(_browser_color_val, 0)
+let _browser_fillstyle_hash = str_hash("fillStyle")
+let _browser_globalalpha_hash = str_hash("globalAlpha")
+let _browser_finf = 1.0 / 0.0
 let _browser_color(s) =
   if is_int(s) then s
   else if kind(s) != 3 then 4278190080
+  else if s == box_get(_browser_color_last) then box_get(_browser_color_val)
   else
     let n = str_len(s) in
-    if n == 0 then 4278190080
-    else if str_ref(s, 0) == 35 then
-      if n == 4 then
-        bor(4278190080, bor(bshl(_browser_hv(str_ref(s, 1)) * 17, 16),
-          bor(bshl(_browser_hv(str_ref(s, 2)) * 17, 8), _browser_hv(str_ref(s, 3)) * 17)))
-      else if n >= 7 then
-        bor(4278190080, bor(bshl(_browser_hex2(s, 1), 16),
-          bor(bshl(_browser_hex2(s, 3), 8), _browser_hex2(s, 5))))
-      else 4278190080
-    else if str_len(s) >= 3 and str_slice(s, 0, 1) == "r" then _browser_rgbnum(s, 0, n, 0)
-    else if s == "transparent" then 0
-    else if s == "white" then 4294967295
-    else if s == "black" then 4278190080
-    else if s == "red" then 4294901760
-    else if s == "green" then 4278255360
-    else if s == "blue" then 4278190335
-    else if s == "yellow" then 4294967040
-    else if s == "cyan" then 4278255615
-    else if s == "magenta" then 4294902015
-    else 4278190080
+    let v =
+      if n == 0 then 4278190080
+      else if str_ref(s, 0) == 35 then
+        if n == 4 then
+          bor(4278190080, bor(bshl(_browser_hv(str_ref(s, 1)) * 17, 16),
+            bor(bshl(_browser_hv(str_ref(s, 2)) * 17, 8), _browser_hv(str_ref(s, 3)) * 17)))
+        else if n >= 7 then
+          bor(4278190080, bor(bshl(_browser_hex2(s, 1), 16),
+            bor(bshl(_browser_hex2(s, 3), 8), _browser_hex2(s, 5))))
+        else 4278190080
+      else if str_len(s) >= 3 and str_slice(s, 0, 1) == "r" then _browser_rgbnum(s, 0, n, 0)
+      else if s == "transparent" then 0
+      else if s == "white" then 4294967295
+      else if s == "black" then 4278190080
+      else if s == "red" then 4294901760
+      else if s == "green" then 4278255360
+      else if s == "blue" then 4278190335
+      else if s == "yellow" then 4294967040
+      else if s == "cyan" then 4278255615
+      else if s == "magenta" then 4294902015
+      else 4278190080 in
+    let _ = box_set(_browser_color_last, s) in
+    let _ = box_set(_browser_color_val, v) in v
 
 let _browser_i(v) = if is_int(v) then v else ftoi(v)
 
 /* Opt-in Canvas2D call trace (YAC_DEBUG_GL). Used to find the last drawing
  * operation before a synchronous hang or exception in a translated app. */
 let _browser_trace(nm, a, b) =
-  if env_get("YAC_DEBUG_GL") != 0 then
+  if _browser_dbg_gl then
     print(str_cat("CTX ", str_cat(nm, str_cat(" ", str_cat(_js_str(a),
       str_cat(" ", _js_str(b)))))))
   else 0
 let _browser_trace4(nm, a, b, c, d) =
-  if env_get("YAC_DEBUG_GL") != 0 then    print(str_cat("CTX ", str_cat(nm, str_cat(" ", str_cat(_js_str(a),
+  if _browser_dbg_gl then    print(str_cat("CTX ", str_cat(nm, str_cat(" ", str_cat(_js_str(a),
       str_cat(" ", str_cat(_js_str(b), str_cat(" ", str_cat(_js_str(c),
       str_cat(" ", _js_str(d)))))))))))
   else 0
 /* Same as trace4 but carries the target canvas id, so a log line can be
  * attributed to the display canvas vs a pool/render-target canvas. */
 let _browser_tracec(nm, cid, a, b) =
-  if env_get("YAC_DEBUG_GL") != 0 then
+  if _browser_dbg_gl then
     print(str_cat("CTXC ", str_cat(nm, str_cat(" cid=", str_cat(_js_str(cid),
       str_cat(" ", str_cat(_js_str(a), str_cat(" ", _js_str(b)))))))))
   else 0
@@ -1734,6 +1785,8 @@ let _browser_arga(c, ga) =
   let a0 = band(bshr(c, 24), 255) in
   let a1 =
     if is_int(ga) then (if ga >= 1 then 255 else 0)
+    else if ga >= 1.0 then 255
+    else if ga <= 0.0 then 0
     else _browser_i(ga * 255.0) in
   let aa = (a0 * a1) / 255 in
   bor(bshl(aa, 24), band(c, 16777215))
@@ -1764,7 +1817,10 @@ let _browser_mx(m, x, y) = nth(m, 0) * x + nth(m, 2) * y + nth(m, 4)
 let _browser_my(m, x, y) = nth(m, 1) * x + nth(m, 3) * y + nth(m, 5)
 /* Canvas2D ignores non-finite coordinates.  Treating NaN as 0 drew a huge
  * line from the canvas origin (the big triangle over the Tetris board). */
-let _browser_finite(v) = v == v and abs(v) < (1.0 / 0.0)
+let _browser_finite(v) = v == v and abs(v) < _browser_finf
+let _browser_finite4(a, b, c, d) =
+  a == a and abs(a) < _browser_finf and b == b and abs(b) < _browser_finf
+  and c == c and abs(c) < _browser_finf and d == d and abs(d) < _browser_finf
 let _browser_finite2(x, y) = _browser_finite(x) and _browser_finite(y)
 
 /* Canvas.moveTo starts a new subpath without clearing earlier ones. The path
@@ -1802,27 +1858,88 @@ let _browser_bbox_ok(b) =
   _browser_finite(nth(b, 0)) and _browser_finite(nth(b, 1))
   and _browser_finite(nth(b, 2)) and _browser_finite(nth(b, 3))
 
+/* Axis-aligned rect transform without allocating a bbox list or re-reading
+ * the six matrix entries for every corner (CanvasRenderer emits thousands of
+ * fills per frame). */
+let _browser_rect_bbox(m, x, y, w, h) =
+  let a = nth(m, 0) in
+  let b = nth(m, 1) in
+  let c = nth(m, 2) in
+  let d = nth(m, 3) in
+  let e = nth(m, 4) in
+  let f = nth(m, 5) in
+  let x2 = x + w in
+  let y2 = y + h in
+  let x0 = a * x + c * y + e in
+  let y0 = b * x + d * y + f in
+  let x1 = a * x2 + c * y + e in
+  let y1 = b * x2 + d * y + f in
+  let x2r = a * x + c * y2 + e in
+  let y2r = b * x + d * y2 + f in
+  let x3 = a * x2 + c * y2 + e in
+  let y3 = b * x2 + d * y2 + f in
+  [min(min(x0, x1), min(x2r, x3)), min(min(y0, y1), min(y2r, y3)),
+   max(max(x0, x1), max(x2r, x3)), max(max(y0, y1), max(y2r, y3))]
+
 let _browser_fill_rect_cid(cid, m, x, y, w, h, color) =
-  let _ = _browser_trace4("fillRect", x, y, w, h) in
-  let b = _browser_bbox(m, x, y, w, h) in
-  if not (_browser_bbox_ok(b)) then 0
+  let _ = if _browser_dbg_gl then _browser_trace4("fillRect", x, y, w, h) else 0 in
+  let a = nth(m, 0) in
+  let b = nth(m, 1) in
+  let c = nth(m, 2) in
+  let d = nth(m, 3) in
+  let e = nth(m, 4) in
+  let f = nth(m, 5) in
+  let x2 = x + w in
+  let y2 = y + h in
+  let x0 = a * x + c * y + e in
+  let y0 = b * x + d * y + f in
+  let x1 = a * x2 + c * y + e in
+  let y1 = b * x2 + d * y + f in
+  let x2r = a * x + c * y2 + e in
+  let y2r = b * x + d * y2 + f in
+  let x3 = a * x2 + c * y2 + e in
+  let y3 = b * x2 + d * y2 + f in
+  let mnx = min(min(x0, x1), min(x2r, x3)) in
+  let mny = min(min(y0, y1), min(y2r, y3)) in
+  let mxx = max(max(x0, x1), max(x2r, x3)) in
+  let mxy = max(max(y0, y1), max(y2r, y3)) in
+  if not (_browser_finite4(mnx, mny, mxx, mxy)) then 0
   else
-    let x0 = _browser_i(nth(b, 0)) in
-    let y0 = _browser_i(nth(b, 1)) in
-    let x1 = _browser_i(nth(b, 2)) in
-    let y1 = _browser_i(nth(b, 3)) in
-    yui_canvas_fill_rect(cid, x0, y0, x1 - x0, y1 - y0, color)
+    let ix0 = if is_int(mnx) then mnx else ftoi(mnx) in
+    let iy0 = if is_int(mny) then mny else ftoi(mny) in
+    let ix1 = if is_int(mxx) then mxx else ftoi(mxx) in
+    let iy1 = if is_int(mxy) then mxy else ftoi(mxy) in
+    yui_canvas_fill_rect(cid, ix0, iy0, ix1 - ix0, iy1 - iy0, color)
 
 let _browser_clear_rect_cid(cid, m, x, y, w, h) =
-  let _ = _browser_trace4("clearRect", x, y, w, h) in
-  let b = _browser_bbox(m, x, y, w, h) in
-  if not (_browser_bbox_ok(b)) then 0
+  let _ = if _browser_dbg_gl then _browser_trace4("clearRect", x, y, w, h) else 0 in
+  let a = nth(m, 0) in
+  let b = nth(m, 1) in
+  let c = nth(m, 2) in
+  let d = nth(m, 3) in
+  let e = nth(m, 4) in
+  let f = nth(m, 5) in
+  let x2 = x + w in
+  let y2 = y + h in
+  let x0 = a * x + c * y + e in
+  let y0 = b * x + d * y + f in
+  let x1 = a * x2 + c * y + e in
+  let y1 = b * x2 + d * y + f in
+  let x2r = a * x + c * y2 + e in
+  let y2r = b * x + d * y2 + f in
+  let x3 = a * x2 + c * y2 + e in
+  let y3 = b * x2 + d * y2 + f in
+  let mnx = min(min(x0, x1), min(x2r, x3)) in
+  let mny = min(min(y0, y1), min(y2r, y3)) in
+  let mxx = max(max(x0, x1), max(x2r, x3)) in
+  let mxy = max(max(y0, y1), max(y2r, y3)) in
+  if not (_browser_finite4(mnx, mny, mxx, mxy)) then 0
   else
-    let x0 = _browser_i(nth(b, 0)) in
-    let y0 = _browser_i(nth(b, 1)) in
-    let x1 = _browser_i(nth(b, 2)) in
-    let y1 = _browser_i(nth(b, 3)) in
-    yui_canvas_clear_rect(cid, x0, y0, x1 - x0, y1 - y0)
+    let ix0 = if is_int(mnx) then mnx else ftoi(mnx) in
+    let iy0 = if is_int(mny) then mny else ftoi(mny) in
+    let ix1 = if is_int(mxx) then mxx else ftoi(mxx) in
+    let iy1 = if is_int(mxy) then mxy else ftoi(mxy) in
+    yui_canvas_clear_rect(cid, ix0, iy0, ix1 - ix0, iy1 - iy0)
 
 let _browser_fill_text_cid(cid, m, t, x, y, fs, color, ali, bli) =
   let _ = _browser_trace4("fillText", x, y, fs, str_len(t)) in
@@ -1946,8 +2063,13 @@ let _browser_poly_y(m, pts, n, y, maxy, cid, color) =
     let xs = _browser_poly_sort(_browser_poly_pass(m, pts, n, y, 0, list_new())) in
     let _ = _browser_poly_spans(cid, xs, y, color, 0) in
     _browser_poly_y(m, pts, n, y + 1, maxy, cid, color)
+let _browser_pts_has_move(pts, n, i) =
+  if i >= n then false
+  else if _browser_is_move(nth(pts, i)) then true
+  else _browser_pts_has_move(pts, n, i + 1)
 let _browser_fill_poly(cid, m, pts0, color) =
-  let pts = _browser_clean_pts(pts0) in
+  let nraw = len(pts0) in
+  let pts = if _browser_pts_has_move(pts0, nraw, 0) then _browser_clean_pts(pts0) else pts0 in
   let n0 = len(pts) in
   let n = if n0 > 4096 then 4096 else n0 in
   if n < 3 then 0
@@ -2065,7 +2187,8 @@ let _browser_ctx_base(o, cv, cid, mb) =
   let _ = fmap_put(nth(o, 1), "imageSmoothingEnabled", true) in
   let _ = fmap_put(nth(o, 1), "fillRect", fun(x, y, w, h) ->
     _browser_fill_rect_cid(cid, box_get(mb), x, y, w, h,
-      _browser_arga(_browser_color(fmap_get(nth(o, 1), "fillStyle")), fmap_get(nth(o, 1), "globalAlpha")))) in
+      _browser_arga(_browser_color(fmap_get_h(nth(o, 1), "fillStyle", _browser_fillstyle_hash)),
+        fmap_get_h(nth(o, 1), "globalAlpha", _browser_globalalpha_hash)))) in
   let _ = fmap_put(nth(o, 1), "clearRect", fun(x, y, w, h) ->
     _browser_clear_rect_cid(cid, box_get(mb), x, y, w, h)) in
   let _ = fmap_put(nth(o, 1), "strokeRect", fun(x, y, w, h) ->
@@ -2076,7 +2199,7 @@ let _browser_ctx_base(o, cv, cid, mb) =
 
 let _browser_ctx_text(o, cid, mb, sb) =
   let _ = fmap_put(nth(o, 1), "fillText", fun(t, x, y) ->
-    if env_get("YAC_NO_TEXT") != 0 then 0
+    if _browser_no_text then 0
     else
     (let _ = _browser_snap_draw(cid) in
      (let fs = _browser_font_size(fmap_get(nth(o, 1), "font")) in
@@ -2132,7 +2255,7 @@ let _browser_ctx_path(o, cid, mb, pb, pp) =
   let _ = fmap_put(nth(o, 1), "closePath", fun(_) -> 0) in
   let _ = fmap_put(nth(o, 1), "moveTo", fun(x, y) ->
     (let _ = _browser_trace("moveTo", x, y) in
-     (let _ = if (not (_browser_finite2(x, y))) and env_get("YAC_DEBUG_GL") != 0 then
+     (let _ = if (not (_browser_finite2(x, y))) and _browser_dbg_gl then
         print(str_cat("MOVETO-BAD xk=", str_cat(int_to_str(kind(x)),
           str_cat(" yk=", str_cat(int_to_str(kind(y)),
             str_cat(" x=", str_cat(_js_str(x), str_cat(" y=", _js_str(y)))))))))
@@ -2250,7 +2373,7 @@ let _browser_ctx_kind(kind) =
 
 let _browser_get_context(o, kind) =
   let _ =
-    if env_get("YAC_DEBUG_GL") != 0 then
+    if _browser_dbg_gl then
       print(str_cat("GETCTX ", _browser_ctx_kind(kind)))
     else 0 in
   if kind == "2d" then
@@ -2272,7 +2395,7 @@ let _browser_canvas(w0, h0) =
   let w = _browser_dim(w0) in
   let h = _browser_dim(h0) in
   let id = yui_canvas_new(w, h) in
-  let _ = if env_get("YAC_DEBUG_GL") != 0 then
+  let _ = if _browser_dbg_gl then
     print(str_cat("CANVASNEW ", str_cat(int_to_str(w),
       str_cat("x", int_to_str(h))))) else 0 in
   let o = ["$o", fmap_new(0)] in
@@ -2866,9 +2989,103 @@ let _browser_run_load(_) =
 let _browser_obj(x) =
   x != 0 and x != _js_nullv and x != _js_undefv and kind(x) == 2
 
+/* Browser rAF normally fires at ~60Hz. Our host frame includes raster upload
+ * and SDL presentation, so a slow frame would otherwise make frame-based game
+ * logic (gravity adds 1/60 per rAF tick) run several times slower than real
+ * time. After the normal rAF pass renders once, advance non-render ticker
+ * listeners (priority >= 0) by the missed number of 60Hz steps. Pixi's
+ * Application render listener has priority LOW (-25), so it still paints once
+ * per visible frame while game logic catches up. */
+let _browser_last_tick_ms = box_new()
+let _ = box_set(_browser_last_tick_ms, 0)
+let _browser_last_work_ms = box_new()
+let _ = box_set(_browser_last_work_ms, 0)
+let _browser_tick_cost_ms = box_new()
+let _ = box_set(_browser_tick_cost_ms, 0)
+let _browser_listener_extra(nx, tk, args) =
+  let fn = _js_get(nx, "_fn") in
+  let pr = _js_get(nx, "priority") in
+  let okpr = (is_int(pr) or kind(pr) == 7) and pr >= 0 in
+  if kind(fn) == 6 and okpr then
+    (let ctx = _js_get(nx, "_context") in
+     (let saved = box_get(_js_this) in
+      (let _ = box_set(_js_this, ctx) in
+       (let r = _js_apply(fn, args) in
+        (let _ = box_set(_js_this, saved) in r)))))
+  else 0
+let _browser_listener_extra_go(nx, tk, args) =
+  if not _browser_obj(nx) then 0
+  else
+    (let next = _js_get(nx, "next") in
+     (let _ = _browser_listener_extra(nx, tk, args) in
+      if _browser_obj(next) then _browser_listener_extra_go(next, tk, args) else 0))
+let _browser_catchup_go(tk, args, n) =
+  if n <= 0 then 0
+  else
+    (let hd = _js_get(tk, "_head") in
+     (let first = if _browser_obj(hd) then _js_get(hd, "next") else 0 in
+      (let _ = if _browser_obj(first) then _browser_listener_extra_go(first, tk, args) else 0 in
+       _browser_catchup_go(tk, args, n - 1))))
+/* Pure catch-up budget: dt is elapsed ms since the previous frame, work the
+ * measured render cost (0 when unknown), maxn the per-frame tick cap, budget
+ * the extra work budget in ms, workmax the render cost above which catch-up
+ * is pointless. Returns the number of extra 60Hz logic ticks to run. */
+let js_browser_catchup_ticks(dt, work, maxn, budget, workmax) =
+  if dt <= 0 or dt > 1000 or work > workmax then 0
+  else
+    let ticks = dt / 16 in
+    if ticks <= 1 then 0
+    else
+      let n0 = ticks - 1 in
+      let capw = if work <= 0 then maxn else budget / work in
+      min(min(n0, maxn), capw)
+
+/* Safety wrapper: estimate each extra logic tick as at least the last normal
+ * frame's work, so a slow frame or slow logic tick disables catch-up instead
+ * of running a burst that multiplies the frame time. Before a logic tick has
+ * been measured, allow at most one extra tick. */
+let js_browser_catchup_plan(dt, work, tick_cost, maxn, budget, workmax) =
+  let est = if tick_cost > work then tick_cost else work in
+  let est = if est > 0 then est else 16 in
+  let maxtry = if tick_cost > 0 then maxn else (if maxn < 1 then maxn else 1) in
+  js_browser_catchup_ticks(dt, est, maxtry, budget, workmax)
+
+let _browser_catchup(_) =
+  let now = yui_ticks(0) in
+  let last = box_get(_browser_last_tick_ms) in
+  let _ = box_set(_browser_last_tick_ms, now) in
+  if (not _browser_cfg_catchup_on) or last == 0 or now <= last then 0
+  else
+    let dt = now - last in
+    let work = box_get(_browser_last_work_ms) in
+    let tick_cost = box_get(_browser_tick_cost_ms) in
+    let workmax = _browser_cfg_catchup_work_max in
+    let budget = _browser_cfg_catchup_budget in
+    let maxn = _browser_cfg_catchup_max in
+    let n = js_browser_catchup_plan(dt, work, tick_cost, maxn, budget, workmax) in
+    let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
+    if n <= 0 or not _browser_obj(app) then 0
+    else
+      let tk = _js_get(app, "ticker") in
+      if not _browser_obj(tk) then 0
+      else if not _js_truth(_js_get(tk, "started")) then 0
+      else
+        (let t0 = yui_ticks(0) in
+         (let _ = _browser_catchup_go(tk, [tk], n) in
+          (let el = yui_ticks(0) - t0 in
+           (let per = if el > n then (el + n - 1) / n else 1 in
+            (let _ = if _browser_dbg_catchup then
+               (let m0 = str_cat("CATCHUP dt=", int_to_str(dt)) in
+                (let m1 = str_cat(m0, str_cat(" work=", int_to_str(work))) in
+                 (let m2 = str_cat(m1, str_cat(" cost=", int_to_str(tick_cost))) in
+                  (let m3 = str_cat(m2, str_cat(" n=", int_to_str(n))) in
+                   print(str_cat(m3, str_cat(" el=", int_to_str(el))))))))
+             else 0 in
+             (let _ = box_set(_browser_tick_cost_ms, per) in 0))))))
+
 let _browser_sync_pixi_body(_) =
   let app = fmap_get(nth(_js_st_win0, 1), "__PIXI_APP__") in
-  let dbg = env_get("YAC_DEBUG_GL") != 0 in
+  let dbg = _browser_dbg_gl in
   let _ = if dbg then print(str_cat("SYNC app=", _js_typeof(app))) else 0 in
   if not _browser_obj(app) then 0
   else
@@ -3112,10 +3329,15 @@ let _browser_pixi_ready(_) =
   app != 0 and kind(app) == 2
 /* The menu is DOM/Reagent; __PIXI_APP__ is only created after the menu
  * selection, so wait for the app div to have children instead. */
+let _browser_menu_ready_cache = box_new()
+let _ = box_set(_browser_menu_ready_cache, 0)
 let _browser_menu_ready(_) =
-  let app = _dom_get_by_id("app") in
-  app != 0 and kind(app) == 2
-  and len(fmap_get(nth(app, 1), "$kids")) > 0
+  if box_get(_browser_menu_ready_cache) != 0 then true
+  else
+    let app = _dom_get_by_id("app") in
+    if app != 0 and kind(app) == 2 and len(fmap_get(nth(app, 1), "$kids")) > 0 then
+      (let _ = box_set(_browser_menu_ready_cache, 1) in true)
+    else false
 
 /* ccall("Sleep") is not in the PE import table, so busy-wait on yui_ticks. */
 let _browser_sleep(ms) =
@@ -3198,8 +3420,8 @@ let _browser_frame_once(_) =
   /* Headless CI throttle: the menu/app boot has real-time dependencies, so
    * running 3000 frames in 100s can outrun it. Sleep per frame to match a
    * real browser cadence when YAC_FRAME_SLEEP=<ms> is set. */
-  let fsleep = _browser_env_int("YAC_FRAME_SLEEP", 0) in
-  let until = _browser_env_int("YAC_FRAME_SLEEP_UNTIL", 0) in
+  let fsleep = _browser_cfg_sleep in
+  let until = _browser_cfg_until in
   let fsleep = if until > 0 and fn0 > until then 0 else fsleep in
   let _ = if fsleep > 0 then _browser_sleep(fsleep) else 0 in
   /* Capture one frame after the game canvas is attached: the scene graph has
@@ -3208,7 +3430,7 @@ let _browser_frame_once(_) =
   let af = box_get(_browser_attach_frame) in
   let _ = if af >= 0 and fn0 == af + 1 then
     (let _ = _browser_shot(0) in _browser_yui_shot(0)) else 0 in
-  let _ = if af >= 0 and fn0 <= af + 5 and env_get("YAC_DEBUG_GL") != 0 then
+  let _ = if af >= 0 and fn0 <= af + 5 and _browser_dbg_gl then
     _browser_pixi_probe(0) else 0 in
   /* Readiness gate: the menu app boots on real time, so a fixed auto-key
    * frame can fire before the menu exists when frames are fast. With
@@ -3216,65 +3438,73 @@ let _browser_frame_once(_) =
   let ready = _browser_menu_ready(0) in
   let _ = if ready and box_get(_browser_ready_frame) < 0 then
     box_set(_browser_ready_frame, fn0) else 0 in
-  let _ = if env_get("YAC_AUTO_WAIT") != 0 and not ready and box_get(_browser_keyleft) == 0 then
+  let _ = if _browser_cfg_auto_wait != 0 and (not ready) and box_get(_browser_keyleft) == 0 then
     box_set(_browser_fire, fn0 + 1) else 0 in
   /* Headless fast-forward: skip raster work until the frame we want to
    * capture. The game logic still advances; the renderer redraws the whole
    * scene on the capture frame. */
-  let drawfrom = _browser_env_int("YAC_DRAW_FROM", 0) in
+  let drawfrom = _browser_cfg_draw_from in
   let _ = yui_canvas_set_draw(if drawfrom == 0 or fn0 >= drawfrom then 1 else 0) in
   let _ = _browser_run_load(0) in
   let _ = _js_st_run_msgs(0) in
   let _ = _js_st_ws_pump(0) in
   let _ = _js_st_run_timers(0) in
+  let _ = _browser_catchup(0) in
+  let t_raf0 = yui_ticks(0) in
   let _ = _browser_run_raf(0) in
+  let _ = box_set(_browser_last_work_ms, yui_ticks(0) - t_raf0) in
+  let _ = _browser_exc_report("raf") in
   /* Mouse: dispatch any layer click recorded by the previous native tick.
    * YAC_CLICK_TEXT is a deterministic CI substitute for a real mouse. */
-  let ck = _browser_env_int("YAC_CLICK_AT", 0 - 1) in
-  let ckt = env_get("YAC_CLICK_TEXT") in
+  let ck = _browser_cfg_click_at in
+  let ckt = _browser_cfg_click_text in
   let _ = if ck >= 0 and fn0 == ck and ckt != 0 then _browser_click_text(ckt) else 0 in
+  let _ = _browser_exc_report("click") in
   let _ = _browser_poll_click(0) in
-  let kk = _browser_env_int("YAC_KEY_AT", 0 - 1) in
-  let kc = _browser_env_int("YAC_KEY_CODE", 0) in
+  let _ = _browser_exc_report("pollclick") in
+  let kk = _browser_cfg_key_at in
+  let kc = _browser_cfg_key_code in
   let _ = if kk >= 0 and fn0 == kk and kc != 0 then yui_key_set(kc, 0) else 0 in
   let _ = _browser_poll_keys(0) in
+  let _ = _browser_exc_report("pollkeys") in
   /* Headless automation: dispatch one keydown after the app has mounted.
    * Generic (any event.code); used by CI to open the main menu / start a game. */
-  let an = env_get("YAC_AUTO_N") in
+  let an = _browser_cfg_auto_n in
   let total = if an == "2" then 2 else if an == "3" then 3 else if an == "4" then 4 else 1 in
-  let _ = if env_get("YAC_DEBUG_DOM") != 0 and fn0 == box_get(_browser_fire) and box_get(_browser_keyleft) < total then print(str_cat("AUTOKEY ", int_to_str(fn0))) else 0 in
-  let pre = env_get("YAC_AUTO_PRE") in
+  let _ = if _browser_dbg_dom and fn0 == box_get(_browser_fire) and box_get(_browser_keyleft) < total then print(str_cat("AUTOKEY ", int_to_str(fn0))) else 0 in
+  let pre = _browser_cfg_auto_pre in
   let _ = if str_len(pre) > 0 and fn0 == box_get(_browser_fire) and box_get(_browser_keyleft) > 0 and box_get(_browser_keyleft) < total and box_get(_browser_predone) == 0 then
     (let _ = box_set(_browser_predone, 1) in
      (let _ = box_set(_browser_fire, fn0 + 15) in
       _browser_dispatch("keydown", _browser_key_event("keydown", pre, pre, _browser_key_code_of(pre))))) else 0 in
-  let akey = env_get("YAC_AUTO_KEY") in
+  let akey = _browser_cfg_auto_key in
   let _ = if str_len(akey) > 0 and fn0 == box_get(_browser_fire) and box_get(_browser_keyleft) < total then
     (let _ = box_set(_browser_predone, 0) in
      (let _ = box_set(_browser_fire, fn0 + 30) in
       (let _ = box_set(_browser_keyleft, box_get(_browser_keyleft) + 1) in
        _browser_dispatch("keydown", _browser_key_event("keydown", akey, akey, _browser_key_code_of(akey)))))) else 0 in
-  let _ = if env_get("YAC_DEBUG_GL") != 0 and fn0 % 50 == 0 then _browser_pixi_probe(0) else 0 in
+  let _ = _browser_exc_report("autokey") in
+  let _ = if _browser_dbg_gl and fn0 % 50 == 0 then _browser_pixi_probe(0) else 0 in
   /* YAC_SHOT_AT=<frame> captures the current canvas + YUI tree mid-run. The
    * game loop can be much slower than boot, so waiting for the final frame to
    * screenshot is not practical. */
-  let shotready = _browser_env_int("YAC_SHOT_READY_AT", 0 - 1) in
+  let shotready = _browser_cfg_shot_ready_at in
   let rf = box_get(_browser_ready_frame) in
   let _ = if shotready >= 0 and rf >= 0 and fn0 == rf + shotready then
     (let _ = _browser_shot(0) in _browser_yui_shot(0)) else 0 in
-  let shotat = _browser_env_int("YAC_SHOT_AT", 0 - 1) in
+  let shotat = _browser_cfg_shot_at in
   let _ = if shotat >= 0 and fn0 == shotat then
     (let _ = _browser_shot(0) in _browser_yui_shot(0)) else 0 in
   /* Diagnostics: YAC_SHOT_EVERY=<n> snapshots the composed canvas to
    * <YAC_CANVAS_SHOT>.<frame>; YAC_GC_EVERY=<n> forces a collection so RSS
    * growth can be separated from the next-GC threshold. */
-  let every = _browser_env_int("YAC_SHOT_EVERY", 0) in
-  let base = env_get("YAC_CANVAS_SHOT") in
+  let every = _browser_cfg_shot_every in
+  let base = _browser_cfg_canvas_shot in
   let _ = if every > 0 then
     (if str_len(base) > 0 and fn0 > 0 and fn0 % every == 0 then
        _browser_shot_to(str_cat(base, str_cat(".", int_to_str(fn0)))) else 0)
   else 0 in
-  let gce = _browser_env_int("YAC_GC_EVERY", 0) in
+  let gce = _browser_cfg_gc_every in
   let _ = if gce > 0 then
     (if fn0 > 0 and fn0 % gce == 0 then gc_collect() else 0)
   else 0 in
@@ -3285,7 +3515,7 @@ let _browser_frame_once(_) =
   /* YAC_TICK_AT=<frame>: run one ticker update by hand. If the scene advances,
    * the listener is fine and rAF/start is the problem; if not, the game state
    * itself is not ticking. */
-  let tickat = _browser_env_int("YAC_TICK_AT", 0 - 1) in
+  let tickat = _browser_cfg_tick_at in
   let _ = if tickat >= 0 and fn0 == tickat then _browser_tick_probe(0) else 0 in
   let quit = yui_bridge_tick_quit(0) in
   let _ = _browser_present(0) in

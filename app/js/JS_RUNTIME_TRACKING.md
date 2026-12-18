@@ -2243,3 +2243,52 @@ scene-state；首帧照样渲染，但之后永远不再推进。
   （`YAC_CANVAS_SHOT_ATTACHED=1` 能看到棋盘/方块），`PRESENT`
   `SDL_RenderCopy`/readback 也成功，但窗口客户区截屏仍黑；这是
   YUI/ SDL 窗口层叠问题，旧 build 也一样。
+
+## 2026-12-18：新版 main.js 运行时内存/性能修复（headless）
+
+### A 类：翻译器/运行时语义
+
+- `_js_get_h` 原型快路径：只有自身 map 的 home slot 为空（`e==0`）时才能
+  跳原型；遇到 hash 冲突必须走完整 probe，修复 React/Pixi 对象属性误读。
+- `for (let ...)` 捕获闭包按迭代复制环境；不可变局部 `let/const` 解盒
+  （闭包引用保守保留），无跳转循环去掉状态盒，箭头函数省掉无谓 `_js_this`
+  包装；`_js_callN`/`_js_constructN` 位置参数快路径（含 rest/wide/≤5 参数）。
+- `_js_add/_js_sub/_js_mul/_js_mod` 对整数值 float/int 走本机 int 运算，
+  避免循环计数/坐标每步分配 48B float box；`_js_args_tag` 把 `arguments`
+  标记放入 listbuf 未用元数据字，不再每次调用在全局数组侧表里泄漏一个
+  属性 bag（GC 标记停顿从 2–4s 降到约 1.3–1.6s）。
+- 数组索引快路径与 64 槽 Bloom 掩码（`_js_arr_props_mask/_js_arr_imask/_js_ta_mask`）
+  只用列表槽位保存标记，避免 Yac 63-bit int 位图溢出造成误跳过；typed array
+  写入前仍验证真实 `$ta` 属性，Bloom 命中只作为预筛不当作结论。
+- `_js_get_h` 增加数组/字符串 `.length` 以及无原型对象缺省属性的快路径；
+  `_js_proto_map_has/_js_proto_has_any/_js_isproto/_js_instanceof` 改为顶层尾
+  递归，去掉每次调用分配闭包；构造器→原型、rest 标记、函数属性/长度、
+  `call/apply/bind` 增加直接映射缓存（512/256 槽）。
+- 浏览器 catch-up 预算计划 `js_browser_catchup_plan`（未测量 tick 最多 1 个，
+  慢 frame/慢 tick 自动禁用），扩展 `tests/app/catchup.yac` 覆盖 p1..p5。
+
+### B 类：对象/浏览器 stub 完整性
+
+- 补全/修复 JS 对象原型与函数属性侧表：`_js_fn_len` 代码指针侧表、
+  `_js_fnprops_find` 缓存、rest/wide 标记缓存、`_js_hprops` 与
+  `_js_fn_getp` 统一；`Object.prototype` 相关构造/原型缓存使 `new`/
+  `instanceof` 不再每次探测 imap。
+- `Canvas2D`/YUI 符号指针缓存：`yui_sym2` 与各 canvas wrapper 解析一次
+  符号并缓存函数指针；浏览器 frame 配置 env 只读一次；减少每帧 Win32
+  env 查询与 dlsym。
+- 回归：`probe_final` 覆盖 `[object Arguments]` 标记、数组自定义属性、
+  typed array 碰撞、proto0 缺省属性、setter/构造/`call/apply`；
+  `tests/pkg/lang_js*.yac` 增加 `args_tostring_tag`、`array_custom_props`、
+  `arith_integral_float`，并更新已过时的 `do-while`（无跳转循环已不生成
+  `_sc`）与 `proto_cycle`（应输出 `undefined`）期望。
+- 构建/验证：`build/test_tmp/main_tetris_new82.exe`（当前 `main_opt21.yac`，
+  `yc_e2` 07:15 编译）；headless（`YUI_HEADLESS=1 YUI_AUTO_FRAMES=260`
+  `YAC_CLICK_TEXT=单人` `YAC_AUTO_KEY=Enter`）菜单→单人→游戏正常，
+  游戏帧 `fill=6695`，无 JS 异常；`tests/app/catchup.yac` rc=42。
+  性能从 new78 中位 72.55ms/frame 降到约 64–67ms/frame（new82 中位
+  66.83ms，波动 65–68ms）。
+- 已知剩余：headless 每帧仍约 65ms（大量 Pixi 指令构建/运行时调用与
+  每约 100 帧一次约 1.5s 的 GC 停顿，分配量约 10MB/frame），固定 1/60
+  重力仍比 60Hz 慢数倍；CanvasRenderer 不支持 `OutlineFilter`，底部 ghost
+  仍呈实心；真实窗口 SDL present/层叠问题未变。原生
+  `app/native/yui_yac.c` 已恢复 HEAD，`libyui_yac.so` 已按 HEAD 重建。
