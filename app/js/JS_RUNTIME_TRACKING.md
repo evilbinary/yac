@@ -2434,3 +2434,15 @@ scene-state；首帧照样渲染，但之后永远不再推进。
 - 同时修复 `_browser_snap_draw` 中 Yac `not ... or ...` 优先级导致 `YAC_CANVAS_SHOT` 下对离屏 canvas 每 draw 都保存 BMP 的问题（改为显式 `if _browser_shot_on_draw then ...`），headless 截图耗时从 ~60–80s 降到约 15s。
 - 验证：`new133_300.png`（由 `new133_300.bmp` 转换）ghost 恢复白色空心、SPEED/LINES/SCORE 文字恢复（与 new98/new100/new123 像素统计一致：非黑像素 13589、白色 236）；`make test-app` 7/7 PASS；`app/js/js.exe --run` accessor/delete/JSON 用例通过；new133 同 session 单次 32.135ms wall / 15.479ms CPU（new130 32.249/15.479），性能没有回退。
 
+##### 2026-12-21 追加：Windows 可移植运行与路径解析（new134）
+
+- **问题/根因**（B 类：stub/路径完整性）：换一台没有 MSYS2 PATH 的 Windows 或从别的 cwd 启动时，`libyui_yac.so` / `libyui_canvas.so`（实际是 PE DLL）加载失败，随后只看到 `yui: symbol missing in libyui_yac.so`。三个原因：① `pkg/gui/yui.yac` 只按 cwd 相对路径找库，`app/js/browser.yac` 的 assets/json 路径同样只认 cwd；② glue 依赖的 SDL2/SDL2_ttf/SDL2_image 及其 MinGW 传递 DLL（共 39 个）没有打包，`LoadLibraryA` 因缺依赖返回 0；③ `app/native/yui_yac.c` 的 canvas 文字字体路径用 CRT `getenv("YUI_ASSETS")`，不会读取传给 `yui_bridge_boot` 的 assets 参数，换 cwd 后 HUD 文字字体找不到。
+- **通用修复**：
+  - `pkg/os/env.yac` 新增 `exe_path/exe_dir`（Windows 动态 `GetProcAddress` 调 `GetModuleFileNameA`，失败回退 `argv[0]`）和 `set`（同步 `SetEnvironmentVariableA`、msvcrt `_putenv` 与 Yac env cache，使 native glue 的 C `getenv` 可见）。
+  - `pkg/gui/yui.yac` 的库候选优先按 exe 目录/flat、`native/`、`app/native/`、`lib/`、`../native/`，再保留原 cwd 相对回退；缓存默认加载尝试避免找不到库时每个符号重复 `LoadLibrary`；`yui_missing` 区分“库未加载/缺 DLL 依赖”和“符号缺失”。
+  - `app/js/browser.yac` 的 `_dom_assets`/`_dom_json`/`_browser_image_path` 优先按 exe 目录解析并保留原 cwd 回退；目录探测改用真实文件（`Roboto-Regular.ttf`、`zpix.woff2`），因为 `fs.io.exists` 基于 `read_file` 不能判断目录；`_dom_ensure` 启动 boot 前 `env_set("YUI_ASSETS", resolved_assets)`。
+  - `tools/package_win64.py`：递归解析 `libyui_yac.so`/`libyui_canvas.so` 的 PE import 闭包，收集 39 个 MinGW/SDL DLL，复制 exe、glue、`app/js/yac-app.json`、`app/js/assets`、yui `assets/` 到 `build/dist/yac-tetris-win64/` 并生成 zip。Windows 布局 `tetris.exe + libyui_*.so + *.dll + app/js/... + assets/`。
+- **回归/验证**：
+  - `tests/pkg/env.yac` 增加 `set/get/exe_path/exe_dir` 往返；新增 `tests/app/paths.yac`（从 `build/test_tmp` 运行仍能解析 yui assets/json/图片路径）并注册进 `tests/run.yac`；`make test-app` 8/8 PASS，`pkg_env` rc=42。
+  - 在仅保留 `SystemRoot/System32` PATH（无 MSYS2/msys DLL 搜索路径）、cwd 为临时目录的干净环境中运行 `build/dist/yac-tetris-win64/tetris.exe`，headless frame 300 截图成功：`build/test_tmp/new134_portable_300.png`（HUD 文字与白色空心 ghost 正常；与 new133 像素统计一致：nonblack 13544 vs 13589、white 236、purple 630）。
+  - new134 同 session 基准 32.013ms wall / 15.527ms CPU（new133 32.446/15.381），无明显回退；`app/native/yui_yac.c` 保持 HEAD 未改。

@@ -91,6 +91,34 @@ PATH=/mingw64/bin:$PATH gdb -batch -ex 'set breakpoint pending on' \
   换路径仍可用 `yui_bridge_open(path)`。
 - ccall 只能把数字/C 字符串传进去，返回值是字符串的一律回来是 `void*`。
 
+## Windows 便携包（无需 MSYS2 / 不依赖 cwd）
+
+`app/native/libyui_yac.so`、`libyui_canvas.so` 实际是 PE DLL（保留 `.so` 名字用于 dlopen 兼容），
+并依赖 SDL2/SDL2_ttf/SDL2_image 及 MinGW 传递 DLL。要复制到别的 Windows x64 机器上运行，
+必须把这些 DLL 和资源一起打包。仓库自带打包脚本：
+
+```bash
+python3 tools/package_win64.py   --exe build/test_tmp/main_tetris_new134.exe   --out build/dist/yac-tetris-win64   --exe-name tetris.exe   --mingw-bin E:/soft/msys2/mingw64/bin
+```
+
+产物布局（保持整目录一起复制；`tetris.exe` 可从任意 cwd/快捷方式启动）：
+
+```
+yac-tetris-win64/
+  tetris.exe
+  libyui_yac.so, libyui_canvas.so
+  SDL2.dll, SDL2_ttf.dll, SDL2_image.dll, ... (脚本递归收集的 39 个依赖 DLL)
+  app/js/yac-app.json
+  app/js/assets/...        (游戏图片/字体)
+  assets/...               (yui 字体/主题，含 Roboto-Regular.ttf)
+```
+
+运行时库/资源按 exe 所在目录解析（`pkg/os/env.yac` 的 `exe_dir`，`pkg/gui/yui.yac` 和
+`app/js/browser.yac` 的候选路径），也保留旧 cwd 相对回退与环境变量覆盖：
+`YAC_YUI_LIB`、`YAC_YUI_CANVAS_LIB`、`YAC_ASSETS`、`YUI_ASSETS`、`YAC_APP_JSON`。
+启动时如未设置 `YUI_ASSETS`，browser stub 会把解析到的 assets 目录同步到 CRT 环境，
+确保 `yui_yac.c` 的 canvas 文字字体路径也能在非仓库 cwd 下加载。
+
 ## 两个坑（都踩过，症状很像"崩在 yui 初始化"）
 
 1. **`.so` 只导出 cJSON 符号**：`libcjson.a` 里的 `CJSON_PUBLIC` 带 `__declspec(dllexport)`，

@@ -1,0 +1,15 @@
+/* Portable path regression: executable-relative lookup must find the yui
+ * assets, app/js/yac-app.json and game assets even when cwd is not the repo
+ * root (e.g. launching a packaged exe from build/test_tmp or Explorer). */
+import js.browser { _dom_assets, _dom_json, _browser_image_path }
+import os.env { exe_dir }
+import fs.io { exists }
+
+let d = exe_dir(0)
+let ya = _dom_assets(0)
+let yj = _dom_json(0)
+let ip = _browser_image_path("assets/gameplay/b1.png")
+let ok = str_len(d) > 0 and str_len(ya) > 0 and exists(str_cat(ya, "/Roboto-Regular.ttf"))
+         and str_len(yj) > 0 and exists(yj)
+         and str_len(ip) > 0 and exists(ip)
+if ok then 42 else 0

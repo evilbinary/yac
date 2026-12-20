@@ -23,11 +23,12 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_false, _js_st_empty, _js_st_id, _js_st_spin,
   _js_st_raf, _js_st_caf, _js_st_timeout, _js_st_interval, _js_st_clear_timeout, _js_st_run_timers, _js_st_canvasC, _js_st_ctx2dC, _js_st_imageC,
   _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_urlC, _js_st_cib, js_browser_stub, js_browser_boot,
-  js_browser_canvas, js_browser_listener_count, js_browser_sync_pixi, js_browser_dispatch_test, js_browser_catchup_ticks, js_browser_catchup_plan
+  js_browser_canvas, js_browser_listener_count, js_browser_sync_pixi, js_browser_dispatch_test, js_browser_catchup_ticks, js_browser_catchup_plan,
+  _dom_assets, _dom_json, _browser_image_path
 import data.fmap { fmap_new, fmap_get, fmap_get_h, fmap_put, fmap_put_acc }
 import fs.io { write_file, exists }
 import gui.yui { yui_bridge_open, yui_bridge_open_default, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_image, yui_canvas_size, yui_canvas_set_draw, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_click_is, yui_click_set, yui_key_poll, yui_key_set, yui_key_pop, yui_key_pop_type, yui_screenshot, yui_window_size, yui_update }
-import os.env { get as env_get }
+import os.env { get as env_get, set as env_set, exe_dir }
 
 import text.str { trim, find }
 import num.math { ftoi, sin, cos, pi, abs, min, max }
@@ -797,25 +798,44 @@ let _ = box_set(_dom_tried, 0)
 
 let _dom_ok(_) = box_get(_dom_lib) != 0
 
-/* Asset root for yui (fonts/themes). "" keeps yui's own default, which is
- * `app/assets` relative to the cwd -- the yui checkout here lives in a sibling
- * directory, so set YUI_ASSETS=../yui/app/assets instead of copying 17MB of
- * fonts into app/. */
+/* Asset root for yui (fonts/themes). A portable layout ships `assets/` next
+ * to the exe; in-tree development keeps the sibling yui checkout. Check the
+ * executable directory first so Explorer/shortcut launches work from any cwd. */
 let _dom_assets(_) =
   let v = env_get("YUI_ASSETS") in
   if v != 0 then v
-  else if exists("../yui/app/assets") then "../yui/app/assets"
-  else if exists("../../yui/app/assets") then "../../yui/app/assets"
-  else if exists("../../../yui/app/assets") then "../../../yui/app/assets"
-  else ""
+  else
+    let d = exe_dir(0) in
+    let p1 = str_cat(d, "/assets") in
+    let p2 = str_cat(d, "/app/assets") in
+    let p3 = str_cat(d, "/../../../yui/app/assets") in
+    let p4 = str_cat(d, "/../../yui/app/assets") in
+    if exists(str_cat(p1, "/Roboto-Regular.ttf")) then p1
+    else if exists(str_cat(p2, "/Roboto-Regular.ttf")) then p2
+    else if exists(str_cat(p3, "/Roboto-Regular.ttf")) then p3
+    else if exists(str_cat(p4, "/Roboto-Regular.ttf")) then p4
+    else if exists("../yui/app/assets/Roboto-Regular.ttf") then "../yui/app/assets"
+    else if exists("../../yui/app/assets/Roboto-Regular.ttf") then "../../yui/app/assets"
+    else if exists("../../../yui/app/assets/Roboto-Regular.ttf") then "../../../yui/app/assets"
+    else ""
 
 let _dom_json(_) =
   let v = env_get("YAC_APP_JSON") in
   if v != 0 then v
-  else if exists("app/js/yac-app.json") then "app/js/yac-app.json"
-  else if exists("../../app/js/yac-app.json") then "../../app/js/yac-app.json"
-  else if exists("../app/js/yac-app.json") then "../app/js/yac-app.json"
-  else "app/js/yac-app.json"
+  else
+    let d = exe_dir(0) in
+    let p1 = str_cat(d, "/app/js/yac-app.json") in
+    let p2 = str_cat(d, "/yac-app.json") in
+    let p3 = str_cat(d, "/../../app/js/yac-app.json") in
+    let p4 = str_cat(d, "/../app/js/yac-app.json") in
+    if exists(p1) then p1
+    else if exists(p2) then p2
+    else if exists(p3) then p3
+    else if exists(p4) then p4
+    else if exists("app/js/yac-app.json") then "app/js/yac-app.json"
+    else if exists("../../app/js/yac-app.json") then "../../app/js/yac-app.json"
+    else if exists("../app/js/yac-app.json") then "../app/js/yac-app.json"
+    else "app/js/yac-app.json"
 
 let _dom_ensure(_) =
   if box_get(_dom_tried) != 0 then box_get(_dom_root)
@@ -823,10 +843,14 @@ let _dom_ensure(_) =
     let _ = box_set(_dom_tried, 1) in
     let lib = yui_bridge_open_default(0) in
     let _ = box_set(_dom_lib, lib) in
-    let _ = if lib == 0 then print("yui: dlopen libyui_yac.so failed (build: make -C app so)") else 0 in
+    let _ = if lib == 0 then print("yui: dlopen libyui_yac.so failed (keep libyui_yac.so and SDL2*.dll next to the exe; build: make -C app so)") else 0 in
     if lib == 0 then 0
     else
-      let r = yui_bridge_boot(_dom_json(0), _dom_assets(0)) in
+      let assets = _dom_assets(0) in
+      /* yui_yac.c's canvas-text font lookup reads YUI_ASSETS through CRT
+       * getenv; publish the resolved directory so HUD text works off-cwd. */
+      let _ = if str_len(assets) > 0 then env_set("YUI_ASSETS", assets) else 0 in
+      let r = yui_bridge_boot(_dom_json(0), assets) in
       let _ = if r != 0 then print(str_cat("yui: boot failed rc=", int_to_str(r))) else 0 in
       let _ = box_set(_dom_root, r) in
       r
@@ -2556,7 +2580,20 @@ let _browser_url_path(s) =
   rec(0, 0)
 let _browser_image_path(src) =
   let root = env_get("YAC_ASSETS") in
-  let root = if root == 0 then "app/js" else root in
+  let root =
+    if root != 0 then root
+    else
+      let d = exe_dir(0) in
+      let r1 = str_cat(d, "/app/js") in
+      let r2 = str_cat(d, "/../../app/js") in
+      let r3 = str_cat(d, "/../app/js") in
+      if exists(str_cat(r1, "/assets/zpix.woff2")) then r1
+      else if exists(str_cat(r2, "/assets/zpix.woff2")) then r2
+      else if exists(str_cat(r3, "/assets/zpix.woff2")) then r3
+      else if exists("app/js/assets/zpix.woff2") then "app/js"
+      else if exists("../../app/js/assets/zpix.woff2") then "../../app/js"
+      else if exists("../app/js/assets/zpix.woff2") then "app/js"
+      else "app/js" in
   let n = str_len(src) in
   /* Pixi resolves relative asset URLs against location.href. With the HTTP
    * host now configured it produces http://server/assets/..., while the

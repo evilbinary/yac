@@ -3,7 +3,7 @@
 
 package gui.yui
 import data.fmap { fmap_new, fmap_get, fmap_put }
-import os.env { get as env_get }
+import os.env { get as env_get, exe_dir }
 export yui_open, yui_init, yui_tick, yui_set_text, yui_click_is, yui_click_set, yui_shutdown, yui_game_boot, yui_key, yui_key_poll, yui_key_pop, yui_key_pop_type, yui_key_set, yui_game_vel, yui_game_get, yui_game_pos, yui_game_spawn, yui_game_box, yui_game_hit, yui_game_cull, yui_game_burst, yui_rand,
   yui_sym2, yui_bridge_open, yui_bridge_open_default, yui_bridge_boot, yui_bridge_create, yui_bridge_del,
   yui_bridge_put_text, yui_bridge_put_bg, yui_bridge_pump, yui_bridge_tick_quit, yui_bridge_should_quit,
@@ -79,13 +79,25 @@ let yui_open_first(xs, i) =
   if i >= len(xs) then 0
   else (let h = yui_open(nth(xs, i)) in if h != 0 then h else yui_open_first(xs, i + 1))
 
-let yui_lib_cands(name) = [
-  str_cat("app/native/", name),
-  str_cat("../../app/native/", name),
-  str_cat("../app/native/", name),
-  str_cat("native/", name),
-  str_cat("../native/", name),
-  name]
+let yui_lib_cands(name) =
+  /* Portable Windows layout puts the glue and its MinGW dependency DLLs next
+   * to the exe. Resolve from the executable directory first so launching via
+   * a shortcut or a different working directory still works; keep the old
+   * cwd-relative spellings for in-tree development. */
+  let d = exe_dir(0) in
+  [str_cat(d, str_cat("/", name)),
+   str_cat(d, str_cat("/native/", name)),
+   str_cat(d, str_cat("/app/native/", name)),
+   str_cat(d, str_cat("/lib/", name)),
+   str_cat(d, str_cat("/../native/", name)),
+   str_cat(d, str_cat("/../../app/native/", name)),
+   str_cat(d, str_cat("/../app/native/", name)),
+   str_cat("app/native/", name),
+   str_cat("../../app/native/", name),
+   str_cat("../app/native/", name),
+   str_cat("native/", name),
+   str_cat("../native/", name),
+   name]
 
 let yui_lib_default(_) =
   let p = env_get("YAC_YUI_LIB") in
@@ -102,6 +114,8 @@ let yui_sym(name) = ccall("dlsym", 0, name)
 
 let yui_h = box_new()          /* dlopen handle */
 let _ = box_set(yui_h, 0)
+let yui_h_tried = box_new()    /* avoid retrying six LoadLibrary paths per symbol */
+let _ = box_set(yui_h_tried, 0)
 let yui_cv_h = box_new()       /* optional Canvas2D-only companion library */
 let _ = box_set(yui_cv_h, 0)
 let yui_symc = box_new()       /* sym cache: name -> fn ptr */
@@ -126,7 +140,11 @@ let yui_sym2_miss(name) =
   /* Lazy open: a program that only calls yui_init (the documented surface)
    * never calls yui_bridge_open, and every symbol then looked "missing"
    * (2026-10-29). The default path matches app/js. */
-  let _ = if box_get(yui_h) == 0 then box_set(yui_h, yui_lib_default(0)) else 0 in
+  let _ = if box_get(yui_h) == 0 then
+    (if box_get(yui_h_tried) != 0 then 0
+     else (let h = yui_lib_default(0) in
+           (let _ = box_set(yui_h_tried, 1) in box_set(yui_h, h))))
+    else 0 in
   let m = box_get(yui_symc) in
   let m2 = if m == 0 then fmap_new(0) else m in
   let _ = if m == 0 then box_set(yui_symc, m2) else 0 in
@@ -204,7 +222,12 @@ let yui_missing(name) =
       if kind(name) == 3 then
         (if str_len(name) > 80 then str_slice(name, 0, 80) else name)
       else "<nonstr>" in
-    let _ = print(str_cat("yui: symbol missing in libyui_yac.so: ", nm)) in
+    let msg =
+      if box_get(yui_h) == 0 then
+        str_cat("yui: libyui_yac.so not loaded (missing file or DLL dependency; symbol ",
+          str_cat(nm, ")"))
+      else str_cat("yui: symbol missing in libyui_yac.so: ", nm) in
+    let _ = print(msg) in
     -1
 
 let yui_c0(name) =
