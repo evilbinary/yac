@@ -2427,3 +2427,10 @@ scene-state；首帧照样渲染，但之后永远不再推进。
 - 对象 map accessor 标志位与 `fmap_put_acc` 覆盖 JS `Object.defineProperty` 的 getter/setter、对象/静态 accessor、翻译器 RegExp `lastIndex` 模板及 `defineProperties`；修复单 cons 对象下 accessor map 在内联读路径被误当普通值返回的问题（`own_accessor_and_regex` 回归）。
 - 修复 delete tombstone 在 JSON/Object.keys/Object.assign/debug repr/静态属性复制中的残留。
 - 保持 `_js_get_h` 内联快速路径的回退完整性：非 `$o`、cap≤0/forwarded、key 指针不等（动态/碰撞）、tombstone、accessor、debug watch、map accessor 标志均回退原运行时函数；不改变原型/函数属性/浏览器 stub 语义。
+
+##### 2026-12-21 追加修复（new133）
+
+- **回归定位**：new132 截图（`new132_300.png`）中空心 ghost 和 HUD 文字消失，原因是 `app/js/browser.yac` 中 19 处 DOM/Canvas accessor（`document.body/head`、节点 `textContent/childNodes`、`ctx.filter`、canvas `width/height`、`img.src` 等）仍用原始 `fmap_put` 写入 `["$acc",...]`，没有设置 map 的 accessor 标志位；`_js_get_h` 内联快速路径据此误把 accessor 列表当普通值返回，导致 `ctx.filter` 与 Pixi Text 读取的 canvas 宽高/文本属性异常。修复：browser.yac 全部改用 `fmap_put_acc`，并新增 `tests/app/canvas.yac` 断言 `_js_get_h` 读 `ctx.filter`/`canvas.width` accessor 返回真实 getter 值。
+- 同时修复 `_browser_snap_draw` 中 Yac `not ... or ...` 优先级导致 `YAC_CANVAS_SHOT` 下对离屏 canvas 每 draw 都保存 BMP 的问题（改为显式 `if _browser_shot_on_draw then ...`），headless 截图耗时从 ~60–80s 降到约 15s。
+- 验证：`new133_300.png`（由 `new133_300.bmp` 转换）ghost 恢复白色空心、SPEED/LINES/SCORE 文字恢复（与 new98/new100/new123 像素统计一致：非黑像素 13589、白色 236）；`make test-app` 7/7 PASS；`app/js/js.exe --run` accessor/delete/JSON 用例通过；new133 同 session 单次 32.135ms wall / 15.479ms CPU（new130 32.249/15.479），性能没有回退。
+

@@ -24,7 +24,7 @@ export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
   _js_st_raf, _js_st_caf, _js_st_timeout, _js_st_interval, _js_st_clear_timeout, _js_st_run_timers, _js_st_canvasC, _js_st_ctx2dC, _js_st_imageC,
   _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_urlC, _js_st_cib, js_browser_stub, js_browser_boot,
   js_browser_canvas, js_browser_listener_count, js_browser_sync_pixi, js_browser_dispatch_test, js_browser_catchup_ticks, js_browser_catchup_plan
-import data.fmap { fmap_new, fmap_get, fmap_get_h, fmap_put }
+import data.fmap { fmap_new, fmap_get, fmap_get_h, fmap_put, fmap_put_acc }
 import fs.io { write_file, exists }
 import gui.yui { yui_bridge_open, yui_bridge_open_default, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_image, yui_canvas_size, yui_canvas_set_draw, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_click_is, yui_click_set, yui_key_poll, yui_key_set, yui_key_pop, yui_key_pop_type, yui_screenshot, yui_window_size, yui_update }
 import os.env { get as env_get }
@@ -1434,21 +1434,21 @@ let _dom_node(tag, id) =
   let _ = fmap_put(_omap(o), "style", st) in
   /* Accessors, not snapshots: appendChild/removeChild replace `$kids`, and
    * React reads childNodes/children after mutating the tree. */
-  let _ = fmap_put(_omap(o), "childNodes", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "childNodes", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$kids"), _js_st_noop]) in
-  let _ = fmap_put(_omap(o), "children", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "children", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$kids"), _js_st_noop]) in
-  let _ = fmap_put(_omap(o), "parentNode", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "parentNode", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$parent"),
     fun(v) -> (let _ = fmap_put(_omap(o), "$parent", v) in v)]) in
-  let _ = fmap_put(_omap(o), "firstChild", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "firstChild", ["$acc",
     fun(_) -> (let ks = fmap_get(_omap(o), "$kids") in if len(ks) == 0 then 0 else nth(ks, 0)),
     _js_st_noop]) in
-  let _ = fmap_put(_omap(o), "lastChild", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "lastChild", ["$acc",
     fun(_) -> (let ks = fmap_get(_omap(o), "$kids") in if len(ks) == 0 then 0 else nth(ks, len(ks) - 1)),
     _js_st_noop]) in
-  let _ = fmap_put(_omap(o), "nextSibling", ["$acc", fun(_) -> _dom_sibling(o, 1), _js_st_noop]) in
-  let _ = fmap_put(_omap(o), "previousSibling", ["$acc", fun(_) -> _dom_sibling(o, 0), _js_st_noop]) in
+  let _ = fmap_put_acc(_omap(o), "nextSibling", ["$acc", fun(_) -> _dom_sibling(o, 1), _js_st_noop]) in
+  let _ = fmap_put_acc(_omap(o), "previousSibling", ["$acc", fun(_) -> _dom_sibling(o, 0), _js_st_noop]) in
   let _ = fmap_put(_omap(o), "appendChild", fun(c) -> _dom_append(o, c)) in
   let _ = fmap_put(_omap(o), "insertBefore", fun(c, ref) -> _dom_insert_before(o, c, ref)) in
   let _ = fmap_put(_omap(o), "replaceChild", fun(nw, old) ->
@@ -1490,16 +1490,16 @@ let _dom_node(tag, id) =
   let _ = fmap_put(_omap(o), "load", _js_st_noop) in
   let _ = fmap_put(_omap(o), "addEventListener", _js_st_noop) in
   let _ = fmap_put(_omap(o), "removeEventListener", _js_st_noop) in
-  let _ = fmap_put(_omap(o), "textContent", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "textContent", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$text"),
     fun(v) -> _dom_set_text(o, v)]) in
   let _ = fmap_put(_omap(o), "innerText", fmap_get(_omap(o), "textContent")) in
   /* Text nodes are updated by React through `nodeValue`/`data`; route both to
    * the same `$text` the YUI bridge renders. */
-  let _ = fmap_put(_omap(o), "nodeValue", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "nodeValue", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$text"),
     fun(v) -> _dom_set_text(o, v)]) in
-  let _ = fmap_put(_omap(o), "data", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "data", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$text"),
     fun(v) -> _dom_set_text(o, v)]) in
   o
@@ -1584,9 +1584,9 @@ let _ = fmap_put(_omap(_dom_hooks), "document", fun(_) -> _dom_document(0))
 let _ = fmap_put(_omap(_dom_hooks), "documentById", fun(id) -> _dom_get_by_id(id))
 /* Mount points: translated apps call document.body.appendChild(...). They must
  * resolve to the real node, so they are registered here (after _dom_document). */
-let _ = fmap_put(_omap(_js_st_doc0), "documentElement", ["$acc", fun(_) -> _dom_document(0), _js_st_noop])
-let _ = fmap_put(_omap(_js_st_doc0), "body", ["$acc", fun(_) -> _dom_document(0), _js_st_noop])
-let _ = fmap_put(_omap(_js_st_doc0), "head", ["$acc", fun(_) -> _dom_document(0), _js_st_noop])
+let _ = fmap_put_acc(_omap(_js_st_doc0), "documentElement", ["$acc", fun(_) -> _dom_document(0), _js_st_noop])
+let _ = fmap_put_acc(_omap(_js_st_doc0), "body", ["$acc", fun(_) -> _dom_document(0), _js_st_noop])
+let _ = fmap_put_acc(_omap(_js_st_doc0), "head", ["$acc", fun(_) -> _dom_document(0), _js_st_noop])
 
 /* ---- Canvas2D / browser scheduler ---------------------------------------
  * Canvas pixels live in the native bridge (SDL ARGB framebuffer); this package
@@ -1671,11 +1671,12 @@ let _ = box_set(_browser_draw_n, 0)
 /* CI: overwrite the capture file with the display canvas before each draw
  * op. The last write before a hang is the furthest rendered state. */
 let _browser_snap_draw(cid) =
-  if not _browser_shot_on_draw or cid == 0
-     or cid != box_get(_browser_game_cid) then 0
-  else
-    (let p = env_get("YAC_CANVAS_SHOT") in
-     if p == 0 then 0 else yui_canvas_snapshot(cid, p))
+  if _browser_shot_on_draw then
+    (if cid == 0 or cid != box_get(_browser_game_cid) then 0
+     else
+       (let p = env_get("YAC_CANVAS_SHOT") in
+        if p == 0 then 0 else yui_canvas_snapshot(cid, p)))
+  else 0
 
 let _browser_hv(c) =
   if c >= 48 and c <= 57 then c - 48
@@ -2447,7 +2448,7 @@ let _browser_ctx(cv) =
   let _ = box_set(fstr, "none") in
   let fsb = box_new() in
   let _ = box_set(fsb, 0) in
-  let _ = fmap_put(_omap(o), "filter", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "filter", ["$acc",
     fun(_) -> box_get(fstr),
     fun(v) -> (let _ = box_set(fstr, v) in box_set(fsb, _browser_filter_parse(v)))]) in
   let o = _browser_ctx_base(o, cv, cid, mb) in
@@ -2501,12 +2502,12 @@ let _browser_canvas(w0, h0) =
   let _ = fmap_put(_omap(o), "$ctx", 0) in
   let _ = fmap_put(_omap(o), "$tag", "canvas") in
   let _ = fmap_put(_omap(o), "style", cons("$o", fmap_new(0))) in
-  let _ = fmap_put(_omap(o), "width", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "width", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$cw"),
     fun(v) -> (let w2 = _browser_dim(v) in
       (let _ = fmap_put(_omap(o), "$cw", w2) in
        (let _ = yui_canvas_resize(id, w2, fmap_get(_omap(o), "$ch")) in 0)))]) in
-  let _ = fmap_put(_omap(o), "height", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "height", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$ch"),
     fun(v) -> (let h2 = _browser_dim(v) in
       (let _ = fmap_put(_omap(o), "$ch", h2) in
@@ -2640,10 +2641,10 @@ let _browser_image(_) =
   let _ = fmap_put(_omap(o), "$cw", 1) in
   let _ = fmap_put(_omap(o), "$ch", 1) in
   let _ = fmap_put(_omap(o), "$cvid", cid) in
-  let _ = fmap_put(_omap(o), "width", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "width", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$cw"),
     fun(v) -> fmap_put(_omap(o), "$cw", v)]) in
-  let _ = fmap_put(_omap(o), "height", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "height", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$ch"),
     fun(v) -> fmap_put(_omap(o), "$ch", v)]) in
   let _ = fmap_put(_omap(o), "naturalWidth", 1) in
@@ -2652,7 +2653,7 @@ let _browser_image(_) =
   let _ = fmap_put(_omap(o), "crossOrigin", "") in
   let _ = fmap_put(_omap(o), "onload", 0) in
   let _ = fmap_put(_omap(o), "onerror", 0) in
-  let _ = fmap_put(_omap(o), "src", ["$acc",
+  let _ = fmap_put_acc(_omap(o), "src", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$src"),
     fun(v) -> (let _ = fmap_put(_omap(o), "$src", v) in
       (let ok = _browser_image_load(o, v) in

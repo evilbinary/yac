@@ -4,11 +4,12 @@
  *   ./yc.exe --pkg src-self,app tests/app/canvas.yac -o build/test_tmp/app_canvas.exe
  */
 import js.browser { js_browser_canvas }
-import lang.jsrt { _js_get, _js_set }
+import lang.jsrt { _js_get, _js_set, _js_get_h }
 import lang.jsabi { _js_apply, _js_call6, _js_call7, _js_call8 }
 import gui.yui { yui_canvas_snapshot, yui_canvas_pixel, yui_canvas_image, yui_canvas_draw_canvas, yui_click_set, yui_click_is }
 import fs.io { exists }
 import data.fmap { fmap_new }
+import lang.object { obj_hash }
 
 let call(o, m, xs) = _js_apply(_js_get(o, m), xs)
 
@@ -102,6 +103,7 @@ let fctx = call(fcv, "getContext", ["2d"])
 let _ = _js_set(fctx, "filter", "outline(2,16777215,255,1)")
 let _ = call(fctx, "drawImage", [src, 0, 0, 8, 8, 4, 4, 8, 8])
 let _ = _js_set(fctx, "filter", "none")
+let filtget = _js_get_h(fctx, "filter", obj_hash("filter"))
 let fcid = _js_get(fcv, "$cvid")
 let pxf_edge = yui_canvas_pixel(fcid, 4, 4)
 let pxf_mid = yui_canvas_pixel(fcid, 8, 8)
@@ -126,6 +128,7 @@ let hw = _js_get(huge, "$cw")
 let hh = _js_get(huge, "$ch")
 let _ = _js_set(cv, "width", 587270752)
 let cw2 = _js_get(cv, "width")
+let cw2h = _js_get_h(cv, "width", obj_hash("width"))
 
 let c6 = fun(a, b, c, d, e, f) -> a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + f
 let c7 = fun(a, b, c, d, e, f, g) -> c6(a, b, c, d, e, f) * 10 + g
@@ -135,6 +138,7 @@ let callok = _js_call6(c6, 1, 2, 3, 4, 5, 6) == 123456
              and _js_call8(c8, 1, 2, 3, 4, 5, 6, 7, 8) == 12345678
 
 let ok = ctx != 0 and mw > 0 and cid != 0 and exists(p) and filtok
+         and filtget == "none" and cw2h == 1
          and hw == 1 and hh == 1 and cw2 == 1
          and band(pxs, 65280) != 0 and band(pxs, 16711680) == 0
          and band(pxt, 65280) != 0 and band(pxt, 16711680) == 0
