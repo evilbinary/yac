@@ -3726,7 +3726,7 @@ let js_regexp_obj(pe, fe, st) =
   let _ = box_set(st_obj(st), 1) in
   let _ = box_set(st_fmap(st), 1) in
   let _ = box_set(st_jslib(st), 1) in
-  js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _last = box_new() in (let _ = box_set(_last, 0) in (let _o = _js_obj(_js_ctor_proto(_js_regexp_ctor)) in (let _ = fmap_put(nth(_o, 1), \"source\", _p) in (let _ = fmap_put(nth(_o, 1), \"flags\", _f) in (let _ = fmap_put(nth(_o, 1), \"lastIndex\", [\"$acc\", fun(_) -> box_get(_last), fun(v) -> box_set(_last, _js_int(v))]) in (let _ = fmap_put(nth(_o, 1), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(nth(_o, 1), \"exec\", fun(a0, a1) -> js_regex_exec(_p, _f, _last, a0)) in _o))))))))))"])
+  js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _last = box_new() in (let _ = box_set(_last, 0) in (let _o = _js_obj(_js_ctor_proto(_js_regexp_ctor)) in (let _ = fmap_put(cget1(_o), \"source\", _p) in (let _ = fmap_put(cget1(_o), \"flags\", _f) in (let _ = fmap_put_acc(cget1(_o), \"lastIndex\", [\"$acc\", fun(_) -> box_get(_last), fun(v) -> box_set(_last, _js_int(v))]) in (let _ = fmap_put(cget1(_o), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(cget1(_o), \"exec\", fun(a0, a1) -> js_regex_exec(_p, _f, _last, a0)) in _o))))))))))"])
 
 
 /* Array and object literals live outside js_emit_expr. Thousands of nested
@@ -3830,16 +3830,16 @@ let js_obj_plain(ps, o, st) =
         let hh = nth(hashes, i) in
         let put =
           if hh >= 0 then
-            js_cat(["fmap_put_h(nth(", o, ", 1), ", nth(keys, i), ", ", nth(vals2, i), ", ", int_to_str(hh), ")"])
+            js_cat(["fmap_put_h(cget1(", o, "), ", nth(keys, i), ", ", nth(vals2, i), ", ", int_to_str(hh), ")"])
           else
-            js_cat(["fmap_put(nth(", o, ", 1), ", nth(keys, i), ", ", nth(vals2, i), ")"]) in
+            js_cat(["fmap_put(cget1(", o, "), ", nth(keys, i), ", ", nth(vals2, i), ")"]) in
         js_cat(["(let _ = ", put, " in ", go(i + 1), ")"]) in
     go(0)
   else
     let ks = js_fresh(st, "ks") in
     let vs = js_fresh(st, "vs") in
     let fill = js_fresh(st, "of") in
-    js_cat(["(let ", ks, " = ", js_rows(keys), " in (let ", vs, " = ", js_rows(vals2), " in (let ", fill, "(ci, i) = (if ci >= len(", ks, ") then 0 else (let kr = nth(", ks, ", ci) in (let vr = nth(", vs, ", ci) in (let adv = if i >= len(kr) then 1 else 0 in (let nci = if adv == 1 then ci + 1 else ci in (let ni = if adv == 1 then 0 else i + 1 in (let _ = if adv == 1 then 0 else fmap_put(nth(", o, ", 1), nth(kr, i), nth(vr, i)) in ", fill, "(nci, ni)))))))) in ", fill, "(0, 0))))"])
+    js_cat(["(let ", ks, " = ", js_rows(keys), " in (let ", vs, " = ", js_rows(vals2), " in (let ", fill, "(ci, i) = (if ci >= len(", ks, ") then 0 else (let kr = nth(", ks, ", ci) in (let vr = nth(", vs, ", ci) in (let adv = if i >= len(kr) then 1 else 0 in (let nci = if adv == 1 then ci + 1 else ci in (let ni = if adv == 1 then 0 else i + 1 in (let _ = if adv == 1 then 0 else fmap_put(cget1(", o, "), nth(kr, i), nth(vr, i)) in ", fill, "(nci, ni)))))))) in ", fill, "(0, 0))))"])
 
 let js_obj_spread(pair, o, ctx, st) =
   let so = js_fresh(st, "so") in
@@ -3847,14 +3847,14 @@ let js_obj_spread(pair, o, ctx, st) =
   let sw = js_fresh(st, "sw") in
   let si = str_cat(sw, "i") in
   let se = js_ex(nth(pair, 1), ctx, st) in
-  js_cat(["(let ", so, " = ", se, " in (let ", sk, " = _js_keys(", so, ") in (let ", sw, "(", si, ") = (if ", si, " < len(", sk, ") then (let _ = fmap_put(nth(", o, ", 1), nth(", sk, ", ", si, "), _js_get(", so, ", nth(", sk, ", ", si, "))) in ", sw, "(", si, " + 1)) else 0) in ", sw, "(0))))"])
+  js_cat(["(let ", so, " = ", se, " in (let ", sk, " = _js_keys(", so, ") in (let ", sw, "(", si, ") = (if ", si, " < len(", sk, ") then (let _ = fmap_put(cget1(", o, "), nth(", sk, ", ", si, "), _js_get(", so, ", nth(", sk, ", ", si, "))) in ", sw, "(", si, " + 1)) else 0) in ", sw, "(0))))"])
 
 let js_obj_acc(pair, o, ctx, st) =
   let ke = js_obj_key(nth(pair, 0), ctx, st) in
   let val = nth(pair, 1) in
   let isget = if nth(val, 1) == 0 then "0" else "1" in
   let fe = if nth(val, 1) == 0 then js_ex(nth(val, 2), ctx, st) else js_ex(nth(val, 1), ctx, st) in
-  js_cat(["_js_acc_put(nth(", o, ", 1), ", ke, ", ", isget, ", ", fe, ")"])
+  js_cat(["_js_acc_put(cget1(", o, "), ", ke, ", ", isget, ", ", fe, ")"])
 
 let js_obj_take(ys, ctx, st, acc) =
   if js_empty(ys) then [list_rev(acc), ys]
@@ -3954,13 +3954,13 @@ let js_obj_fill_emit(placed, o, i) =
   if i >= len(placed) then "0"
   else
     let e = nth(placed, i) in
-    js_cat(["(let _ = lsetkv(nth(", o, ", 1), ", int_to_str(nth(e, 0)), ", ", nth(e, 1), ", ", nth(e, 2), ") in ", js_obj_fill_emit(placed, o, i + 1), ")"]) 
+    js_cat(["(let _ = lsetkv(cget1(", o, "), ", int_to_str(nth(e, 0)), ", ", nth(e, 1), ", ", nth(e, 2), ") in ", js_obj_fill_emit(placed, o, i + 1), ")"]) 
 
 let js_obj_lit_fill(entries, o, cap) =
   let tbl = list_new_cap(cap) in
   let placed = js_obj_placed_go(entries, tbl, cap, 0, []) in
   let cnt = js_obj_tbl_count(tbl, cap, 0, 0) in
-  js_cat(["(let _ = lseti(nth(", o, ", 1), 1, ", int_to_str(cnt), ") in ", js_obj_fill_emit(placed, o, 0), ")"])
+  js_cat(["(let _ = lseti(cget1(", o, "), 1, ", int_to_str(cnt), ") in ", js_obj_fill_emit(placed, o, 0), ")"])
 
 let js_emit_obj(e, ctx, st) =
   let o = js_fresh(st, "obj") in
@@ -4055,21 +4055,21 @@ let js_emit_classexpr(e, ctx, st) =
         else if knd == "static" or knd == "staticasync" then
           let mode = if knd == "staticasync" then "async" else "method" in
           let fe = ex(["funexpr", "", nth(md, 2), rw(nth(md, 3)), mode]) in
-          let put = js_cat(["fmap_put(nth(box_get(", wb, "), 1), \"", js_esc(nth(md, 1)), "\", ", fe, ")"]) in
+          let put = js_cat(["fmap_put(cget1(box_get(", wb, ")), \"", js_esc(nth(md, 1)), "\", ", fe, ")"]) in
           js_cat(["(let _ = ", put, " in ", go2(i + 1), ")"])
         else if knd == "getter" or knd == "setter" or knd == "staticget" or knd == "staticset" then
           let fe = ex(["funexpr", "", nth(md, 2), rw(nth(md, 3))]) in
           let isget = if knd == "getter" or knd == "staticget" then "1" else "0" in
           let put =
             if knd == "staticget" or knd == "staticset" then
-              js_cat(["_js_acc_put(nth(box_get(", wb, "), 1), \"", js_esc(nth(md, 1)), "\", ", isget, ", ", fe, ")"])
+              js_cat(["_js_acc_put(cget1(box_get(", wb, ")), \"", js_esc(nth(md, 1)), "\", ", isget, ", ", fe, ")"])
             else
-              js_cat(["_js_acc_put(nth(_js_proto(\"", js_esc(key), "\"), 1), \"", js_esc(nth(md, 1)), "\", ", isget, ", ", fe, ")"]) in
+              js_cat(["_js_acc_put(cget1(_js_proto(\"", js_esc(key), "\")), \"", js_esc(nth(md, 1)), "\", ", isget, ", ", fe, ")"]) in
           js_cat(["(let _ = ", put, " in ", go2(i + 1), ")"])
         else
           let mode = if knd == "async" then "async" else "method" in
           let fe = ex(["funexpr", "", nth(md, 2), rw(nth(md, 3)), mode]) in
-          let put = js_cat(["fmap_put(nth(_js_proto(\"", js_esc(key), "\"), 1), \"", js_esc(nth(md, 1)), "\", ", fe, ")"]) in
+          let put = js_cat(["fmap_put(cget1(_js_proto(\"", js_esc(key), "\")), \"", js_esc(nth(md, 1)), "\", ", fe, ")"]) in
           js_cat(["(let _ = ", put, " in ", go2(i + 1), ")"]) in
     let link =
       if hasSup == 1 and supId != "" then
@@ -4849,7 +4849,7 @@ let js_emit_expr(e, ctx, st) =
     let _ = box_set(st_jslib(st), 1) in
     let pe = js_cat(["\"", js_esc(nth(e, 1)), "\""]) in
     let fe = js_cat(["\"", js_esc(nth(e, 2)), "\""]) in
-    js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _last = box_new() in (let _ = box_set(_last, 0) in (let _o = _js_obj(_js_ctor_proto(_js_regexp_ctor)) in (let _ = fmap_put(nth(_o, 1), \"source\", _p) in (let _ = fmap_put(nth(_o, 1), \"flags\", _f) in (let _ = fmap_put(nth(_o, 1), \"lastIndex\", [\"$acc\", fun(_) -> box_get(_last), fun(v) -> box_set(_last, _js_int(v))]) in (let _ = fmap_put(nth(_o, 1), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(nth(_o, 1), \"exec\", fun(a0, a1) -> js_regex_exec(_p, _f, _last, a0)) in _o))))))))))"])
+    js_cat(["(let _p = ", pe, " in (let _f = ", fe, " in (let _last = box_new() in (let _ = box_set(_last, 0) in (let _o = _js_obj(_js_ctor_proto(_js_regexp_ctor)) in (let _ = fmap_put(cget1(_o), \"source\", _p) in (let _ = fmap_put(cget1(_o), \"flags\", _f) in (let _ = fmap_put_acc(cget1(_o), \"lastIndex\", [\"$acc\", fun(_) -> box_get(_last), fun(v) -> box_set(_last, _js_int(v))]) in (let _ = fmap_put(cget1(_o), \"test\", fun(a0, a1) -> js_re_test(_p, _f, a0)) in (let _ = fmap_put(cget1(_o), \"exec\", fun(a0, a1) -> js_regex_exec(_p, _f, _last, a0)) in _o))))))))))"])
   else if tag == "await" then
     let _ = box_set(st_prom(st), 1) in
     let _ = box_set(st_jslib(st), 1) in
@@ -4953,7 +4953,7 @@ let js_emit_expr(e, ctx, st) =
        let _ = box_set(st_lib(st), 1) in
        let canon = if cname == "Map" or cname == "WeakMap" then "Map" else "Set" in
        let mk(init) =
-         js_cat(["(let _o = _js_obj(_js_proto(\"", js_esc(canon), "\")) in (let _d = ", init, " in (let _ = fmap_put(nth(_o, 1), \"$data\", _d) in (let _ = fmap_put(nth(_o, 1), \"size\", len(_d)) in (let _ = fmap_put(nth(_o, 1), \"$kind\", \"", js_esc(canon), "\") in _o)))))"]) in
+         js_cat(["(let _o = _js_obj(_js_proto(\"", js_esc(canon), "\")) in (let _d = ", init, " in (let _ = fmap_put(cget1(_o), \"$data\", _d) in (let _ = fmap_put(cget1(_o), \"size\", len(_d)) in (let _ = fmap_put(cget1(_o), \"$kind\", \"", js_esc(canon), "\") in _o)))))"]) in
        if len(args) == 0 then mk("list_new()")
        else if canon == "Set" then mk(js_cat(["js_set_from(", js_emit_expr(nth(args, 0), ctx, st), ")"]))
        else mk(js_cat(["_js_iter(", js_emit_expr(nth(args, 0), ctx, st), ")"])))
@@ -5784,7 +5784,7 @@ let js_emit_stmts(stmts, ctx, k, st) =
                    if nth(md, 0) == "staticget" or nth(md, 0) == "staticset" then
                      js_cat(["_js_static_acc(\"", js_esc(nm), "\", \"", js_esc(nth(md, 1)), "\", ", isget, ", ", fe, ")"])
                    else
-                     js_cat(["_js_acc_put(nth(_js_fn_proto(", mm, "), 1), \"", js_esc(nth(md, 1)), "\", ", isget, ", ", fe, ")"]) in
+                     js_cat(["_js_acc_put(cget1(_js_fn_proto(", mm, ")), \"", js_esc(nth(md, 1)), "\", ", isget, ", ", fe, ")"]) in
                  js_cat(["(let _ = ", e, " in ", go2(i + 1), ")"]))
               else
                 let mode = if nth(md, 0) == "async" then "async" else "method" in
@@ -6281,7 +6281,7 @@ let _js_len(v) =
   else len(w)
 /* Calling a non-function is reported by the runtime guard (yac_not_fn), which
  * prints `error: not a function: <callee>`; this shim stays a passthrough. */\n" in
-    let h1 = if box_get(ufmap) == 1 or box_get(uobj) == 1 or has_browser then "import data.fmap { fmap_new, fmap_get, fmap_put, fmap_put_h }\n" else "" in
+    let h1 = if box_get(ufmap) == 1 or box_get(uobj) == 1 or has_browser then "import data.fmap { fmap_new, fmap_get, fmap_put, fmap_put_h, fmap_put_acc }\n" else "" in
     let hobj = "import lang.object { obj_new as _js_obj, obj_new_cap as _js_obj_cap, obj_this as _js_this, obj_exc as _js_exc, obj_fnprops as _js_fnprops, obj_statics as _js_statics, obj_ctors as _js_ctors, obj_gone as _js_gone, obj_acc as _js_acc, obj_acc_put as _js_acc_put, obj_acc_get as _js_acc_get0, obj_acc_set as _js_acc_set0, obj_keys as _js_keys, obj_del as _js_del, obj_proto as _js_proto, obj_proto_put as _js_proto_put, obj_getp as _js_obj_getp0, obj_setp as _js_obj_setp0, obj_unknown, obj_statics_m as _js_statics_m, obj_static_set as _js_static_set, obj_static_acc as _js_static_acc, obj_static_get as _js_static_get, obj_ctor as _js_ctor, obj_reg as _js_reg, obj_find_proto as _js_find_proto, obj_ctor_fn as _js_ctor_fn, obj_fn_proto as _js_fn_proto, obj_fn_proto_set as _js_fn_proto_set, obj_omit as _js_omit, obj_static_bind as _js_static_bind }\n" in
     let h2 = if box_get(umath) == 1 then "import num.math { abs, min, max, pow, sqrt, pi, e, sin, cos, exp, log, log2, powf, sign, hypot }\n" else "" in
     let h6 = if box_get(ustrpkg) == 1 then "import text.str { split, starts_with, ends_with, join, trim, find, contains }\n" else "" in
@@ -6334,7 +6334,7 @@ let _js_len(v) =
     let hinst = if box_get(uobj) == 1 and box_get(ujslib) == 1 then "let _ = js_install(_js_this, _js_proto) in " else "" in
     let hp =
       if box_get(ubuiltin) == 1 then
-        "let _ = js_promise_proto_set(js_promise_proto(_js_pq, _js_pd)) in let _ = fmap_put(nth(_js_proto(\"Promise\"), 1), \"then\", fun(f) -> js_promise_then(_js_pq, _js_pd, box_get(_js_this), f, 0)) in let _ = fmap_put(nth(_js_proto(\"Promise\"), 1), \"catch\", fun(f) -> js_promise_then(_js_pq, _js_pd, box_get(_js_this), 0, f)) in "
+        "let _ = js_promise_proto_set(js_promise_proto(_js_pq, _js_pd)) in let _ = fmap_put(cget1(_js_proto(\"Promise\")), \"then\", fun(f) -> js_promise_then(_js_pq, _js_pd, box_get(_js_this), f, 0)) in let _ = fmap_put(cget1(_js_proto(\"Promise\")), \"catch\", fun(f) -> js_promise_then(_js_pq, _js_pd, box_get(_js_this), 0, f)) in "
       else "" in
     /* `Promise` is a JS builtin, not a browser stub. Bind its generated global
      * to a real constructor object; `typeof Promise === "function"` and

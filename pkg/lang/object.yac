@@ -1,6 +1,6 @@
 package lang.object
 
-import data.fmap { fmap_new, fmap_new_cap, fmap_get, fmap_put, fmap_put_h, fmap_put_ret_h, fmap_has, fmap_find, fmap_find_h, fmap_val, fmap_get_h, fmap_ok, fmap_resolve, fmap_proto_invalidate }
+import data.fmap { fmap_new, fmap_new_cap, fmap_get, fmap_put, fmap_put_acc, fmap_put_h, fmap_put_ret_h, fmap_has, fmap_find, fmap_find_h, fmap_val, fmap_get_h, fmap_ok, fmap_resolve, fmap_proto_invalidate, fmap_proto_touch }
 
 export obj_tag, obj_acc_tag, obj_proto_key, obj_unk_key,
   obj_this, obj_exc, obj_fnprops, obj_statics, obj_ctors,
@@ -14,6 +14,7 @@ export obj_tag, obj_acc_tag, obj_proto_key, obj_unk_key,
 
 let obj_tag = "$o"
 let obj_acc_tag = "$acc"
+let obj_b_tag = "$b"
 let obj_proto_key = "__proto__"
 let obj_proto_hash = str_hash(obj_proto_key)
 let obj_tagp = ptr_id(obj_tag)
@@ -21,13 +22,13 @@ let obj_acc_tagp = ptr_id(obj_acc_tag)
 let obj_b_tagp = ptr_id("$b")
 /* Prototype link is flat fmap slot 0; resolve forwarding stubs first. Legacy
  * tables with an explicit "__proto__" entry still fall through to lookup. */
-let obj_hk = list_new_cap(1024)
-let obj_hv = list_new_cap(1024)
+let obj_hk = list_new_cap(4096)
+let obj_hv = list_new_cap(4096)
 let obj_hash(k) =
-  if kind(k) != 3 then str_hash(k)
+  if ine(kind(k), 3) then str_hash(k)
   else
     let p = ptr_id(k) in
-    let slot = band(bshr(p, 4), 1023) in
+    let slot = band(bshr(p, 4), 4095) in
     let kk = lgeti(obj_hk, slot) in
     if ieq(ptr_id(kk), p) and ine(kk, 0) then lgeti(obj_hv, slot)
     else
@@ -38,18 +39,18 @@ let obj_hash(k) =
 let obj_map_proto(m) =
   let mm = fmap_resolve(m) in
   let p = lgeti(mm, 0) in
-  if p != 0 then p else fmap_get_h(mm, obj_proto_key, obj_proto_hash)
+  if ine(p, 0) then p else fmap_get_h(mm, obj_proto_key, obj_proto_hash)
 let obj_proto_map(o) =
-  if kind(o) == 2 then
+  if ieq(kind(o), 2) then
     let t = cget0(o) in
-    if kind(t) == 3 and ptr_id(t) == obj_tagp then obj_map_proto(cget1(o)) else 0
+    if ieq(kind(t), 3) and peq(t, obj_tag) then obj_map_proto(cget1(o)) else 0
   else 0
 let obj_proto_set(o, p) =
   let _ = fmap_proto_invalidate(0) in
-  let m0 = nth(o, 1) in
+  let m0 = cget1(o) in
   let m = fmap_resolve(m0) in
-  let _ = if m != m0 then cset1(o, m) else 0 in
-  let _ = list_set(m, 0, p) in
+  let _ = if ine(m, m0) then cset1(o, m) else 0 in
+  let _ = lseti(m, 0, p) in
   p
 let obj_unk_key = "$unk"
 /* JS object keys are strings: `o[0]` and `o["0"]` are the same property.
@@ -96,86 +97,69 @@ let _ = box_set(obj_rest_marks, 0)
  * (function rest markers / function property maps). Avoids allocating an
  * int_to_str key string on every JS call or function property read. */
 let obj_imap_new(cap0) =
-  let cap = if cap0 < 16 then 16 else cap0 in
+  let cap = if ilt(cap0, 16) then 16 else cap0 in
   let m = list_new_cap(3) in
-  let _ = list_set(m, 0, list_new_cap(cap)) in
-  let _ = list_set(m, 1, cap) in
-  let _ = list_set(m, 2, 0) in m
-
-let obj_imap_hash(k, mask) = band(k + bshr(k, 12), mask)
-
+  let _ = lseti(m, 0, list_new_cap(cap)) in
+  let _ = lseti(m, 1, cap) in
+  let _ = lseti(m, 2, 0) in m
+let obj_imap_hash(k, mask) = band(iadd(k, bshr(k, 12)), mask)
 let obj_imap_probe_go(vec, k, cap, mask, i, steps) =
-  if steps >= cap then 0
+  if ige(steps, cap) then 0
   else
-    let e = nth(vec, i) in
-    if e == 0 then 0
-    else if nth(e, 0) == k then nth(e, 1)
-    else obj_imap_probe_go(vec, k, cap, mask, band(i + 1, mask), steps + 1)
-
+    let e = lgeti(vec, i) in
+    if peq(e, 0) then 0
+    else if ieq(cget0(e), k) then cget1(e)
+    else obj_imap_probe_go(vec, k, cap, mask, band(iadd(i, 1), mask), iadd(steps, 1))
 let obj_imap_get(m, k) =
-  if m == 0 then 0
+  if peq(m, 0) then 0
   else
-    let cap = nth(m, 1) in
-    if cap <= 0 then 0
+    let cap = lgeti(m, 1) in
+    if ile(cap, 0) then 0
     else
-      let vec = nth(m, 0) in
-      let mask = cap - 1 in
+      let vec = lgeti(m, 0) in
+      let mask = isub(cap, 1) in
       let i = obj_imap_hash(k, mask) in
-      let e = nth(vec, i) in
-      if e == 0 then 0
-      else if nth(e, 0) == k then nth(e, 1)
-      else obj_imap_probe_go(vec, k, cap, mask, band(i + 1, mask), 1)
-
+      let e = lgeti(vec, i) in
+      if peq(e, 0) then 0
+      else if ieq(cget0(e), k) then cget1(e)
+      else obj_imap_probe_go(vec, k, cap, mask, band(iadd(i, 1), mask), 1)
 let obj_imap_put_go(m, vec, k, v, mask, i, steps) =
-  if steps >= nth(m, 1) then 0
+  if ige(steps, lgeti(m, 1)) then 0
   else
-    let e = nth(vec, i) in
-    if e == 0 then
-      (let _ = list_set(vec, i, [k, v]) in
-       list_set(m, 2, nth(m, 2) + 1))
-    else if nth(e, 0) == k then list_set(vec, i, [k, v])
-    else obj_imap_put_go(m, vec, k, v, mask, band(i + 1, mask), steps + 1)
-
+    let e = lgeti(vec, i) in
+    if peq(e, 0) then
+      (let _ = lseti(vec, i, cons(k, v)) in
+       lseti(m, 2, iadd(lgeti(m, 2), 1)))
+    else if ieq(cget0(e), k) then lseti(vec, i, cons(k, v))
+    else obj_imap_put_go(m, vec, k, v, mask, band(iadd(i, 1), mask), iadd(steps, 1))
 let obj_imap_put_raw(m, k, v) =
-  let cap = nth(m, 1) in
-  let mask = cap - 1 in
-  obj_imap_put_go(m, nth(m, 0), k, v, mask, obj_imap_hash(k, mask), 0)
-
+  let cap = lgeti(m, 1) in
+  let mask = isub(cap, 1) in
+  obj_imap_put_go(m, lgeti(m, 0), k, v, mask, obj_imap_hash(k, mask), 0)
 let obj_imap_rehash_go(old, oldcap, m, i) =
-  if i >= oldcap then 0
+  if ige(i, oldcap) then 0
   else
-    let e = nth(old, i) in
-    if e == 0 then obj_imap_rehash_go(old, oldcap, m, i + 1)
+    let e = lgeti(old, i) in
+    if peq(e, 0) then obj_imap_rehash_go(old, oldcap, m, iadd(i, 1))
     else
-      (let _ = obj_imap_put_raw(m, nth(e, 0), nth(e, 1)) in
-       obj_imap_rehash_go(old, oldcap, m, i + 1))
-
+      (let _ = obj_imap_put_raw(m, cget0(e), cget1(e)) in
+       obj_imap_rehash_go(old, oldcap, m, iadd(i, 1)))
 let obj_imap_put(m, k, v) =
-  let cap = nth(m, 1) in
-  if cap <= 0 then
-    (let _ = list_set(m, 0, list_new_cap(16)) in
-     (let _ = list_set(m, 1, 16) in
-      (let _ = list_set(m, 2, 0) in obj_imap_put_raw(m, k, v))))
-  else if nth(m, 2) * 2 >= cap then
-    let old = nth(m, 0) in
+  let cap = lgeti(m, 1) in
+  if ile(cap, 0) then
+    (let _ = lseti(m, 0, list_new_cap(16)) in
+     (let _ = lseti(m, 1, 16) in
+      (let _ = lseti(m, 2, 0) in obj_imap_put_raw(m, k, v))))
+  else if ige(bshl(lgeti(m, 2), 1), cap) then
+    let old = lgeti(m, 0) in
     let oldcap = cap in
-    let newcap = cap * 2 in
-    let _ = list_set(m, 0, list_new_cap(newcap)) in
-    let _ = list_set(m, 1, newcap) in
-    let _ = list_set(m, 2, 0) in
+    let newcap = bshl(cap, 1) in
+    let _ = lseti(m, 0, list_new_cap(newcap)) in
+    let _ = lseti(m, 1, newcap) in
+    let _ = lseti(m, 2, 0) in
     let _ = obj_imap_rehash_go(old, oldcap, m, 0) in
     obj_imap_put_raw(m, k, v)
   else obj_imap_put_raw(m, k, v)
-
-/* Mark a function whose last parameter is a rest list. `n` is nfixed+1;
- * 0 means a plain positional function. Used by dynamic call/apply so a
- * rest function receives its tail as one list instead of spread args.
- * Keyed by the closure's code pointer (fnptr@16): all closures of the same
- * function expression share the arity, so this stays a small table instead
- * of growing one entry per closure instance. */
-/* Direct-mapped cache over the rest-marker table. Every JS call consults the
- * marker; most code pointers are queried repeatedly, so avoid probing the
- * shared imap (and its pointer hash) on the hot call path. */
 let obj_rest_cache_k = list_new_cap(512)
 let obj_rest_cache_v = list_new_cap(512)
 let obj_rest_cache_set(key, v) =
@@ -183,43 +167,42 @@ let obj_rest_cache_set(key, v) =
   let _ = lseti(obj_rest_cache_v, slot, v) in
   lseti(obj_rest_cache_k, slot, key)
 let obj_rest_get(fn) =
-  if kind(fn) != 6 then 0
+  if ine(kind(fn), 6) then 0
   else
     let key = funptr(fn) in
     let slot = band(bshr(key, 4), 511) in
-    if lgeti(obj_rest_cache_k, slot) == key then lgeti(obj_rest_cache_v, slot)
+    if ieq(lgeti(obj_rest_cache_k, slot), key) then lgeti(obj_rest_cache_v, slot)
     else
       let m = box_get(obj_rest_marks) in
-      let v = if m == 0 then 0 else obj_imap_get(m, key) in
+      let v = if peq(m, 0) then 0 else obj_imap_get(m, key) in
       let _ = lseti(obj_rest_cache_v, slot, v) in
       (let _ = lseti(obj_rest_cache_k, slot, key) in v)
 let obj_rest_put(fn, n) =
-  if kind(fn) != 6 then 0
+  if ine(kind(fn), 6) then 0
   else
     let key = funptr(fn) in
     let slot = band(bshr(key, 4), 511) in
-    if lgeti(obj_rest_cache_k, slot) == key and lgeti(obj_rest_cache_v, slot) != 0 then 0
+    if ieq(lgeti(obj_rest_cache_k, slot), key) and ine(lgeti(obj_rest_cache_v, slot), 0) then 0
     else
       let m0 = box_get(obj_rest_marks) in
       let r =
-        if m0 == 0 then
+        if peq(m0, 0) then
           let m = obj_imap_new(16) in
           (let _ = box_set(obj_rest_marks, m) in obj_imap_put(m, key, n))
-        else if obj_imap_get(m0, key) != 0 then 0
+        else if ine(obj_imap_get(m0, key), 0) then 0
         else obj_imap_put(m0, key, n) in
       let m = box_get(obj_rest_marks) in
-      let v = if m == 0 then n else obj_imap_get(m, key) in
+      let v = if peq(m, 0) then n else obj_imap_get(m, key) in
       let _ = obj_rest_cache_set(key, v) in
       r
-
 let obj_new_tag(tag, proto) =
   let m = fmap_new(0) in
   let _ = if proto != 0 then list_set(m, 0, proto) else 0 in
-  [tag, m]
+  cons(tag, m)
 let obj_new_tag_cap(tag, proto, cap) =
   let m = fmap_new_cap(cap) in
-  let _ = if proto != 0 then list_set(m, 0, proto) else 0 in
-  [tag, m]
+  let _ = if ine(proto, 0) then lseti(m, 0, proto) else 0 in
+  cons(tag, m)
 let obj_new(proto) = obj_new_tag(obj_tag, proto)
 let obj_new_cap(cap) = obj_new_tag_cap(obj_tag, 0, cap)
 let obj_new_proto_cap(proto, cap) = obj_new_tag_cap(obj_tag, proto, cap)
@@ -228,49 +211,43 @@ let obj_noop(...a) = 0
 
 let obj_unknown(o) =
   if is_int(o) then false
-  else if kind(o) == 2 then
-    if len(o) > 0 then
-      if nth(o, 0) == obj_tag then fmap_get(nth(o, 1), obj_unk_key) != 0 else false
-    else false
+  else if ieq(kind(o), 2) then
+    let t = cget0(o) in
+    if peq(t, obj_tag) then ine(fmap_get(cget1(o), obj_unk_key), 0) else false
   else false
-
 let obj_acc(v) =
   if is_int(v) then false
-  else if kind(v) == 2 then
-    (if len(v) > 0 then
-       let t = cget0(v) in kind(t) == 3 and ptr_id(t) == obj_acc_tagp
-     else false)
+  else if ieq(kind(v), 2) then
+    let t = cget0(v) in
+    ieq(kind(t), 3) and peq(t, obj_acc_tag)
   else false
-
 let obj_acc_get(v, o, th) =
-  if th == 0 then 0
+  if ieq(th, 0) then 0
   else
     let g = nth(v, 1) in
-    if g == 0 then 0
+    if ieq(g, 0) then 0
     else
       let s = box_get(th) in
       let _ = box_set(th, o) in
       let r = g(0) in
       let _ = box_set(th, s) in
       r
-  
 let obj_acc_set(v, o, x, th) =
-  if th == 0 then x
+  if ieq(th, 0) then x
   else
     let s = nth(v, 2) in
-    if s == 0 then x
+    if ieq(s, 0) then x
     else
       let old = box_get(th) in
       let _ = box_set(th, o) in
       let _ = s(x) in
       let _ = box_set(th, old) in
       x
-  
 let obj_acc_put(m, k, isget, f) =
   let cur = fmap_get(m, k) in
   let g = if isget then f else (if obj_acc(cur) then nth(cur, 1) else 0) in
   let s = if isget then (if obj_acc(cur) then nth(cur, 2) else 0) else f in
-  let _ = fmap_put(m, k, [obj_acc_tag, g, s]) in 0
+  let _ = fmap_put_acc(m, k, [obj_acc_tag, g, s]) in 0
 
 /* Top-level walks: property access is the hottest runtime path, and a local
  * `rec` would allocate a closure/environment on every lookup. */
@@ -279,35 +256,34 @@ let _ = box_set(obj_found, 0)
 let obj_get_found(_) = box_get(obj_found)
 
 let obj_getp_go(w, n, k, h, self, th) =
-  if w == 0 or n > 100 then (let _ = box_set(obj_found, 0) in 0)
-  else if kind(w) != 2 then (let _ = box_set(obj_found, 0) in 0)
-  else if (let wt = cget0(w) in not (kind(wt) == 3 and (ptr_id(wt) == obj_tagp or ptr_id(wt) == obj_b_tagp))) then
+  if peq(w, 0) or igt(n, 100) then (let _ = box_set(obj_found, 0) in 0)
+  else if ine(kind(w), 2) then (let _ = box_set(obj_found, 0) in 0)
+  else if (let wt = cget0(w) in not (ieq(kind(wt), 3) and (peq(wt, obj_tag) or peq(wt, obj_b_tag)))) then
     (let _ = box_set(obj_found, 0) in 0)
   else
     let m0 = cget1(w) in
-    let m = if lgeti(m0, 2) < 0 then fmap_resolve(m0) else m0 in
-    let _ = if m != m0 then cset1(w, m) else 0 in
-    if h == obj_proto_hash and k == obj_proto_key then
+    let m = if ilt(lgeti(m0, 2), 0) then fmap_resolve(m0) else m0 in
+    let _ = if ine(m, m0) then cset1(w, m) else 0 in
+    if ieq(h, obj_proto_hash) and (k == obj_proto_key) then
       (let p = obj_map_proto(m) in
-       (let _ = box_set(obj_found, if p != 0 then 1 else 0) in p))
+       (let _ = box_set(obj_found, if ine(p, 0) then 1 else 0) in p))
     else
       let e = fmap_find_h(m, k, h) in
-      if e != 0 then
+      if ine(e, 0) then
         let v = fmap_val(m, e) in
-        if v == obj_gone then
+        if peq(v, obj_gone) then
           let p = lgeti(m, 0) in
-          let p = if p != 0 then p else fmap_get_h(m, obj_proto_key, obj_proto_hash) in
-          if p == 0 then (let _ = box_set(obj_found, 0) in 0)
-          else obj_getp_go(p, n + 1, k, h, self, th)
+          let p = if ine(p, 0) then p else fmap_get_h(m, obj_proto_key, obj_proto_hash) in
+          if peq(p, 0) then (let _ = box_set(obj_found, 0) in 0)
+          else obj_getp_go(p, iadd(n, 1), k, h, self, th)
         else if obj_acc(v) then
           (let r = obj_acc_get(v, self, th) in (let _ = box_set(obj_found, 1) in r))
         else (let _ = box_set(obj_found, 1) in v)
       else
         let p = lgeti(m, 0) in
-        let p = if p != 0 then p else fmap_get_h(m, obj_proto_key, obj_proto_hash) in
-        if p == 0 then (let _ = box_set(obj_found, 0) in 0)
-        else obj_getp_go(p, n + 1, k, h, self, th)
-
+        let p = if ine(p, 0) then p else fmap_get_h(m, obj_proto_key, obj_proto_hash) in
+        if peq(p, 0) then (let _ = box_set(obj_found, 0) in 0)
+        else obj_getp_go(p, iadd(n, 1), k, h, self, th)
 let obj_getp(o, self, k0, th) =
   let k = obj_key(k0) in
   obj_getp_go(o, 0, k, obj_hash(k), self, th)
@@ -319,31 +295,32 @@ let obj_get(o, k) = obj_getp(o, o, k, 0)
  * shadows prototype accessors and can be updated in place with the cached
  * hash; missing/deleted keys still walk the prototype chain for setters. */
 let obj_setp_go_h(w, n, k, h, self, x, th) =
-  if w == 0 or n > 100 then x
-  else if h == obj_proto_hash and k == obj_proto_key then
+  if peq(w, 0) or igt(n, 100) then x
+  else if ieq(h, obj_proto_hash) and (k == obj_proto_key) then
     (let _ = fmap_proto_invalidate(0) in
-     let m = fmap_resolve(nth(self, 1)) in
-     (let _ = if m != nth(self, 1) then cset1(self, m) else 0 in
-      (let _ = list_set(m, 0, x) in x)))
+     let m0 = cget1(self) in
+     let m = fmap_resolve(m0) in
+     (let _ = if ine(m, m0) then cset1(self, m) else 0 in
+      (let _ = lseti(m, 0, x) in x)))
   else
-    let m0 = nth(w, 1) in
-    let m = if lgeti(m0, 2) < 0 then fmap_resolve(m0) else m0 in
-    let _ = if m != m0 then cset1(w, m) else 0 in
+    let m0 = cget1(w) in
+    let m = if ilt(lgeti(m0, 2), 0) then fmap_resolve(m0) else m0 in
+    let _ = if ine(m, m0) then cset1(w, m) else 0 in
     let e = fmap_find_h(m, k, h) in
-    let cur = if e != 0 then fmap_val(m, e) else 0 in
-    if w == self and e != 0 and cur != obj_gone and not (obj_acc(cur)) then
-      (let _ = list_set(m, e, x) in x)
+    let cur = if ine(e, 0) then fmap_val(m, e) else 0 in
+    if peq(w, self) and ine(e, 0) and pne(cur, obj_gone) and not (obj_acc(cur)) then
+      (let _ = fmap_proto_touch(m) in
+       (let _ = lseti(m, e, x) in x))
     else if obj_acc(cur) then obj_acc_set(cur, self, x, th)
     else
       let p = lgeti(m, 0) in
-      let p = if p != 0 then p else fmap_get_h(m, obj_proto_key, obj_proto_hash) in
-      if p == 0 then
-        let ms0 = nth(self, 1) in
-        let ms = if lgeti(ms0, 2) < 0 then fmap_resolve(ms0) else ms0 in
+      let p = if ine(p, 0) then p else fmap_get_h(m, obj_proto_key, obj_proto_hash) in
+      if peq(p, 0) then
+        let ms0 = cget1(self) in
+        let ms = if ilt(lgeti(ms0, 2), 0) then fmap_resolve(ms0) else ms0 in
         let m2 = fmap_put_ret_h(ms, k, x, h) in
-        (let _ = if m2 != ms0 then cset1(self, m2) else 0 in x)
-      else obj_setp_go_h(p, n + 1, k, h, self, x, th)
-
+        (let _ = if ine(m2, ms0) then cset1(self, m2) else 0 in x)
+      else obj_setp_go_h(p, iadd(n, 1), k, h, self, x, th)
 let obj_setp_h(o, self, k0, h, x, th) =
   obj_setp_go_h(o, 0, obj_key(k0), h, self, x, th)
 let obj_setp(o, self, k0, x, th) =
@@ -353,28 +330,26 @@ let obj_set(o, k, x) = obj_setp(o, o, k, x, 0)
 
 let obj_del(o, k0) =
   let k = obj_key(k0) in
-  let m0 = nth(o, 1) in
-  let m = if lgeti(m0, 2) < 0 then fmap_resolve(m0) else m0 in
+  let m0 = cget1(o) in
+  let m = if ilt(lgeti(m0, 2), 0) then fmap_resolve(m0) else m0 in
   let m2 = fmap_put_ret_h(m, k, obj_gone, obj_hash(k)) in
-  (let _ = if m2 != m0 then cset1(o, m2) else 0 in true)
-
+  (let _ = if ine(m2, m0) then cset1(o, m2) else 0 in true)
 let obj_has_go(w, n, k) =
-  if w == 0 or n > 100 then false
+  if peq(w, 0) or igt(n, 100) then false
   else
-    let m = nth(w, 1) in
-    if k == obj_proto_key and obj_map_proto(m) != 0 then true
+    let m = cget1(w) in
+    if (k == obj_proto_key) and ine(obj_map_proto(m), 0) then true
     else
       let e = fmap_find(m, k) in
-      if e != 0 then
+      if ine(e, 0) then
         let v = fmap_val(m, e) in
-        if v == obj_gone then
+        if peq(v, obj_gone) then
           let p = obj_map_proto(m) in
-          if p == 0 then false else obj_has_go(p, n + 1, k)
+          if peq(p, 0) then false else obj_has_go(p, iadd(n, 1), k)
         else true
       else
         let p = obj_map_proto(m) in
-        if p == 0 then false else obj_has_go(p, n + 1, k)
-
+        if peq(p, 0) then false else obj_has_go(p, iadd(n, 1), k)
 let obj_has(o, k0) =
   let k = obj_key(k0) in
   if is_int(o) then false else obj_has_go(o, 0, k)
@@ -393,12 +368,13 @@ let obj_keys_go(m, cap, i, r) =
 
 let obj_keys(o) =
   if is_int(o) then list_new()
-  else if kind(o) == 5 or (kind(o) == 2 and ((nth(o, 0) != obj_tag and nth(o, 0) != obj_acc_tag and nth(o, 0) != "$b"))) then
+  else if ieq(kind(o), 5) or (ieq(kind(o), 2) and ((nth(o, 0) != obj_tag and nth(o, 0) != obj_acc_tag and nth(o, 0) != "$b"))) then
     (let r = list_new() in
      let rec(i) = if i >= len(o) then r else (let _ = list_push(r, int_to_str(i)) in rec(i + 1)) in
      rec(0))
+  else if ine(kind(o), 2) then list_new()
   else
-  let m0 = nth(o, 1) in
+  let m0 = cget1(o) in
   if not (fmap_ok(m0)) then list_new()
   else
     let m = if lgeti(m0, 2) < 0 then fmap_resolve(m0) else m0 in
@@ -407,16 +383,31 @@ let obj_keys(o) =
 
 let obj_protos = box_new()
 let obj_init_protos = box_set(obj_protos, 0)
+let obj_protos_gen = box_new()
+let _ = box_set(obj_protos_gen, 1)
+let obj_protos_ck = list_new_cap(64)
+let obj_protos_cv = list_new_cap(64)
+let obj_protos_cg = list_new_cap(64)
 
 let obj_proto(nm) =
-  let m = box_get(obj_protos) in
-  let m2 = if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_protos, x) in x)) else m in
-  let p = fmap_get(m2, nm) in
-  if p == 0 then (let x = obj_new(0) in (let _ = fmap_put(m2, nm, x) in x)) else p
-
+  let slot = band(bshr(ptr_id(nm), 4), 63) in
+  let gen = box_get(obj_protos_gen) in
+  if ieq(lgeti(obj_protos_cg, slot), gen) and peq(lgeti(obj_protos_ck, slot), nm) then
+    lgeti(obj_protos_cv, slot)
+  else
+    let m = box_get(obj_protos) in
+    let m2 = if peq(m, 0) then (let x = fmap_new(0) in (let _ = box_set(obj_protos, x) in x)) else m in
+    let p = fmap_get(m2, nm) in
+    let p2 =
+      if ine(p, 0) then p
+      else (let x = obj_new(0) in (let _ = fmap_put(m2, nm, x) in x)) in
+    (let _ = lseti(obj_protos_ck, slot, nm) in
+     (let _ = lseti(obj_protos_cv, slot, p2) in
+      (let _ = lseti(obj_protos_cg, slot, gen) in p2)))
 let obj_proto_put(nm, p) =
+  let _ = box_set(obj_protos_gen, iadd(box_get(obj_protos_gen), 1)) in
   let m = box_get(obj_protos) in
-  let m2 = if m == 0 then (let x = fmap_new(0) in (let _ = box_set(obj_protos, x) in x)) else m in
+  let m2 = if peq(m, 0) then (let x = fmap_new(0) in (let _ = box_set(obj_protos, x) in x)) else m in
   let _ = fmap_put(m2, nm, p) in
   p
 let obj_statics_m(_) =
@@ -432,7 +423,7 @@ let obj_fnprops_put(fn, k, v) =
   let m =
     if m0 == 0 then (let x = obj_imap_new(16) in (let _ = box_set(obj_fnprops, x) in x))
     else m0 in
-  let key = if kind(fn) == 6 then funptr(fn) else ptr_id(fn) in
+  let key = if ieq(kind(fn), 6) then funptr(fn) else ptr_id(fn) in
   let p = obj_imap_get(m, key) in
   let p2 =
     if p != 0 then p
@@ -459,6 +450,7 @@ let obj_static_bind(nm, fn) =
         let koff = iadd(bshl(i, 1), 4) in
         let kk = lgeti(sm2, koff) in
         if kk == 0 then copy(iadd(i, 1))
+        else if peq(lgeti(sm2, iadd(koff, 1)), obj_gone) then copy(iadd(i, 1))
         else if str_len(kk) >= pl and str_slice(kk, 0, pl) == pfx then
           let _ = obj_fnprops_put(fn, str_slice(kk, pl, str_len(kk) - pl), lgeti(sm2, iadd(koff, 1))) in
           copy(iadd(i, 1))
@@ -478,7 +470,7 @@ let obj_static_acc(nm, k, isget, f) =
   let g = if isget then f else (if obj_acc(cur) then nth(cur, 1) else 0) in
   let s = if isget then (if obj_acc(cur) then nth(cur, 2) else 0) else f in
   let acc = [obj_acc_tag, g, s] in
-  let _ = fmap_put(m, key, acc) in
+  let _ = fmap_put_acc(m, key, acc) in
   let bm = box_get(obj_static_binds) in
   let fn = if bm == 0 then 0 else fmap_get(bm, nm) in
   let _ = if fn != 0 then obj_fnprops_put(fn, k, acc) else 0 in 0
@@ -494,8 +486,8 @@ let obj_static_get(nm, k) =
      else v)
 let obj_ctor(fn, proto) =
   let o = obj_new(0) in
-  let _ = fmap_put(nth(o, 1), "$ctor", fn) in
-  let _ = fmap_put(nth(o, 1), "prototype", proto) in
+  let _ = fmap_put(cget1(o), "$ctor", fn) in
+  let _ = fmap_put(cget1(o), "prototype", proto) in
   o
 let obj_ctor_map() =
   let m = box_get(obj_ctors) in
@@ -512,21 +504,21 @@ let obj_ctor_ck = list_new_cap(128)
 let obj_ctor_cv = list_new_cap(128)
 let obj_ctor_lookup(v) =
   let k0 = kind(v) in
-  let k = if k0 == 2 or k0 == 5 or k0 == 6 then ptr_id(v) else 0 in
-  if k != 0 then
+  if ieq(k0, 2) or ieq(k0, 5) or ieq(k0, 6) then
+    let k = ptr_id(v) in
     let slot = band(bshr(k, 4), 127) in
-    if lgeti(obj_ctor_ck, slot) == k then lgeti(obj_ctor_cv, slot)
+    if ieq(lgeti(obj_ctor_ck, slot), k) then lgeti(obj_ctor_cv, slot)
     else
       let m = box_get(obj_ctors) in
-      let r = if m == 0 then 0 else obj_imap_get(m, k) in
+      let r = if peq(m, 0) then 0 else obj_imap_get(m, k) in
       let _ = lseti(obj_ctor_cv, slot, r) in
       (let _ = lseti(obj_ctor_ck, slot, k) in r)
   else
-    (let m = box_get(obj_ctors_other) in if m == 0 then 0 else fmap_get(m, obj_id_key(v)))
+    (let m = box_get(obj_ctors_other) in if peq(m, 0) then 0 else fmap_get(m, obj_id_key(v)))
 let obj_ctor_put(v, p) =
   let k0 = kind(v) in
-  let k = if k0 == 2 or k0 == 5 or k0 == 6 then ptr_id(v) else 0 in
-  if k != 0 then
+  if ieq(k0, 2) or ieq(k0, 5) or ieq(k0, 6) then
+    let k = ptr_id(v) in
     let m = obj_ctor_map() in
     let _ = obj_imap_put(m, k, p) in
     let slot = band(bshr(k, 4), 127) in
@@ -540,20 +532,22 @@ let obj_reg(fn, proto) =
    * `instance.constructor.defaultOptions` (Pixi systems do), so the link
    * must exist on the prototype object. */
   let _ =
-    if kind(proto) == 2 and nth(proto, 0) == obj_tag then
-      fmap_put(nth(proto, 1), "constructor", fn)
+    if ieq(kind(proto), 2) and nth(proto, 0) == obj_tag then
+      fmap_put(cget1(proto), "constructor", fn)
     else 0 in
   let _ = obj_ctor_put(fn, proto) in 0
 /* Lookup by value identity; kept for generated-code imports. */
 let obj_find_proto(xs, c, i) = obj_ctor_lookup(c)
 let obj_ctor_fn(c) =
   if is_int(c) then c
-  else if kind(c) != 2 then c
-  else if nth(c, 0) != obj_tag then c
-  else fmap_get(nth(c, 1), "$ctor")
+  else if ine(kind(c), 2) then c
+  else
+    let t = cget0(c) in
+    if pne(t, obj_tag) then c
+    else fmap_get(cget1(c), "$ctor")
 let obj_fn_proto(v) =
   let p = obj_ctor_lookup(v) in
-  if p != 0 then p
+  if ine(p, 0) then p
   else (let x = obj_new(0) in (let _ = obj_ctor_put(v, x) in x))
 let obj_fn_proto_set(v, p) =
   let _ = obj_ctor_put(v, p) in p
@@ -565,5 +559,5 @@ let obj_omit(o, keys) =
     let skip(k, i) = if i >= len(keys) then false else if nth(keys, i) == k then true else skip(k, i + 1) in
     let rec(i) =
       if i >= len(ks) then r
-      else (let k = nth(ks, i) in (let _ = if skip(k, 0) then 0 else fmap_put(nth(r, 1), k, obj_getp(o, o, k, 0)) in rec(i + 1))) in
+      else (let k = nth(ks, i) in (let _ = if skip(k, 0) then 0 else fmap_put(cget1(r), k, obj_getp(o, o, k, 0)) in rec(i + 1))) in
     rec(0)

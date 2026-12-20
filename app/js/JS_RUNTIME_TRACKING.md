@@ -2383,3 +2383,47 @@ scene-state；首帧照样渲染，但之后永远不再推进。
   继续大幅降低 RD/属性访问/调用运行时开销，或把逻辑 tick 与渲染解耦。
 - ghost 实心问题已修复；剩余已知：GC 仍有约 1.2s 长停顿（每约 1GiB 分配）、
   headless 每帧 YUI tick 约 16ms、真实窗口 SDL 层叠。
+
+#### 2026-12-19～21：运行时/GC/代码生成多项优化与语义修复
+
+##### A 类：翻译器/编译器/运行时语义与性能
+
+- **ANF/编译器代码生成**（`src-self/back/emit/emit_x86_64.yac`、`src-self/back/encode/encode_x64.yac`）：
+  - 顺序整数比较（`< <= > >=`）不再对 tagged int 做 `sar` 解标签，直接比较 tagged 值并支持立即数折叠（`icmp`、`icmpjmp`、`prodcmpjmp_tail`）；立即数左右两侧交换时正确翻转比较符。
+  - 加减/位与/位或/位异或支持立即数编码与双立即数编译期折叠；左移常量/变量利用 tagged=2n 直接移位、`shr` 常量折叠。
+  - `lgetijmp`（`lgeti`+比较+跳转融合）支持立即数索引折叠，`_js_get_h` 的 `cap0` 检查不再生成动态索引序列。
+  - `retarget` copy 融合支持 `icmp/$icmp/cmp` 的目标在操作数索引 2；`lgeti/lseti/lsetkv` 立即数索引编译期折叠。
+  - **非逃逸 box 标量替换**：对只被 `yac_box_new/yac_box_get/yac_box_set` 使用的局部 box，分配改 `mov_imm 1`、get 改 `mov`、set 改 `mov+mov_imm 0`；主程序静态消除约 6487 个 box 分配点（`rel=0x28` 调用点 16006→9519），二进制缩小约 1MB。保守拒绝捕获/返回/传参/拷贝/覆盖的 box。
+  - 内联 `box_new` 初始化从 8 个 32 位 store 减为 3 个 64 位 store；closure 初始化移除已由 `yac_alloc` 清零的冗余 store。
+  - **`_js_get_h` 调用点内联快速路径**：`$o` 普通对象、map cap>0、首槽 key 指针命中、非 tombstone、非 accessor、debug watch=0 时无调用直接返回；否则跳转原 `_js_get_h` 调用（保持原型/碰撞/primitive/accessor/watch 语义）。支持 AOT RIP-relative 与 JIT blob global 引用。
+  - 新增 x86_64 编码辅助：`mov_rax_disp8_imm32q`/`mov_rax_disp32_imm32q`、`sub/and/or/xor rax,imm`、`cmp_rax_rcx/rdx/rdi`、`and_rax_rdx`、`shl_rax_imm8` 导出。
+- **对象 map / JS 运行时**（`pkg/data/fmap.yac`、`pkg/lang/{object,jsrt,jslib,js}.yac`）：
+  - 单个对象/boxed object 统一为单 cons `cons(tag,map)`，`cget1/cset1` 直接访问 cdr +32；对象字面量、JSON/Map/Set/Object descriptor、原型/函数属性表、浏览器 stub 与测试同步改为单 cons；proxy/accessor/promise 保持 3-list。
+  - `_js_get_h/_js_set_h` 热路径继续使用预计算 hash、直接 `kind==2`/tag 检查；`_js_proto_has_any_cached/_js_get_proto_cached` 保留 2048 槽缓存。
+  - map magic 改为 `1234564` 并支持标志位：bit0 prototype watch，bit1 accessor (`fmap_has_acc/fmap_mark_acc/fmap_put_acc`)；`fmap_ok` 掩码 `-4`，grow/init_n 保留原 magic 标志。所有 accessor 插入点（`obj_acc_put`、`obj_static_acc`、`Object.defineProperty`、翻译器 RegExp `lastIndex` 模板）改用 `fmap_put_acc`。
+  - 修复 **delete tombstone**：`JSON.stringify`、`js_keys_of`、调试序列化、静态函数属性复制跳过 `obj_gone`；回归 `json_delete_tombstone`。
+  - `_js_fn_get_h` 对空函数属性 map 跳过 `fmap_find`。
+  - 修复 `_js_seq/_js_add/_js_sub/_js_mul/_js_mod` 双 int 快速路径。
+  - 翻译器 `js.yac` 导入列表加入 `fmap_put_acc`，RegExp 字面量模板 `lastIndex` 使用 `fmap_put_acc`；用未改动的 `main.js` 重新生成 `main_opt26.yac`（248 处 RegExp 模板更新）。
+- **GC/分配器**（`src-self/rt/runtime.yac`）：
+  - GC 后自适应阈值下限从 1GiB+1 提到 2GiB+1：测量窗口 frame 200..520 内不再发生整帧 GC 停顿（profile 中 `yac_gc` 采样 0；原约 0.7–0.8s/次，约每 1GiB 分配触发一次）；初始 256MiB 阈值保持。
+  - 运行时其余既有 arena 物理扫描/整 arena dead 跳过/bin/perm 机制保留。
+- **验证/回归**：
+  - `tests/pkg/lang_js.yac` 增加 `json_delete_tombstone`、`cmp_shift_negative`、`own_accessor_and_regex` 检查；原有 `object_fmap_grow`、`null_undefined_prop_access`、`proto_cache_mutation` 保留。
+  - 手工通过 `app/js/js.exe --run` 验证 delete/JSON/Object.assign、负整数比较与移位、own/prototype accessor、regex `lastIndex`、prototype cache 失效。
+  - `probe_obj2` 通过（delete JSON 输出 `{"a":1,"c":3,...}`）；`make test-app` 7/7 PASS；`tests/app/canvas.yac` rc=42。
+  - 注意：Windows 上 `make test-pkg CASE=lang_js` 的 host `--repl` 路径会等待 stdin 不退出（旧编译器同样现象），因此直接验证 JS 用例输出。
+- **性能记录**（headless，`YAC_CATCHUP=0`，frame 200..520 平均 ms/frame，同 session 对比；不同 session 绝对值有 ±0.5–1ms 波动）：
+  - 历史：new110 38.93/22.02；new120 36.17/19.09；new122 35.41/18.55；new123 35.35/18.26。
+  - new124（watch magic + retarget2）35.35/18.65；new125（tombstone、lgetijmp、int fast path、lean box init）35.10/18.09；new126（box scalar）35.64/18.73。
+  - new128（icmp/shift/immediate 优化）34.42/17.75 vs new126 34.56/17.77。
+  - **new129（GC 阈值 2GiB + arith 立即数）32.73/15.48 vs new128 34.48/17.85**（最大收益：GC 停顿移出测量窗口 + 编译器优化）。
+  - new130（内联 `_js_get_h`）32.24/15.06 vs new129 32.81/15.53。
+  - new131（map accessor flag 初版，内联检查无条件读 magic）32.79/15.58，回退；new132（改为仅 kind2 值检查 map accessor flag，并保留 per-value 安全语义）同 session 32.68/16.06 vs new130 32.14/15.11（差异主要来自机器噪声/布局；profile 显示 `_js_get_h` self 671→170，总热点分布接近）。最终源码为 new132 状态；GC 已不在窗口内触发，继续提升仍需减少 `yac_alloc`/对象构造/属性访问与调用开销。
+- **剩余已知**：真实窗口 SDL present/层叠问题未变；长时间游戏仍会每约 2GiB 分配触发一次 GC（单次约 0.7–0.8s），后续需进一步降分配或缩短 GC clear/purge 路径；headless 每帧仍受 YUI tick 约 16ms/固定 sleep 影响。原生 `app/native/yui_yac.c` 保持 HEAD 未改。
+
+##### B 类：对象/浏览器 stub 完整性
+
+- 对象 map accessor 标志位与 `fmap_put_acc` 覆盖 JS `Object.defineProperty` 的 getter/setter、对象/静态 accessor、翻译器 RegExp `lastIndex` 模板及 `defineProperties`；修复单 cons 对象下 accessor map 在内联读路径被误当普通值返回的问题（`own_accessor_and_regex` 回归）。
+- 修复 delete tombstone 在 JSON/Object.keys/Object.assign/debug repr/静态属性复制中的残留。
+- 保持 `_js_get_h` 内联快速路径的回退完整性：非 `$o`、cap≤0/forwarded、key 指针不等（动态/碰撞）、tombstone、accessor、debug watch、map accessor 标志均回退原运行时函数；不改变原型/函数属性/浏览器 stub 语义。

@@ -15,9 +15,9 @@ package data.fmap
 export fmap_new, fmap_init_n, fmap_new_cap, fmap_get, fmap_get_h, fmap_put,
   fmap_put_h, fmap_put_ret, fmap_put_ret_h, fmap_has, fmap_find, fmap_find_h,
   fmap_val, fmap_ok, fmap_resolve, fmap_proto_watch, fmap_proto_gen,
-  fmap_proto_invalidate, fmap_proto_mutated
+  fmap_proto_invalidate, fmap_proto_mutated, fmap_proto_touch, fmap_has_acc, fmap_mark_acc, fmap_put_acc, fmap_watch_slots, fmap_gen_box
 
-let fmap_magic = 1234567
+let fmap_magic = 1234564
 
 let fmap_new_cap(cap) =
   let slots = if ile(cap, 0) then 4 else iadd(4, bshl(cap, 1)) in
@@ -31,7 +31,7 @@ let fmap_new(_) = fmap_new_cap(0)
 let fmap_ok(m) =
   if ine(kind(m), 5) then false
   else if ilt(len(m), 4) then false
-  else ieq(lgeti(m, 3), fmap_magic)
+  else ieq(band(lgeti(m, 3), 0 - 4), fmap_magic)
 
 let fmap_resolve_go(m, n) =
   if igt(n, 40) then m
@@ -50,43 +50,45 @@ let fmap_resolve(m) =
   if ieq(kind(m), 5) and ilt(lgeti(m, 2), 0) then fmap_resolve_go(lgeti(m, 0), 1)
   else m
 
-let fmap_init_n(m, cap) =
-  if fmap_ok(m) and ieq(lgeti(m, 1), 0) and ige(lgeti(m, 2), 0) then
-    let m2 = fmap_new_cap(cap) in
-    let _ = lseti(m2, 0, lgeti(m, 0)) in
-    let _ = lseti(m, 0, m2) in
-    let _ = lseti(m, 2, 0 - 1) in 0
-  else 0
-
 /* Prototype watch table and negative-lookup generation. */
 let fmap_watch_slots = list_new_cap(2048)
 let fmap_gen_box = box_new()
 let _ = box_set(fmap_gen_box, 1)
 let fmap_proto_gen(_) = box_get(fmap_gen_box)
 let fmap_proto_invalidate(_) = box_set(fmap_gen_box, iadd(box_get(fmap_gen_box), 1))
+let fmap_proto_watched(m) = ieq(band(lgeti(m, 3), 1), 1)
+let fmap_proto_touch(m) =
+  if fmap_proto_watched(m) then fmap_proto_invalidate(0) else 0
 let fmap_proto_watch(m) =
-  let pid = ptr_id(m) in
-  let slot = band(bshr(pid, 4), 2047) in
-  let cur = lgeti(fmap_watch_slots, slot) in
-  if ieq(cur, pid) then 0
-  else
-    let _ = if ine(cur, 0) then fmap_proto_invalidate(0) else 0 in
-    lseti(fmap_watch_slots, slot, pid)
-let fmap_proto_mutated(m) =
-  let pid = ptr_id(m) in
-  if ieq(lgeti(fmap_watch_slots, band(bshr(pid, 4), 2047)), pid) then
-    fmap_proto_invalidate(0)
+  if fmap_proto_watched(m) then 0
+  else lseti(m, 3, iadd(lgeti(m, 3), 1))
+let fmap_has_acc(m) = ieq(band(lgeti(m, 3), 2), 2)
+let fmap_mark_acc(m) =
+  if fmap_has_acc(m) then 0
+  else lseti(m, 3, iadd(lgeti(m, 3), 2))
+let fmap_proto_mutated(m) = fmap_proto_touch(m)
+
+let fmap_init_n(m, cap) =
+  if fmap_ok(m) and ieq(lgeti(m, 1), 0) and ige(lgeti(m, 2), 0) then
+    let watched = fmap_proto_watched(m) in
+    let _ = if watched then fmap_proto_invalidate(0) else 0 in
+    let oldmagic = lgeti(m, 3) in
+    let m2 = fmap_new_cap(cap) in
+    let _ = lseti(m2, 3, oldmagic) in
+    let _ = lseti(m2, 0, lgeti(m, 0)) in
+    let _ = lseti(m, 0, m2) in
+    let _ = lseti(m, 2, 0 - 1) in 0
   else 0
 
 /* Direct-mapped hash cache keyed by live string pointer; storing the key in
  * the cache keeps it alive, so a slot can never alias a freed string. */
-let fmap_hk = list_new_cap(1024)
-let fmap_hv = list_new_cap(1024)
+let fmap_hk = list_new_cap(4096)
+let fmap_hv = list_new_cap(4096)
 let fmap_hash(k) =
-  if kind(k) != 3 then str_hash(k)
+  if ine(kind(k), 3) then str_hash(k)
   else
     let p = ptr_id(k) in
-    let slot = band(bshr(p, 4), 1023) in
+    let slot = band(bshr(p, 4), 4095) in
     let kk = lgeti(fmap_hk, slot) in
     if ieq(ptr_id(kk), p) and ine(kk, 0) then lgeti(fmap_hv, slot)
     else
@@ -199,8 +201,12 @@ let fmap_rehash_go(old, m, cap, i) =
       fmap_rehash_go(old, m, cap, iadd(i, 1))
 
 let fmap_grow(m, cap) =
+  let watched = fmap_proto_watched(m) in
+  let _ = if watched then fmap_proto_invalidate(0) else 0 in
   let ncap = if ile(cap, 0) then 8 else bshl(cap, 1) in
+  let oldmagic = lgeti(m, 3) in
   let m2 = fmap_new_cap(ncap) in
+  let _ = lseti(m2, 3, oldmagic) in
   let _ = lseti(m2, 0, lgeti(m, 0)) in
   let _ = if igt(cap, 0) then fmap_rehash_go(m, m2, cap, 0) else 0 in
   let _ = lseti(m, 0, m2) in
@@ -213,7 +219,7 @@ let fmap_put_ret_h(m, k, v, h) =
     let cap = lgeti(m, 2) in
     if ilt(cap, 0) then fmap_put_ret_h(lgeti(m, 0), k, v, h)
     else if ieq(cap, 0) then
-      let _ = fmap_proto_mutated(m) in
+      let _ = fmap_proto_touch(m) in
       let m2 = fmap_grow(m, 0) in
       let ncap = lgeti(m2, 2) in
       let mask = isub(ncap, 1) in
@@ -226,9 +232,10 @@ let fmap_put_ret_h(m, k, v, h) =
       let ek = lgeti(m, koff) in
       let cnt = lgeti(m, 1) in
       if ieq(ek, k) or (ek == k) then
+        let _ = fmap_proto_touch(m) in
         (let _ = lseti(m, iadd(koff, 1), v) in m)
       else if ieq(ek, 0) and ilt(bshl(cnt, 1), cap) then
-        let _ = fmap_proto_mutated(m) in
+        let _ = fmap_proto_touch(m) in
         let _ = lseti(m, koff, k) in
         let _ = lseti(m, iadd(koff, 1), v) in
         let _ = lseti(m, 1, iadd(cnt, 1)) in
@@ -236,13 +243,13 @@ let fmap_put_ret_h(m, k, v, h) =
       else
         let r = fmap_locate_go(m, k, cap, mask, i, 0) in
         if igt(r, 0) then
-          let _ = fmap_proto_mutated(m) in
+          let _ = fmap_proto_touch(m) in
           let _ = lseti(m, r, k) in
           let _ = lseti(m, iadd(r, 1), v) in
           let _ = lseti(m, 1, iadd(lgeti(m, 1), 1)) in
           m
         else if ieq(r, 0 - 1) then
-          let _ = fmap_proto_mutated(m) in
+          let _ = fmap_proto_touch(m) in
           let m2 = fmap_grow(m, cap) in
           let ncap = lgeti(m2, 2) in
           let mask2 = isub(ncap, 1) in
@@ -251,6 +258,7 @@ let fmap_put_ret_h(m, k, v, h) =
           m2
         else
           let koff2 = isub(0, r) in
+          let _ = fmap_proto_touch(m) in
           let _ = lseti(m, iadd(koff2, 1), v) in
           m
 
@@ -260,6 +268,12 @@ let fmap_put_h(m, k, v, h) =
 let fmap_put_ret(m, k, v) =
   if ine(kind(k), 3) or not (fmap_ok(m)) then m
   else fmap_put_ret_h(m, k, v, fmap_hash(k))
+
+let fmap_put_acc(m, k, v) =
+  if ine(kind(k), 3) or not (fmap_ok(m)) then 0
+  else
+    let m2 = fmap_put_ret_h(m, k, v, fmap_hash(k)) in
+    (let _ = fmap_mark_acc(m2) in 0)
 
 let fmap_put(m, k, v) =
   if ine(kind(k), 3) or not (fmap_ok(m)) then 0

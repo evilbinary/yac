@@ -10,10 +10,10 @@ export js_parse_int, js_parse_int_radix, js_parse_float, js_is_nan, js_is_finite
   js_install, js_re_test, js_re_exec, js_regex_exec, js_promise_new, js_promise_of, js_promise_then,
   js_promise_all, js_await, js_promise_proto, js_set_from, js_obj_defprop, js_obj_defprops, js_obj_gopds, js_obj_gopd, js_obj_assign, js_obj_assign_rest,
   js_obj_values, js_obj_assign2, js_keys_of, js_debug_set
-import data.fmap { fmap_new, fmap_get, fmap_put, fmap_has, fmap_ok, fmap_resolve }
+import data.fmap { fmap_new, fmap_get, fmap_put, fmap_put_acc, fmap_has, fmap_ok, fmap_resolve }
 import num.math { ftoi, log, exp, powf, abs, pow, sqrt, sin, cos, log2, sign }
 import lang.jsrt { _js_iter, _js_str, _js_int, _js_fnum, _js_number, _js_arr_custom_set, js_promise_proto_set, _js_is_array, _js_band, _js_bxor, _js_bshl, _js_bshr, _js_get, _js_set, _js_objproto }
-import lang.object { obj_this as _js_this, obj_proto_map as _js_obj_proto_map, obj_proto_set as _js_obj_proto_set }
+import lang.object { obj_this as _js_this, obj_proto_map as _js_obj_proto_map, obj_proto_set as _js_obj_proto_set, obj_gone as _js_gone }
 import lang.jsabi { _js_boolv, _js_nullv }
 import text.re { re_exec, re_exec_from, re_test, re_has }
 import text.str { find }
@@ -133,15 +133,18 @@ let js_json_stringify(x) =
       if kk == 0 then obj_go(m, iadd(i, 1), cap, first)
       else if kk == "__proto__" then obj_go(m, iadd(i, 1), cap, first)
       else
-        let piece = str_cat(js_json_quote(kk), str_cat(":", js_json_stringify(lgeti(m, iadd(koff, 1))))) in
-        if first == 1 then str_cat(piece, obj_go(m, iadd(i, 1), cap, 0))
-        else str_cat(",", str_cat(piece, obj_go(m, iadd(i, 1), cap, 0))) in
+        let vv = lgeti(m, iadd(koff, 1)) in
+        if peq(vv, _js_gone) then obj_go(m, iadd(i, 1), cap, first)
+        else
+          let piece = str_cat(js_json_quote(kk), str_cat(":", js_json_stringify(vv))) in
+          if first == 1 then str_cat(piece, obj_go(m, iadd(i, 1), cap, 0))
+          else str_cat(",", str_cat(piece, obj_go(m, iadd(i, 1), cap, 0))) in
   let k = kind(x) in
   if k == 3 then js_json_quote(x)
   else if k == 0 then int_to_str(x)
   else if k == 7 then _js_str(x)
   else if js_json_is_obj(x) then
-    let m0 = nth(x, 1) in
+    let m0 = cget1(x) in
     let mm = if lgeti(m0, 2) < 0 then fmap_resolve(m0) else m0 in
     str_cat("{", str_cat(obj_go(mm, 0, lgeti(mm, 2), 1), "}"))
   else if k == 2 or k == 5 then str_cat("[", str_cat(arr_go(x, 0, len(x)), "]"))
@@ -251,7 +254,7 @@ let jw_work(op, s, i, acc) =
     else if str_ref(s, j) == 125 then
       (let m = fmap_new(0) in
        (let _ = list_set(m, 0, _js_objproto) in
-        (let _ = jw_putall(m, list_rev(acc)) in [["$o", m], j + 1])))
+        (let _ = jw_putall(m, list_rev(acc)) in [cons("$o", m), j + 1])))
     else
       let kr = jw_str(s, j) in
       if kr == 0 then 0
@@ -270,7 +273,7 @@ let jw_work(op, s, i, acc) =
             else if str_ref(s, k) == 125 then
               (let m = fmap_new(0) in
                (let _ = list_set(m, 0, _js_objproto) in
-                (let _ = jw_putall(m, list_rev(cons(pair, acc))) in [["$o", m], k + 1])))
+                (let _ = jw_putall(m, list_rev(cons(pair, acc))) in [cons("$o", m), k + 1])))
             else 0
 
 let js_json_parse(s) =
@@ -284,20 +287,22 @@ let js_json_parse(s) =
 
 /* Object.defineProperty(o, k, {get,set,value}): accessor if get/set present. */
 let js_obj_defprop(o, k, d) =
-  let g = fmap_get(nth(d, 1), "get") in
-  let s = fmap_get(nth(d, 1), "set") in
-  let v = fmap_get(nth(d, 1), "value") in
+  let dm = if is_int(d) then 0 else if ieq(kind(d), 2) then cget1(d) else 0 in
+  let g = fmap_get(dm, "get") in
+  let s = fmap_get(dm, "set") in
+  let v = fmap_get(dm, "value") in
   let kk = if is_int(k) then int_to_str(k) else k in
-  if kind(o) == 5 or (kind(o) == 2 and len(o) > 0 and nth(o, 0) != "$o" and nth(o, 0) != "$b" and nth(o, 0) != "$acc" and nth(o, 0) != "$proxy") then
+  if ieq(kind(o), 5) or (ieq(kind(o), 2) and len(o) > 0 and nth(o, 0) != "$o" and nth(o, 0) != "$b" and nth(o, 0) != "$acc" and nth(o, 0) != "$proxy") then
     (let _ = _js_arr_custom_set(o, kk, (if g != 0 or s != 0 then ["$acc", g, s] else v)) in o)
-  else if g != 0 or s != 0 then (let _ = fmap_put(nth(o, 1), k, ["$acc", g, s]) in o)
-  else (let _ = fmap_put(nth(o, 1), k, v) in o)
+  else if ine(kind(o), 2) then o
+  else if g != 0 or s != 0 then (let _ = fmap_put_acc(cget1(o), k, ["$acc", g, s]) in o)
+  else (let _ = fmap_put(cget1(o), k, v) in o)
 
 /* Own enumerable keys of a tagged object (skips prototype link). */
 let js_keys_of(o) =
-  if kind(o) != 2 and kind(o) != 5 then list_new()
+  if ine(kind(o), 2) and ine(kind(o), 5) then list_new()
   else
-    let m0 = nth(o, 1) in
+    let m0 = if ieq(kind(o), 2) then cget1(o) else 0 in
     if not (fmap_ok(m0)) then list_new()
     else
       let m = if lgeti(m0, 2) < 0 then fmap_resolve(m0) else m0 in
@@ -310,7 +315,9 @@ let js_keys_of(o) =
         let kk = lgeti(m, koff) in
         let _ =
           if kk == 0 then 0
-          else if kk == "__proto__" then 0 else list_push(r, kk) in
+          else if kk == "__proto__" then 0
+          else if peq(lgeti(m, iadd(koff, 1)), _js_gone) then 0
+          else list_push(r, kk) in
         rec(iadd(i, 1)) in
     rec(0)
 
@@ -327,7 +334,7 @@ let js_obj_assign(tgt, srcs) =
         if j >= kn then 0
         else
           let kk = nth(ks, j) in
-          let _ = fmap_put(nth(tgt, 1), kk, fmap_get(nth(s, 1), kk)) in
+          let _ = fmap_put(cget1(tgt), kk, fmap_get(cget1(s), kk)) in
           rec2(j + 1) in
       let _ = rec2(0) in
       rec(i + 1) in
@@ -342,7 +349,7 @@ let js_obj_defprops(o, ds) =
   let go(i) =
     if i >= n then o
     else
-      (let _ = js_obj_defprop(o, nth(ks, i), fmap_get(nth(ds, 1), nth(ks, i))) in
+      (let _ = js_obj_defprop(o, nth(ks, i), fmap_get(cget1(ds), nth(ks, i))) in
        go(i + 1)) in
   go(0)
 
@@ -350,39 +357,39 @@ let js_obj_defprops(o, ds) =
 let js_obj_gopds(o) =
   let ks = js_keys_of(o) in
   let n = len(ks) in
-  let r = ["$o", fmap_new(0)] in
+  let r = cons("$o", fmap_new(0)) in
   let go(i) =
     if i >= n then r
     else
       (let k = nth(ks, i) in
-       (let d = ["$o", fmap_new(0)] in
-        (let _ = fmap_put(nth(d, 1), "value", fmap_get(nth(o, 1), k)) in
-         (let _ = fmap_put(nth(d, 1), "enumerable", true) in
-          (let _ = fmap_put(nth(d, 1), "configurable", true) in
-           (let _ = fmap_put(nth(d, 1), "writable", true) in
-            (let _ = fmap_put(nth(r, 1), k, d) in go(i + 1)))))))) in
+       (let d = cons("$o", fmap_new(0)) in
+        (let _ = fmap_put(cget1(d), "value", fmap_get(cget1(o), k)) in
+         (let _ = fmap_put(cget1(d), "enumerable", true) in
+          (let _ = fmap_put(cget1(d), "configurable", true) in
+           (let _ = fmap_put(cget1(d), "writable", true) in
+            (let _ = fmap_put(cget1(r), k, d) in go(i + 1)))))))) in
   go(0)
 
 /* Object.getOwnPropertyDescriptor(o, k): accessor descriptors carry get/set,
  * data descriptors carry value/writable. Reagent/React use this to probe
  * component protocol fields. */
 let js_obj_gopd(o, k) =
-  if kind(o) != 2 and kind(o) != 5 then 0
+  if ine(kind(o), 2) and ine(kind(o), 5) then 0
   else
-    let m = nth(o, 1) in
+    let m = if ieq(kind(o), 2) then cget1(o) else 0 in
     if not fmap_has(m, k) then 0
     else
       let v = fmap_get(m, k) in
-      let d = ["$o", fmap_new(0)] in
+      let d = cons("$o", fmap_new(0)) in
       let _ =
-        if kind(v) == 2 and len(v) > 0 and nth(v, 0) == "$acc" then
-          (let _ = fmap_put(nth(d, 1), "get", nth(v, 1)) in
-           (let _ = fmap_put(nth(d, 1), "set", nth(v, 2)) in 1))
+        if ieq(kind(v), 2) and len(v) > 0 and nth(v, 0) == "$acc" then
+          (let _ = fmap_put(cget1(d), "get", nth(v, 1)) in
+           (let _ = fmap_put(cget1(d), "set", nth(v, 2)) in 1))
         else
-          (let _ = fmap_put(nth(d, 1), "value", v) in
-           (let _ = fmap_put(nth(d, 1), "writable", true) in 1)) in
-      let _ = fmap_put(nth(d, 1), "enumerable", true) in
-      let _ = fmap_put(nth(d, 1), "configurable", true) in
+          (let _ = fmap_put(cget1(d), "value", v) in
+           (let _ = fmap_put(cget1(d), "writable", true) in 1)) in
+      let _ = fmap_put(cget1(d), "enumerable", true) in
+      let _ = fmap_put(cget1(d), "configurable", true) in
       d
 
 let js_obj_assign2(t, s) = js_obj_assign(t, [s])
@@ -403,7 +410,7 @@ let js_obj_values(o) =
   let ks = js_keys_of(o) in
   let n = len(ks) in
   let r = list_new() in
-  let rec(i) = if i >= n then r else (let _ = list_push(r, fmap_get(nth(o, 1), nth(ks, i))) in rec(i + 1)) in
+  let rec(i) = if i >= n then r else (let _ = list_push(r, fmap_get(cget1(o), nth(ks, i))) in rec(i + 1)) in
   rec(0)
 
 let js_obj_entries(o) =
@@ -412,7 +419,7 @@ let js_obj_entries(o) =
   let r = list_new() in
   let rec(i) =
     if i >= n then r
-    else (let _ = list_push(r, [nth(ks, i), fmap_get(nth(o, 1), nth(ks, i))]) in rec(i + 1)) in
+    else (let _ = list_push(r, [nth(ks, i), fmap_get(cget1(o), nth(ks, i))]) in rec(i + 1)) in
   rec(0)
 
 /* Array.from/Array.of — copy a list of elements (args is already a list). */
@@ -437,10 +444,10 @@ let js_array_from(x, f) =
 
 let js_num_is_nan(x) = x != x
 let js_num_is_finite(x) = x == x
-let js_num_is_integer(x) = is_int(x) or (kind(x) == 7 and ftoi(x) == x)
+let js_num_is_integer(x) = is_int(x) or (ieq(kind(x), 7) and ftoi(x) == x)
 let js_num_is_safe_integer(x) =
   let lim = 9007199254740991 in
-  if kind(x) == 7 then abs(x) <= lim and ftoi(x) == x
+  if ieq(kind(x), 7) then abs(x) <= lim and ftoi(x) == x
   else if is_int(x) then x <= lim and x >= 0 - lim
   else false
 
@@ -575,12 +582,12 @@ let js_native(obj, m, args) =
      else if m == "keys" then js_keys_of(nth(args, 0))
      else if m == "getOwnPropertyNames" then js_keys_of(nth(args, 0))
      else if m == "create" then
-       (let o = ["$o", fmap_new(0)] in (let _ = _js_obj_proto_set(o, nth(args, 0)) in o))
+       (let o = cons("$o", fmap_new(0)) in (let _ = _js_obj_proto_set(o, nth(args, 0)) in o))
      else if m == "getPrototypeOf" then
        (let o = nth(args, 0) in
-        (let p = if o == 0 or kind(o) != 2 then 0 else _js_obj_proto_map(o) in
+        (let p = if o == 0 or ine(kind(o), 2) then 0 else _js_obj_proto_map(o) in
          (if p != 0 then p
-          else if o != 0 and kind(o) == 2 and nth(o, 0) == "$o" then _js_objproto
+          else if o != 0 and ieq(kind(o), 2) and nth(o, 0) == "$o" then _js_objproto
           else 0)))
      else if m == "defineProperty" then js_obj_defprop(nth(args, 0), nth(args, 1), nth(args, 2))
      else if m == "defineProperties" then js_obj_defprops(nth(args, 0), nth(args, 1))
@@ -609,8 +616,8 @@ let js_native(obj, m, args) =
 /* ---- Map / Set (object model: instance is ["$o", fmap], data in "$data") -- */
 
 let js_map_data(self) =
-  let d = fmap_get(nth(self, 1), "$data") in
-  if d == 0 then (let nd = list_new() in (let _ = fmap_put(nth(self, 1), "$data", nd) in nd)) else d
+  let d = fmap_get(cget1(self), "$data") in
+  if d == 0 then (let nd = list_new() in (let _ = fmap_put(cget1(self), "$data", nd) in nd)) else d
 
 /* Identity key for Map/Set: objects/functions/arrays get a stable id so the
  * hash index does not fall back to a linear _js_seq scan. Pixi's text/style
@@ -626,13 +633,13 @@ let _js_map_key(k) =
 /* Build the hash index lazily: the Map/Set constructor with an iterable
  * initializes "$data" directly, so the first get/has/add must index it. */
 let js_map_hmap(self) =
-  let h = fmap_get(nth(self, 1), "$hmap") in
+  let h = fmap_get(cget1(self), "$hmap") in
   if h != 0 then h
   else
     (let nh = fmap_new(0) in
-     (let d = fmap_get(nth(self, 1), "$data") in
+     (let d = fmap_get(cget1(self), "$data") in
       (let n = if d == 0 then 0 else len(d) in
-       (let ismap = fmap_get(nth(self, 1), "$kind") == "Map" in
+       (let ismap = fmap_get(cget1(self), "$kind") == "Map" in
         (let rec(i) =
            if i >= n then 0
            else
@@ -644,7 +651,7 @@ let js_map_hmap(self) =
                  else fmap_put(nh, _js_map_key(e), [i, e]) in
                rec(i + 1))) in
          (let _ = rec(0) in
-          (let _ = fmap_put(nth(self, 1), "$hmap", nh) in nh)))))))
+          (let _ = fmap_put(cget1(self), "$hmap", nh) in nh)))))))
 
 let js_map(self, op, args) =
   let d = js_map_data(self) in
@@ -657,12 +664,12 @@ let js_map(self, op, args) =
           (let i = nth(e, 0) in
            (let _ = list_set(d, i, [k, v]) in
             (let _ = fmap_put(h, key, [i, k, v]) in
-             (let _ = fmap_put(nth(self, 1), "size", len(d)) in self))))
+             (let _ = fmap_put(cget1(self), "size", len(d)) in self))))
         else
           (let i = len(d) in
            (let _ = list_push(d, [k, v]) in
             (let _ = fmap_put(h, key, [i, k, v]) in
-             (let _ = fmap_put(nth(self, 1), "size", len(d)) in self)))))))))
+             (let _ = fmap_put(cget1(self), "size", len(d)) in self)))))))))
   else if op == "get" then
     (let k = nth(args, 0) in
      (let e = fmap_get(h, _js_map_key(k)) in
@@ -688,9 +695,9 @@ let js_map(self, op, args) =
                            fmap_put(nh, _js_map_key(nth(e, 0)), [j, nth(e, 0), nth(e, 1)]))) in
                   rec(i + 1))) in
             (let _ = rec(0) in
-             (let _ = fmap_put(nth(self, 1), "$data", nd) in
-              (let _ = fmap_put(nth(self, 1), "$hmap", nh) in
-               (let _ = fmap_put(nth(self, 1), "size", len(nd)) in true)))))))))))
+             (let _ = fmap_put(cget1(self), "$data", nd) in
+              (let _ = fmap_put(cget1(self), "$hmap", nh) in
+               (let _ = fmap_put(cget1(self), "size", len(nd)) in true)))))))))))
   else if op == "keys" or op == "values" or op == "entries" then
     (let r = list_new() in (let n = len(d) in
      (let rec(i) = (if i >= n then 0 else (let e = nth(d, i) in (let _ = list_push(r, (if op == "keys" then nth(e, 0) else if op == "values" then nth(e, 1) else e)) in rec(i + 1)))) in
@@ -730,7 +737,7 @@ let js_set(self, op, args) =
         (let i = len(d) in
          (let _ = list_push(d, v) in
           (let _ = fmap_put(h, key, [i, v]) in
-           (let _ = fmap_put(nth(self, 1), "size", len(d)) in self)))))))
+           (let _ = fmap_put(cget1(self), "size", len(d)) in self)))))))
   else if op == "has" then
     (let v = nth(args, 0) in fmap_has(h, _js_map_key(v)))
   else if op == "delete" then
@@ -752,9 +759,9 @@ let js_set(self, op, args) =
                            fmap_put(nh, _js_map_key(e), [j, e]))) in
                   rec(i + 1))) in
             (let _ = rec(0) in
-             (let _ = fmap_put(nth(self, 1), "$data", nd) in
-              (let _ = fmap_put(nth(self, 1), "$hmap", nh) in
-               (let _ = fmap_put(nth(self, 1), "size", len(nd)) in true)))))))))))
+             (let _ = fmap_put(cget1(self), "$data", nd) in
+              (let _ = fmap_put(cget1(self), "$hmap", nh) in
+               (let _ = fmap_put(cget1(self), "size", len(nd)) in true)))))))))))
   else if op == "forEach" then
     (let f = nth(args, 0) in (let n = len(d) in
      (let rec(i) = (if i >= n then 0 else (let _ = (_jl_ck(f, "set.forEach"))(nth(d, i)) in rec(i + 1))) in
@@ -765,12 +772,12 @@ let js_set(self, op, args) =
  * The matcher lives in text.re; these wrappers add JS RegExp's string
  * coercion so `/re/.test(123)` still sees "123". */
 let js_re_exec(pat, flags, s) =
-  re_exec(pat, flags, (if kind(s) == 3 then s else _js_str(s)))
+  re_exec(pat, flags, (if ieq(kind(s), 3) then s else _js_str(s)))
 let js_re_test(pat, flags, s) =
-  re_test(pat, flags, (if kind(s) == 3 then s else _js_str(s)))
+  re_test(pat, flags, (if ieq(kind(s), 3) then s else _js_str(s)))
 /* Stateful exec for /g: advance lastIndex; reset on failure. */
 let js_regex_exec(pat, flags, last, s0) =
-  let s = if kind(s0) == 3 then s0 else _js_str(s0) in
+  let s = if ieq(kind(s0), 3) then s0 else _js_str(s0) in
   if re_has(flags, 103) then
     let st = box_get(last) in
     let r = re_exec_from(pat, flags, s, st) in
@@ -828,7 +835,7 @@ let js_promise_step(mode, q, d, p, f, r, np, v) =
       if f == 0 then js_promise_step(3, q, d, np, 0, 0, 0, box_get(nth(p, 2)))
       else
         let v2 = (_jl_ck(f, "promise.then"))(box_get(nth(p, 2))) in
-        if kind(v2) == 2 and len(v2) > 0 and nth(v2, 0) == "$p" then
+        if ieq(kind(v2), 2) and len(v2) > 0 and nth(v2, 0) == "$p" then
           js_promise_step(2, q, d, v2, fun(x) -> js_promise_step(3, q, d, np, 0, 0, 0, x), fun(e) -> js_promise_step(4, q, d, np, 0, 0, 0, e), 0, 0)
         else js_promise_step(3, q, d, np, 0, 0, 0, v2)
     else if r == 0 then
@@ -840,7 +847,7 @@ let js_promise_step(mode, q, d, p, f, r, np, v) =
        js_promise_step(4, q, d, np, 0, 0, 0, box_get(nth(p, 2))))
     else
       let v2 = (_jl_ck(r, "promise.catch"))(box_get(nth(p, 2))) in
-      if kind(v2) == 2 and len(v2) > 0 and nth(v2, 0) == "$p" then
+      if ieq(kind(v2), 2) and len(v2) > 0 and nth(v2, 0) == "$p" then
         js_promise_step(2, q, d, v2, fun(x) -> js_promise_step(3, q, d, np, 0, 0, 0, x), fun(e) -> js_promise_step(4, q, d, np, 0, 0, 0, e), 0, 0)
       else js_promise_step(3, q, d, np, 0, 0, 0, v2)
   else if mode == 2 then
@@ -897,7 +904,7 @@ let js_promise_new(q, d, exec) =
   js_promise_go(q, d, exec, ["$p", st, val, list_new()])
 
 let js_promise_of(q, d, v) =
-  if kind(v) == 2 and len(v) > 0 and nth(v, 0) == "$p" then v
+  if ieq(kind(v), 2) and len(v) > 0 and nth(v, 0) == "$p" then v
   else js_promise_new(q, d, fun(res, _rej) -> res(v))
 
 let js_promise_then(q, d, p, f, r) = js_promise_step(2, q, d, p, f, r, 0, 0)
@@ -918,14 +925,14 @@ let js_promise_all(q, d, xs) =
       else
         let el = nth(xs, i) in
         let v =
-          if kind(el) == 2 and len(el) > 0 and nth(el, 0) == "$p" then box_get(nth(el, 2))
+          if ieq(kind(el), 2) and len(el) > 0 and nth(el, 0) == "$p" then box_get(nth(el, 2))
           else el in
         let _ = list_push(out, v) in
         rec(i + 1) in
     rec(0))
 
 let js_await(p) =
-  if kind(p) == 2 and len(p) > 0 and nth(p, 0) == "$p" then
+  if ieq(kind(p), 2) and len(p) > 0 and nth(p, 0) == "$p" then
     (if box_get(nth(p, 1)) == 1 then box_get(nth(p, 2))
      else
        (let _ =
@@ -943,20 +950,20 @@ let js_install(this, proto) =
   let sp = proto("Set") in
   /* Methods take POSITIONAL arguments (the ABI every closure uses now);
  * the two-slot list keeps js_map/js_set on their single-list interface. */
-  let _ = fmap_put(nth(mp, 1), "clear", fun(a0, a1) -> (let o = box_get(this) in (let _ = fmap_put(nth(o, 1), "$data", list_new()) in (let _ = fmap_put(nth(o, 1), "size", 0) in 0)))) in
-  let _ = fmap_put(nth(mp, 1), "set", fun(a0, a1) -> js_map(box_get(this), "set", [a0, a1])) in
-  let _ = fmap_put(nth(mp, 1), "get", fun(a0, a1) -> js_map(box_get(this), "get", [a0, a1])) in
-  let _ = fmap_put(nth(mp, 1), "has", fun(a0, a1) -> js_map(box_get(this), "has", [a0, a1])) in
-  let _ = fmap_put(nth(mp, 1), "delete", fun(a0, a1) -> js_map(box_get(this), "delete", [a0, a1])) in
-  let _ = fmap_put(nth(mp, 1), "keys", fun(a0, a1) -> js_map(box_get(this), "keys", [a0, a1])) in
-  let _ = fmap_put(nth(mp, 1), "values", fun(a0, a1) -> js_map(box_get(this), "values", [a0, a1])) in
-  let _ = fmap_put(nth(mp, 1), "entries", fun(a0, a1) -> js_map(box_get(this), "entries", [a0, a1])) in
-  let _ = fmap_put(nth(mp, 1), "forEach", fun(a0, a1) -> js_map(box_get(this), "forEach", [a0, a1])) in
-  let _ = fmap_put(nth(sp, 1), "clear", fun(a0, a1) -> (let o = box_get(this) in (let _ = fmap_put(nth(o, 1), "$data", list_new()) in (let _ = fmap_put(nth(o, 1), "size", 0) in 0)))) in
-  let _ = fmap_put(nth(sp, 1), "add", fun(a0, a1) -> js_set(box_get(this), "add", [a0, a1])) in
-  let _ = fmap_put(nth(sp, 1), "has", fun(a0, a1) -> js_set(box_get(this), "has", [a0, a1])) in
-  let _ = fmap_put(nth(sp, 1), "delete", fun(a0, a1) -> js_set(box_get(this), "delete", [a0, a1])) in
-  let _ = fmap_put(nth(sp, 1), "forEach", fun(a0, a1) -> js_set(box_get(this), "forEach", [a0, a1])) in
+  let _ = fmap_put(cget1(mp), "clear", fun(a0, a1) -> (let o = box_get(this) in (let _ = fmap_put(cget1(o), "$data", list_new()) in (let _ = fmap_put(cget1(o), "size", 0) in 0)))) in
+  let _ = fmap_put(cget1(mp), "set", fun(a0, a1) -> js_map(box_get(this), "set", [a0, a1])) in
+  let _ = fmap_put(cget1(mp), "get", fun(a0, a1) -> js_map(box_get(this), "get", [a0, a1])) in
+  let _ = fmap_put(cget1(mp), "has", fun(a0, a1) -> js_map(box_get(this), "has", [a0, a1])) in
+  let _ = fmap_put(cget1(mp), "delete", fun(a0, a1) -> js_map(box_get(this), "delete", [a0, a1])) in
+  let _ = fmap_put(cget1(mp), "keys", fun(a0, a1) -> js_map(box_get(this), "keys", [a0, a1])) in
+  let _ = fmap_put(cget1(mp), "values", fun(a0, a1) -> js_map(box_get(this), "values", [a0, a1])) in
+  let _ = fmap_put(cget1(mp), "entries", fun(a0, a1) -> js_map(box_get(this), "entries", [a0, a1])) in
+  let _ = fmap_put(cget1(mp), "forEach", fun(a0, a1) -> js_map(box_get(this), "forEach", [a0, a1])) in
+  let _ = fmap_put(cget1(sp), "clear", fun(a0, a1) -> (let o = box_get(this) in (let _ = fmap_put(cget1(o), "$data", list_new()) in (let _ = fmap_put(cget1(o), "size", 0) in 0)))) in
+  let _ = fmap_put(cget1(sp), "add", fun(a0, a1) -> js_set(box_get(this), "add", [a0, a1])) in
+  let _ = fmap_put(cget1(sp), "has", fun(a0, a1) -> js_set(box_get(this), "has", [a0, a1])) in
+  let _ = fmap_put(cget1(sp), "delete", fun(a0, a1) -> js_set(box_get(this), "delete", [a0, a1])) in
+  let _ = fmap_put(cget1(sp), "forEach", fun(a0, a1) -> js_set(box_get(this), "forEach", [a0, a1])) in
   0
 
 

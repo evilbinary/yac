@@ -15,23 +15,23 @@ let _ = if id > 0 then yui_canvas_free(id) else 0
 /* Image.src resolves the file:/// URLs Pixi builds from location.href. */
 let img = _js_st_imageC()
 let _ = _js_set(img, "src", "file:///assets/gameplay/b1.png")
-let iw = fmap_get(nth(img, 1), "naturalWidth")
-let ih = fmap_get(nth(img, 1), "naturalHeight")
-let comp = fmap_get(nth(img, 1), "complete")
-let iid = fmap_get(nth(img, 1), "$cvid")
+let iw = fmap_get(cget1(img), "naturalWidth")
+let ih = fmap_get(cget1(img), "naturalHeight")
+let comp = fmap_get(cget1(img), "complete")
+let iid = fmap_get(cget1(img), "$cvid")
 let _ = if iid > 0 then yui_canvas_free(iid) else 0
 /* With an HTTP location Pixi resolves assets to
  * http://host/assets/...; the loader must map that back to the local
  * app/js/assets tree instead of prefixing "app/js/http://". */
 let img3 = _js_st_imageC()
 let _ = _js_set(img3, "src", "http://47.104.104.232/assets/gameplay/b1.png")
-let hw = fmap_get(nth(img3, 1), "naturalWidth")
-let hh = fmap_get(nth(img3, 1), "naturalHeight")
-let hid = fmap_get(nth(img3, 1), "$cvid")
+let hw = fmap_get(cget1(img3), "naturalWidth")
+let hh = fmap_get(cget1(img3), "naturalHeight")
+let hid = fmap_get(cget1(img3), "$cvid")
 let _ = if hid > 0 then yui_canvas_free(hid) else 0
 /* data: URIs are capability probes, not files: keep the placeholder. */
 let _ = _js_set(img, "src", "data:image/webp;base64,AAAA")
-let dw = fmap_get(nth(img, 1), "naturalWidth")
+let dw = fmap_get(cget1(img), "naturalWidth")
 
 /* A missing file must set complete=false and fire onerror. */
 let img2 = _js_st_imageC()
@@ -39,7 +39,7 @@ let eb = box_new()
 let _ = box_set(eb, 0)
 let _ = _js_set(img2, "onerror", fun(_) -> box_set(eb, 1))
 let _ = _js_set(img2, "src", "file:///assets/gameplay/no-such.png")
-let comp2 = fmap_get(nth(img2, 1), "complete")
+let comp2 = fmap_get(cget1(img2), "complete")
 
 if id > 0 and w == 288 and h == 32 and bad == 0
    and iw == 288 and ih == 32 and dw == 288

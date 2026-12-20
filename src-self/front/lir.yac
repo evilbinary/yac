@@ -792,7 +792,7 @@ let prim_names_init(_) =
      "box_set", "yac_prof_cell", "read_file", "write_file", "system",
      "read_line", "jit_run", "popen", "exit", "band", "bor", "bxor", "bnot",
      "bshl", "bshr", "gc_collect", "yac_perm_on", "yac_perm_off",
-     "yac_heap_stats", "is_int", "kind", "funptr", "ptr_id", "iadd", "isub", "imul", "idiv", "ieq", "ine", "ilt", "ile", "igt", "ige",
+     "yac_heap_stats", "is_int", "kind", "funptr", "ptr_id", "iadd", "isub", "imul", "idiv", "ieq", "ine", "ilt", "ile", "igt", "ige", "peq", "pne", "flt", "fle", "fgt", "fge", "feq", "fne",
      "irem", "ccall"]) in
   let _ = box_set(prim_names_box, m2) in
   m2
@@ -1484,6 +1484,8 @@ let lir_prim_inline_arity(nm) =
   else if nm == "lseti" then 3
   else if nm == "lsetkv" then 4
   else if nm == "ieq" or nm == "ine" or nm == "ilt" or nm == "ile" or nm == "igt" or nm == "ige" then 2
+  else if nm == "peq" or nm == "pne" then 2
+  else if nm == "flt" or nm == "fle" or nm == "fgt" or nm == "fge" or nm == "feq" or nm == "fne" then 2
   else if nm == "cget0" or nm == "cget1" then 1
   else if nm == "cset1" then 2
   else 0 - 1
@@ -1501,6 +1503,8 @@ let lir_prim_inline_op(nm, args) =
   else if nm == "funptr" then ["funptr", 1, nth(args, 0)]
   else if nm == "ptr_id" then ["ptr_id", 1, nth(args, 0)]
   else if nm == "bytes_len" then ["bytes_len", 1, nth(args, 0)]
+  else if nm == "peq" then ["$icmp", "==", 1, nth(args, 0), nth(args, 1)]
+  else if nm == "pne" then ["$icmp", "!=", 1, nth(args, 0), nth(args, 1)]
   else 0
 
 /* [closure dst wrapper []] where `wrapper` is the 0-cap marked proc that
@@ -1647,6 +1651,26 @@ let lir_atom(atom, st) =
   else
     let _ = log_fatal(str_cat("LIR: unknown ANF atom '", str_cat(k, "'"))) in
     [nth(st, 0), 0, nth(st, 1), nth(st, 2), nth(st, 3), nth(st, 4)]
+
+/* Like lir_atom, but literal atoms become immediate operands instead of
+ * materializing a mov_imm temp slot: operands are accepted anywhere
+ * emit_load_*_slot is used (icmp/cmp/bin/calls/lgeti/...). */
+let lir_atom_opnd(atom, st) =
+  let k = nth(atom, 0) in
+  if k == "int" then
+    let v = str_to_int(nth(atom, 1)) in
+    let v2 = v + v in
+    if v2 >= 0 then
+      [nth(st, 0), ["imm", v2], nth(st, 1), nth(st, 2), nth(st, 3), nth(st, 4)]
+    else lir_atom(atom, st)
+  else if k == "bool" then
+    let v = if nth(atom, 1) == "true" then 1 + 1 else 0 in
+    [nth(st, 0), ["imm", v], nth(st, 1), nth(st, 2), nth(st, 3), nth(st, 4)]
+  else if k == "nil" then
+    [nth(st, 0), ["imm", 1], nth(st, 1), nth(st, 2), nth(st, 3), nth(st, 4)]
+  else if k == "unit" then
+    [nth(st, 0), ["imm", 0], nth(st, 1), nth(st, 2), nth(st, 3), nth(st, 4)]
+  else lir_atom(atom, st)
 
 /* tail(x): last bind, tail atom is ["var", x], self TCO allowed. */
 let rest_is_tail(self, info) =
@@ -1804,6 +1828,14 @@ let lir_rt_num(g, dst, ss) =
   else if g == "irem" then ["rem", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1)]
   else if g == "ieq" then ["icmp", "==", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1)]
   else if g == "ine" then ["icmp", "!=", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1)]
+  else if g == "peq" then ["$icmp", "==", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1)]
+  else if g == "pne" then ["$icmp", "!=", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1)]
+  else if g == "flt" then ["$f64rel", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1), ["imm", 0]]
+  else if g == "fgt" then ["$f64rel", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1), ["imm", 2]]
+  else if g == "fle" then ["$f64rel", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1), ["imm", 4]]
+  else if g == "fge" then ["$f64rel", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1), ["imm", 6]]
+  else if g == "feq" then ["$f64rel", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1), ["imm", 8]]
+  else if g == "fne" then ["$f64rel", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1), ["imm", 10]]
   else if g == "ilt" then ["icmp", "<", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1)]
   else if g == "ile" then ["icmp", "<=", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1)]
   else if g == "igt" then ["icmp", ">", dst, rt_arg(g, ss, 0), rt_arg(g, ss, 1)]
@@ -1914,7 +1946,7 @@ let lir_loadargs(args, p, slots_rev) =
   if nth(p, 0) >= len(args) then
     [nth(p, 1), reverse(slots_rev), nth(p, 2), nth(p, 3)]
   else
-    let r = lir_atom(nth(args, nth(p, 0)),
+    let r = lir_atom_opnd(nth(args, nth(p, 0)),
                      [nth(p, 1), nth(p, 2), nth(p, 3), nth(p, 4), 0]) in
     lir_loadargs(args,
       [nth(p, 0) + 1, nth(r, 0), nth(r, 2), nth(r, 3), nth(p, 4)],
@@ -1996,8 +2028,8 @@ let lir_let(b, s) =
   [i2, e1, nxt, nth(r, 4), nth(r, 5), nth(s, 5)]
 
 let lir_letbin(b, s) =
-  let ra = lir_atom(nth(b, 3), s) in
-  let rb = lir_atom(nth(b, 4), [nth(ra, 0), nth(ra, 2), nth(ra, 3),
+  let ra = lir_atom_opnd(nth(b, 3), s) in
+  let rb = lir_atom_opnd(nth(b, 4), [nth(ra, 0), nth(ra, 2), nth(ra, 3),
                                 nth(ra, 4), nth(ra, 5)]) in
   let dst = nth(rb, 3) in
   let ins =
@@ -2357,7 +2389,7 @@ let lir_letfun_finish(s, p, br) =
    nth(s, 2) + 1, sigma_cons(nth(br, 4), f), nth(br, 5), nth(s, 5)]
 
 let lir_letif_prep(b, s) =
-  let cr = lir_atom(nth(b, 2), s) in
+  let cr = lir_atom_opnd(nth(b, 2), s) in
   [nth(b, 3), nth(b, 4), cr, nth(cr, 3), nth(cr, 3) + 1, nth(b, 1)]
 
 let if_put(b, step, p) =

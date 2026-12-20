@@ -884,4 +884,11 @@ let _ = check("args_tostring_tag", "function f(){return Object.prototype.toStrin
 let _ = check("array_custom_props", "let a=[1,2,3]; a.foo=7; a[1]=5; console.log(a.length,a[0],a[1],a[2],a.foo,a.hasOwnProperty('foo'),a.hasOwnProperty('1')); let b=[1,2,3]; b[2]=9; console.log(b.length,b[0],b[2]);", "3 1 5 3 7 true true
 3 1 9")
 let _ = check("arith_integral_float", "let s=0; for(let i=0;i<10;i++) s+=i; console.log(s,5.5+0.5,7%3,-7%3);", "45 6 1 -1")
+let _ = check("cmp_shift_negative", "console.log((-5 < 0), (0 < -5), (-5 <= -5), (-5 >= -4), (1 << 4), (-3 << 2), (32 >> 2));", "true false true false 16 -12 8")
+let _ = check("json_delete_tombstone", "let o={a:1,b:2,c:3}; delete o.b; console.log(JSON.stringify(o), Object.keys(o).join(',')); let p={}; Object.assign(p,o); console.log(JSON.stringify(p));", "{\"a\":1,\"c\":3} a,c\n{\"a\":1,\"c\":3}")
+let _ = check("own_accessor_and_regex", "let o={a:1}; let v=5; Object.defineProperty(o,'g',{get:function(){return v;},set:function(x){v=x;}}); o.g=42; let r=/a+/g; r.lastIndex=0; console.log(o.a,o.g,v,r.test('baaa'),r.lastIndex); Object.defineProperty(o,'g',{value:9}); console.log(o.g);", "1 42 42 1 0\n9")
 let _ = check("object_fmap_grow", "let o={}; for(let i=0;i<20;i++) o[\"k\"+i]=i*3; let s=0; for(let i=0;i<20;i++) s+=o[\"k\"+i]; delete o.k5; console.log(s,Object.keys(o).length,o.k5,o.k19,o.hasOwnProperty(\"k7\"));", "570 19 undefined 57 true")
+/* Regression: hot property fast paths must keep null/undefined TypeError
+ * semantics and invalidate the prototype lookup caches on mutation. */
+let _ = check("null_undefined_prop_access", "let s=''; try { let x=null; x.foo; s+='a'; } catch(e){ s+='T'; } try { let y; y.foo=1; s+='b'; } catch(e){ s+='S'; } console.log(s, ({}).missing === undefined, !![], !!{});", "TS true true true")
+let _ = check("proto_cache_mutation", "function A(){} A.prototype.x=1; let a=new A(); console.log(a.x,a.y); A.prototype.y=2; console.log(a.y); A.prototype.x=3; console.log(a.x); delete A.prototype.x; console.log(a.x,a.y); Object.defineProperty(A.prototype,'g',{get:function(){return 7;}}); console.log(a.g); Object.defineProperty(A.prototype,'g',{value:9}); console.log(a.g,a.y);", "1 undefined\n2\n3\nundefined 2\n7\n9 2")

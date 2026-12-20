@@ -19,15 +19,15 @@ let _ = call(dctx, "fillRect", [0, 0, 32, 32])
 let _ = _js_set(sctx, "fillStyle", "#ff0000")
 let _ = call(sctx, "fillRect", [0, 0, 32, 32])
 
-let sys = ["$o", fmap_new(0)]
-let _ = fmap_put(nth(sys, 1), "rootContext", dctx)
-let _ = fmap_put(nth(sys, 1), "activeContext", sctx)
-let r = ["$o", fmap_new(0)]
-let _ = fmap_put(nth(r, 1), "canvas", dst)
-let _ = fmap_put(nth(r, 1), "canvasContext", sys)
-let app = ["$o", fmap_new(0)]
-let _ = fmap_put(nth(app, 1), "renderer", r)
-let _ = fmap_put(nth(_js_st_win0, 1), "__PIXI_APP__", app)
+let sys = cons("$o", fmap_new(0))
+let _ = fmap_put(cget1(sys), "rootContext", dctx)
+let _ = fmap_put(cget1(sys), "activeContext", sctx)
+let r = cons("$o", fmap_new(0))
+let _ = fmap_put(cget1(r), "canvas", dst)
+let _ = fmap_put(cget1(r), "canvasContext", sys)
+let app = cons("$o", fmap_new(0))
+let _ = fmap_put(cget1(app), "renderer", r)
+let _ = fmap_put(cget1(_js_st_win0), "__PIXI_APP__", app)
 
 let dstid = _js_get(dst, "$cvid")
 let _ = js_browser_sync_pixi(0)
@@ -37,8 +37,8 @@ let px_active = yui_canvas_pixel(dstid, 4, 4)
  * to blue first so the check cannot pass on the previous copy. */
 let _ = _js_set(dctx, "fillStyle", "#0000ff")
 let _ = call(dctx, "fillRect", [0, 0, 32, 32])
-let _ = fmap_put(nth(sys, 1), "activeContext", 0)
-let _ = fmap_put(nth(sys, 1), "rootContext", sctx)
+let _ = fmap_put(cget1(sys), "activeContext", 0)
+let _ = fmap_put(cget1(sys), "rootContext", sctx)
 let _ = js_browser_sync_pixi(0)
 let px_root = yui_canvas_pixel(dstid, 4, 4)
 
