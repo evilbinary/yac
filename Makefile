@@ -214,6 +214,12 @@ js: $(YC_A)
 	$(YC_A) --pkg src-self,pkg,app --link yc.compiler=embed app/js/main.yac -o app/js/js$(EXEEXT)
 	chmod +x app/js/js$(EXEEXT)
 
+# Windows x64 portable bundle: rebuild js.exe + translate untouched main.js +
+# compile app + auto-collect every imported MinGW/SDL DLL and assets via
+# tools/package_win64.py. Output: build/dist/yac-tetris-win64(.zip).
+dist-win64: $(YC_A)
+	PYTHONPATH= python3 tools/build_win64.py --out build/dist/yac-tetris-win64
+
 $(BUILD)/genyac: tools/genyac.c | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $<
 
@@ -224,4 +230,4 @@ clean:
 
 .PHONY: all clean test test-interp test-compiler test-pkg test-link test-boot \
 	test-js262 test-qemu test-qemu-arm64 test-qemu-riscv64 test-qemu-arm32 test-iso test-cps test-repl prop \
-	js yc_a yc_b bootstrap yc-iso
+	js dist-win64 yc_a yc_b bootstrap yc-iso

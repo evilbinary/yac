@@ -97,8 +97,18 @@ PATH=/mingw64/bin:$PATH gdb -batch -ex 'set breakpoint pending on' \
 并依赖 SDL2/SDL2_ttf/SDL2_image 及 MinGW 传递 DLL。要复制到别的 Windows x64 机器上运行，
 必须把这些 DLL 和资源一起打包。仓库自带打包脚本：
 
+全自动构建 + 依赖打包（重建 js.exe → 翻译未改动的 `main.js` → 编译 exe → 递归收集依赖 DLL 和资源 → zip）：
+
 ```bash
-python3 tools/package_win64.py   --exe build/test_tmp/main_tetris_new135.exe   --out build/dist/yac-tetris-win64   --exe-name tetris.exe   --mingw-bin E:/soft/msys2/mingw64/bin
+make dist-win64
+# 等价于：
+python3 tools/build_win64.py --out build/dist/yac-tetris-win64
+```
+
+只打包已有 exe 时用 `tools/package_win64.py`（`--mingw-bin` 可省略，脚本自动探测）：
+
+```bash
+python3 tools/package_win64.py   --exe build/test_tmp/main_tetris_win64.exe   --out build/dist/yac-tetris-win64   --exe-name tetris.exe
 ```
 
 产物布局（保持整目录一起复制；`tetris.exe` 可从任意 cwd/快捷方式启动）：

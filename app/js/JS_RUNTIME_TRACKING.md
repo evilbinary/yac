@@ -2452,3 +2452,8 @@ scene-state；首帧照样渲染，但之后永远不再推进。
 - **问题/根因**（B 类：浏览器 DOM/YUI stub）：朋友运行打包版看到标题 `main.js` 的纯白窗口，但控制台仍有 `EVDISP`/`EVADD`/`KEYDOM` 事件日志。定位到 `app/js/browser.yac` 的 `_dom_attach_size` 在单 cons 对象改造后留下一行 `let wh = _omap(win)`：`win` 是 `_dom_win` 的 `[w,h]` 列表，`_omap` 取到的是 cget1 原始 cdr（被当作垃圾高度，如 `905693344`），正确应为 `nth(win, 1)`。于是 `#document/#app` 的 YUI 根层被创建为 `size=[1024, 905693344]`，`center` layout 把“点击登录/在线/单人/多人/选项”全部排到屏幕外；真实窗口只显示 YUI 根 `#FFFFFF` 背景，而 DOM/事件/后续 Canvas2D 状态本身没有崩。旧 headless 菜单截图也因此是纯白（`nonwhite=0`）。
 - **修复**：`let wh = nth(win, 1)`；新增 `tests/app/dom_size.yac`（构造 `id=app` 节点断言 `_dom_attach_size` 返回 `[1024,768]`）并注册到 `tests/run.yac`。
 - **验证**：`make test-app` 9/9 PASS；new135 在干净 PATH + 临时 cwd 的便携目录运行：菜单 `build/test_tmp/new135_portable_menu_yui.png` 正常显示中文菜单（nonwhite=1519），游戏帧 300 `build/test_tmp/new135_portable_300.png` 仍为正常棋盘/HUD/白色空心 ghost；`build/dist/yac-tetris-win64/` 与 `.zip` 已用 new135 重新生成。
+
+##### 构建脚本（2026-12-21）
+
+- 新增 `tools/build_win64.py` 与 `make dist-win64`：自动重建 `app/js/js.exe`、把未改动的 `main.js` 翻译成 `build/test_tmp/main_opt26.yac`、编译 app exe，并调用 `tools/package_win64.py` 递归解析 PE 导入表收集全部 MinGW/SDL DLL（39 个）+ `app/js`/yui assets，输出 `build/dist/yac-tetris-win64/` 和 `.zip`。`package_win64.py` 的 MinGW 目录也可自动探测。
+- 验证 `make dist-win64` 全流程成功；生成的便携包在干净 PATH + 临时 cwd 下菜单截图正常（nonwhite=1519）。
