@@ -2446,3 +2446,9 @@ scene-state；首帧照样渲染，但之后永远不再推进。
   - `tests/pkg/env.yac` 增加 `set/get/exe_path/exe_dir` 往返；新增 `tests/app/paths.yac`（从 `build/test_tmp` 运行仍能解析 yui assets/json/图片路径）并注册进 `tests/run.yac`；`make test-app` 8/8 PASS，`pkg_env` rc=42。
   - 在仅保留 `SystemRoot/System32` PATH（无 MSYS2/msys DLL 搜索路径）、cwd 为临时目录的干净环境中运行 `build/dist/yac-tetris-win64/tetris.exe`，headless frame 300 截图成功：`build/test_tmp/new134_portable_300.png`（HUD 文字与白色空心 ghost 正常；与 new133 像素统计一致：nonblack 13544 vs 13589、white 236、purple 630）。
   - new134 同 session 基准 32.013ms wall / 15.527ms CPU（new133 32.446/15.381），无明显回退；`app/native/yui_yac.c` 保持 HEAD 未改。
+
+##### 2026-12-21 追加：白屏修复（new135，YUI 菜单根尺寸）
+
+- **问题/根因**（B 类：浏览器 DOM/YUI stub）：朋友运行打包版看到标题 `main.js` 的纯白窗口，但控制台仍有 `EVDISP`/`EVADD`/`KEYDOM` 事件日志。定位到 `app/js/browser.yac` 的 `_dom_attach_size` 在单 cons 对象改造后留下一行 `let wh = _omap(win)`：`win` 是 `_dom_win` 的 `[w,h]` 列表，`_omap` 取到的是 cget1 原始 cdr（被当作垃圾高度，如 `905693344`），正确应为 `nth(win, 1)`。于是 `#document/#app` 的 YUI 根层被创建为 `size=[1024, 905693344]`，`center` layout 把“点击登录/在线/单人/多人/选项”全部排到屏幕外；真实窗口只显示 YUI 根 `#FFFFFF` 背景，而 DOM/事件/后续 Canvas2D 状态本身没有崩。旧 headless 菜单截图也因此是纯白（`nonwhite=0`）。
+- **修复**：`let wh = nth(win, 1)`；新增 `tests/app/dom_size.yac`（构造 `id=app` 节点断言 `_dom_attach_size` 返回 `[1024,768]`）并注册到 `tests/run.yac`。
+- **验证**：`make test-app` 9/9 PASS；new135 在干净 PATH + 临时 cwd 的便携目录运行：菜单 `build/test_tmp/new135_portable_menu_yui.png` 正常显示中文菜单（nonwhite=1519），游戏帧 300 `build/test_tmp/new135_portable_300.png` 仍为正常棋盘/HUD/白色空心 ghost；`build/dist/yac-tetris-win64/` 与 `.zip` 已用 new135 重新生成。

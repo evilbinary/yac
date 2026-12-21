@@ -1,0 +1,16 @@
+/* Menu root layout regression: SINGLE-cons conversion briefly left
+ * `_dom_attach_size` using `_omap(win)` (object map of a list buffer) instead
+ * of `nth(win, 1)`, so the #document/#app YUI root got the 1024x768 window
+ * height replaced by a garbage pointer value. YUI centered all menu labels
+ * off-screen and the real window appeared as a blank white screen. */
+import js.browser { _dom_attach_size }
+import data.fmap { fmap_new }
+import lang.jsrt { _js_set }
+
+let n = cons("$o", fmap_new(0))
+let _ = _js_set(n, "$tag", "div")
+let _ = _js_set(n, "id", "app")
+let sz = _dom_attach_size(n)
+let w = nth(sz, 0)
+let h = nth(sz, 1)
+if w == 1024 and h == 768 then 42 else 0

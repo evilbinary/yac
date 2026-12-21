@@ -98,7 +98,7 @@ PATH=/mingw64/bin:$PATH gdb -batch -ex 'set breakpoint pending on' \
 必须把这些 DLL 和资源一起打包。仓库自带打包脚本：
 
 ```bash
-python3 tools/package_win64.py   --exe build/test_tmp/main_tetris_new134.exe   --out build/dist/yac-tetris-win64   --exe-name tetris.exe   --mingw-bin E:/soft/msys2/mingw64/bin
+python3 tools/package_win64.py   --exe build/test_tmp/main_tetris_new135.exe   --out build/dist/yac-tetris-win64   --exe-name tetris.exe   --mingw-bin E:/soft/msys2/mingw64/bin
 ```
 
 产物布局（保持整目录一起复制；`tetris.exe` 可从任意 cwd/快捷方式启动）：
