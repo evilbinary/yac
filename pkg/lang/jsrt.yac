@@ -3147,8 +3147,12 @@ let _js_ctor_proto(c) =
       if pne(t, _js_o_tag) then _js_ctor_lookup(c)
       else fmap_get(cget1(c), "prototype")
 let _js_construct_fin(o, r) =
+  /* A JS constructor ignores primitive returns and keeps the fresh `this`.
+   * `undefined`/`null`/booleans are sentinel `$o` objects in this runtime, so
+   * identity-exclude them before treating a `$o` return as a real object. */
   if ieq(kind(r), 2) then
-    (if cget0(r) == "$o" then r else o)
+    (if cget0(r) == "$o" and pne(r, _js_undefv) and pne(r, _js_nullv)
+        and pne(r, _js_true) and pne(r, _js_false) then r else o)
   else o
 let _js_construct(c, args) =
   let ctor = _js_ctorfn2(c) in

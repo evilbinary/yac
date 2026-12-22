@@ -18,13 +18,13 @@
  *   - timers/rAF never fire (no scheduler in the js runtime yet). */
 
 package js.browser
-export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0,
-  _js_st_store0, _js_st_xhrC, _js_st_wsC, _js_st_ctxC, _js_st_audioC, _js_st_noop,
+export _js_st_win0, _js_st_doc0, _js_st_nav0, _js_st_loc0, _js_st_perf0, _js_st_intl0,
+  _js_st_store0, _js_st_xhrC, _js_st_wsC, _js_st_ctxC, _js_st_audioC, _js_st_noop, _js_st_gcs,
   _js_st_false, _js_st_empty, _js_st_id, _js_st_spin,
   _js_st_raf, _js_st_caf, _js_st_timeout, _js_st_interval, _js_st_clear_timeout, _js_st_run_timers, _js_st_canvasC, _js_st_ctx2dC, _js_st_imageC,
   _js_st_imagedataC, _js_st_parserC, _js_st_workerC, _js_st_messageChannelC, _js_st_urlC, _js_st_cib, js_browser_stub, js_browser_boot,
   js_browser_canvas, js_browser_listener_count, js_browser_sync_pixi, js_browser_dispatch_test, js_browser_catchup_ticks, js_browser_catchup_plan,
-  _dom_assets, _dom_json, _browser_image_path, _dom_attach_size
+  _dom_assets, _dom_json, _browser_image_path, _dom_attach_size, _dom_node
 import data.fmap { fmap_new, fmap_get, fmap_get_h, fmap_put, fmap_put_acc }
 import fs.io { write_file, exists }
 import gui.yui { yui_bridge_open, yui_bridge_open_default, yui_bridge_boot, yui_bridge_create, yui_bridge_del, yui_bridge_put_text, yui_bridge_pump, yui_bridge_tick_quit, yui_sym2, yui_ticks, yui_canvas_new, yui_canvas_resize, yui_canvas_free, yui_canvas_clear, yui_canvas_clear_rect, yui_canvas_fill_rect, yui_canvas_line, yui_canvas_text, yui_canvas_measure, yui_canvas_image, yui_canvas_size, yui_canvas_set_draw, yui_canvas_draw_canvas, yui_canvas_present, yui_canvas_snapshot, yui_click_is, yui_click_set, yui_key_poll, yui_key_set, yui_key_pop, yui_key_pop_type, yui_screenshot, yui_window_size, yui_update }
@@ -77,8 +77,9 @@ let js_browser_stub(nm) =
   else if nm == "setTimeout" then "_js_st_timeout"
   else if nm == "setInterval" then "_js_st_interval"
   else if nm == "clearTimeout" or nm == "clearInterval" then "_js_st_clear_timeout"
+  else if nm == "getComputedStyle" then "_js_st_gcs"
   else if nm == "fetch"
-    or nm == "alert" or nm == "getComputedStyle" or nm == "matchMedia" then "_js_st_noop"
+    or nm == "alert" or nm == "matchMedia" then "_js_st_noop"
   else if nm == "requestAnimationFrame" then "_js_st_raf"
   else if nm == "cancelAnimationFrame" then "_js_st_caf"
   else if nm == "HTMLCanvasElement" or nm == "OffscreenCanvas" then "_js_st_canvasC"
@@ -88,6 +89,7 @@ let js_browser_stub(nm) =
   else if nm == "DOMParser" then "_js_st_parserC"
   else if nm == "Worker" then "_js_st_workerC"
   else if nm == "MessageChannel" then "_js_st_messageChannelC"
+  else if nm == "Intl" then "_js_st_intl0"
   else if nm == "URL" then "_js_st_urlC"
   else if nm == "createImageBitmap" then "_js_st_cib"
   else if nm == "confirm" then "_js_st_false"
@@ -104,6 +106,34 @@ let _dom_hooks = cons("$o", fmap_new(0))
 let _dom_hook(nm) = fmap_get(_omap(_dom_hooks), nm)
 
 let _js_st_noop(...a) = 0
+/* Minimal computed-style object. Base UI/Floating UI call
+ * ownerWindow(node).getComputedStyle(node) and inspect overflow/position/scroll
+ * margins. Returning a real object avoids reading properties of 0/undefined. */
+let _js_st_css0 = cons("$o", fmap_new(0))
+let _ = fmap_put(_omap(_js_st_css0), "getPropertyValue", fun(_k) -> "")
+let _ = fmap_put(_omap(_js_st_css0), "getPropertyPriority", fun(_k) -> "")
+let _ = fmap_put(_omap(_js_st_css0), "display", "block")
+let _ = fmap_put(_omap(_js_st_css0), "visibility", "visible")
+let _ = fmap_put(_omap(_js_st_css0), "position", "static")
+let _ = fmap_put(_omap(_js_st_css0), "overflow", "visible")
+let _ = fmap_put(_omap(_js_st_css0), "overflowX", "visible")
+let _ = fmap_put(_omap(_js_st_css0), "overflowY", "visible")
+let _ = fmap_put(_omap(_js_st_css0), "scrollMarginTop", "0px")
+let _ = fmap_put(_omap(_js_st_css0), "scrollMarginRight", "0px")
+let _ = fmap_put(_omap(_js_st_css0), "scrollMarginBottom", "0px")
+let _ = fmap_put(_omap(_js_st_css0), "scrollMarginLeft", "0px")
+let _ = fmap_put(_omap(_js_st_css0), "scrollPaddingTop", "0px")
+let _ = fmap_put(_omap(_js_st_css0), "scrollPaddingRight", "0px")
+let _ = fmap_put(_omap(_js_st_css0), "scrollPaddingBottom", "0px")
+let _ = fmap_put(_omap(_js_st_css0), "scrollPaddingLeft", "0px")
+let _ = fmap_put(_omap(_js_st_css0), "transform", "none")
+let _ = fmap_put(_omap(_js_st_css0), "willChange", "auto")
+let _ = fmap_put(_omap(_js_st_css0), "contain", "none")
+let _ = fmap_put(_omap(_js_st_css0), "filter", "none")
+let _ = fmap_put(_omap(_js_st_css0), "backdropFilter", "none")
+let _ = fmap_put(_omap(_js_st_css0), "direction", "ltr")
+let _ = fmap_put(_omap(_js_st_css0), "writingMode", "horizontal-tb")
+let _js_st_gcs(_el, ...a) = _js_st_css0
 let _js_st_false(...a) = false
 let _js_st_empty(...a) = ""
 let _js_st_id(x) = x
@@ -733,6 +763,23 @@ let _js_st_ctxC(...a) = _js_st_ctx0
 let _js_st_xhrC(...a) = _js_st_xhr_make(0)
 let _js_st_audioC(...a) = _js_st_elem0
 
+/* Minimal Intl host object. Radix/Base-UI sliders call
+ * `new Intl.NumberFormat(locale, options).format(value)`; without this the
+ * global box was 0, `new` produced a `$unk` sentinel and `.format` failed. */
+let _js_st_number_fmt(_locale, _opts) =
+  let o = cons("$o", fmap_new(0)) in
+  let _ = fmap_put(_omap(o), "format", fun(v) -> _js_str(v)) in
+  let _ = fmap_put(_omap(o), "formatToParts", fun(v) ->
+    (let p = cons("$o", fmap_new(0)) in
+     (let _ = fmap_put(_omap(p), "type", "integer") in
+      (let _ = fmap_put(_omap(p), "value", _js_str(v)) in [p])))) in
+  let _ = fmap_put(_omap(o), "resolvedOptions", fun(_) ->
+    cons("$o", fmap_new(0))) in
+  o
+let _js_st_intl0 = cons("$o", fmap_new(0))
+let _ = fmap_put(_omap(_js_st_intl0), "NumberFormat",
+  fun(locale, opts) -> _js_st_number_fmt(locale, opts))
+
 /* window: host singletons as members + timer/constructor aliases. */
 let _js_st_win0 = cons("$o", fmap_new(0))
 let _ = fmap_put(_omap(_js_st_win0), "document", _js_st_doc0)
@@ -758,6 +805,7 @@ let _ = fmap_put(_omap(_js_st_win0), "Math", _js_tagobj("Math"))
 let _ = fmap_put(_omap(_js_st_win0), "JSON", _js_tagobj("JSON"))
 let _ = fmap_put(_omap(_js_st_win0), "Reflect", _js_tagobj("Reflect"))
 let _ = fmap_put(_omap(_js_st_win0), "Atomics", _js_tagobj("Atomics"))
+let _ = fmap_put(_omap(_js_st_win0), "Intl", _js_st_intl0)
 /* Pixi's CanvasSource.test reads `globalThis.HTMLCanvasElement`; the bare
  * identifier stub table alone is not enough. */
 let _ = fmap_put(_omap(_js_st_win0), "HTMLCanvasElement", _js_st_canvasC)
@@ -768,6 +816,7 @@ let _ = fmap_put(_omap(_js_st_win0), "HTMLImageElement", _js_st_imageC)
 let _ = fmap_put(_omap(_js_st_win0), "ImageData", _js_st_imagedataC)
 let _ = fmap_put(_omap(_js_st_win0), "addEventListener", _js_st_noop)
 let _ = fmap_put(_omap(_js_st_win0), "removeEventListener", _js_st_noop)
+let _ = fmap_put(_omap(_js_st_win0), "getComputedStyle", _js_st_gcs)
 let _ = fmap_put(_omap(_js_st_win0), "innerWidth", 1024)
 let _ = fmap_put(_omap(_js_st_win0), "innerHeight", 768)
 let _ = fmap_put(_omap(_js_st_win0), "devicePixelRatio", 1)
@@ -1433,6 +1482,10 @@ let _dom_set_text(o, v) =
         (let _ = if _dom_ok(0) and id != 0 and fmap_get(f, "$ylayer") == 1 then yui_bridge_put_text(id, _dom_textval(v)) else 0 in
          (let _ = _dom_pump(0) in 0))))))
 
+let _dom_root_of(o) =
+  let r = box_get(_dom_rootnode) in
+  if r == 0 then o else r
+
 let _dom_node(tag, id) =
   let _ = if env_get("YAC_DEBUG_DOM") != 0 then print(str_cat("NODE ", tag)) else 0 in
   let o = cons("$o", fmap_new(0)) in
@@ -1452,6 +1505,13 @@ let _dom_node(tag, id) =
   let _ = fmap_put(_omap(o), "tagName", tag) in
   let _ = fmap_put(_omap(o), "namespaceURI", "http://www.w3.org/1999/xhtml") in
   let _ = fmap_put(_omap(o), "ownerDocument", if tag == "#document" then o else box_get(_dom_rootnode)) in
+  /* React's input value tracker probes `node.constructor.prototype` via
+   * Object.getOwnPropertyDescriptor. DOM nodes need a constructor with a
+   * prototype object; without it `.prototype` reads through undefined and
+   * throws "Cannot read properties of null or undefined". */
+  let ctor = cons("$o", fmap_new(0)) in
+  let _ = fmap_put(_omap(ctor), "prototype", cons("$o", fmap_new(0))) in
+  let _ = fmap_put(_omap(o), "constructor", ctor) in
   let st = cons("$o", fmap_new(0)) in
   let _ = fmap_put(_omap(st), "setProperty", fun(k, v) -> (let _ = fmap_put(_omap(st), k, v) in 0)) in
   let _ = fmap_put(_omap(st), "removeProperty", fun(k) -> (let _ = fmap_put(_omap(st), k, "") in 0)) in
@@ -1461,6 +1521,9 @@ let _dom_node(tag, id) =
   let _ = fmap_put_acc(_omap(o), "childNodes", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$kids"), _js_st_noop]) in
   let _ = fmap_put_acc(_omap(o), "children", ["$acc",
+    fun(_) -> fmap_get(_omap(o), "$kids"), _js_st_noop]) in
+  /* React's select updater reads `node.options.length` and indexes options. */
+  let _ = fmap_put_acc(_omap(o), "options", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$kids"), _js_st_noop]) in
   let _ = fmap_put_acc(_omap(o), "parentNode", ["$acc",
     fun(_) -> fmap_get(_omap(o), "$parent"),
@@ -1506,8 +1569,31 @@ let _dom_node(tag, id) =
         (let _ = _dom_detach(p, o) in
          (let _ = fmap_put(_omap(o), "$parent", 0) in 0)))))) in
   let _ = fmap_put(_omap(o), "setAttribute", fun(k, v) -> (let _ = fmap_put(_omap(o), k, v) in 0)) in
+  let _ = fmap_put(_omap(o), "setAttributeNS", fun(_ns, k, v) -> (let _ = fmap_put(_omap(o), k, v) in 0)) in
   let _ = fmap_put(_omap(o), "getAttribute", fun(k) -> fmap_get(_omap(o), k)) in
+  let _ = fmap_put(_omap(o), "getAttributeNS", fun(_ns, k) -> fmap_get(_omap(o), k)) in
+  let _ = fmap_put(_omap(o), "removeAttribute", fun(k) -> (let _ = fmap_put(_omap(o), k, 0) in 0)) in
+  let _ = fmap_put(_omap(o), "removeAttributeNS", fun(_ns, k) -> (let _ = fmap_put(_omap(o), k, 0) in 0)) in
+  let _ = fmap_put(_omap(o), "hasAttribute", fun(k) -> (let v = fmap_get(_omap(o), k) in if v == 0 then false else true)) in
+  let _ = fmap_put(_omap(o), "hasAttributeNS", fun(_ns, k) -> (let v = fmap_get(_omap(o), k) in if v == 0 then false else true)) in
+  let _ = fmap_put(_omap(o), "toggleAttribute", fun(k, force) ->
+    (let has = (let v = fmap_get(_omap(o), k) in if v == 0 then false else true) in
+     if force then (let _ = fmap_put(_omap(o), k, "") in true)
+     else if has then (let _ = fmap_put(_omap(o), k, 0) in false)
+     else (let _ = fmap_put(_omap(o), k, "") in true))) in
+  let _ = fmap_put(_omap(o), "getAttributeNode", fun(_k) -> 0) in
+  let _ = fmap_put(_omap(o), "getAttributeNodeNS", fun(_ns, _k) -> 0) in
+  let _ = fmap_put(_omap(o), "setAttributeNode", fun(_a) -> 0) in
+  let _ = fmap_put(_omap(o), "removeAttributeNode", fun(_a) -> 0) in
   let _ = fmap_put(_omap(o), "contains", fun(c) -> _dom_contains(o, c)) in
+  let _ = fmap_put(_omap(o), "matches", fun(_s) -> false) in
+  let _ = fmap_put(_omap(o), "closest", fun(_s) -> 0) in
+  let _ = fmap_put(_omap(o), "getRootNode", fun(...a) -> _dom_root_of(o)) in
+  let _ = fmap_put_acc(_omap(o), "isConnected", ["$acc",
+    fun(_) -> fmap_get(_omap(_dom_root_of(o)), "$tag") == "#document", _js_st_noop]) in
+  let _ = fmap_put(_omap(o), "focus", _js_st_noop) in
+  let _ = fmap_put(_omap(o), "blur", _js_st_noop) in
+  let _ = fmap_put(_omap(o), "click", _js_st_noop) in
   let _ = fmap_put(_omap(o), "canPlayType", fun(...a) -> "probably") in
   let _ = fmap_put(_omap(o), "play", _js_st_noop) in
   let _ = fmap_put(_omap(o), "pause", _js_st_noop) in

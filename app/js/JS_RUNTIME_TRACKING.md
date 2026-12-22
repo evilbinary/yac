@@ -2457,3 +2457,61 @@ scene-state；首帧照样渲染，但之后永远不再推进。
 
 - 新增 `tools/build_win64.py` 与 `make dist-win64`：自动重建 `app/js/js.exe`、把未改动的 `main.js` 翻译成 `build/test_tmp/main_opt26.yac`、编译 app exe，并调用 `tools/package_win64.py` 递归解析 PE 导入表收集全部 MinGW/SDL DLL（39 个）+ `app/js`/yui assets，输出 `build/dist/yac-tetris-win64/` 和 `.zip`。`package_win64.py` 的 MinGW 目录也可自动探测。
 - 验证 `make dist-win64` 全流程成功；生成的便携包在干净 PATH + 临时 cwd 下菜单截图正常（nonwhite=1519）。
+
+##### 2026-12-23 追加：选项→游戏设置滑块崩溃修复（new148）
+
+- **问题**：进入 `选项` → `游戏` 设置页时依次报
+  `obj.format<> is not a function (receiver kind=2, keys=1, first=$unk)`、
+  `f is not a function`、`obj.removeAttribute<d> is not a function`，补掉这些后
+  在生成 `<input>` 后栈溢出（RC=127，递归 `_w226846` 走 fiber `.return`）且根节点被清空。
+
+##### A 类：翻译器/运行时语义
+
+- **声明初始化异常漏传播**（`pkg/lang/js.yac`）：`js_emit_stmts` 对 `let/const/var`
+  声明直接内联后续语句 `cont`，没有像普通语句那样插入 `_js_exc`/return/break 守卫。
+  设置页 `completeWork` 调用在 `do...while` 中抛错后，下一句仍用失败的初值 0 继续执行，
+  异常盒残留并让 React 错误路径拿到 0 作为 fiber，最终 `t = t.return` 得到 0 无限递归。
+  修复：在 `go` 中加入 `dguard`，所有声明（含未装箱分支和类初始化）在初始化表达式后
+  统一检查 `_js_exc`/`_retf`/循环状态码。回归：`tests/pkg/lang_js.yac`
+  `decl_throw_guard`（`var t = g()` 抛错后 `out.push(1)` 不得执行）。
+- **无 return / 空 return 返回数值 0**（`pkg/lang/js.yac`）：空 `return;` 被解析成
+  `["null"]`，无显式 return 的函数体以 `"0"` 为 continuation，导致普通回调返回
+  整数 0 而不是 JS `undefined` 哨兵。React effect 的 `create()` 返回 0，被
+  `void 0 !== destroy` 判为可调用函数，触发 `error: ka is not a function`。
+  修复：空 return 解析为 `["undef"]`；`js_func_body` 的 body continuation 改为
+  `_js_undefv`。回归：`return_undefined`。
+- **构造器返回哨兵对象**（`pkg/lang/jsrt.yac`）：`_js_construct_fin` 把所有 `$o`
+  返回值当成对象返回，但 `_js_undefv/_js_nullv/_js_true/_js_false` 都是 `$o` 哨兵；
+  构造器隐式返回 `undefined` 时 `new` 返回哨兵而不是新实例（`goog.math.Long` 的
+  `.Tc` 读取随即空对象崩溃）。修复：按身份排除这 4 个哨兵。回归：
+  `ctor_sentinel_return`。
+- **类声明词法作用域**（`pkg/lang/js.yac`）：函数体内后置 `class` 声明收集进
+  lexical 声明表，前面的函数声明可见同一 box；类 emitter 复用该 box，不再生成
+  不可见新 box。回归：`class_scope_earlier_fn`。
+
+##### B 类：对象/浏览器 stub 完整性
+
+- **Intl.NumberFormat**（`app/js/browser.yac`）：新增 `_js_st_intl0` 暴露给裸全局
+  `Intl` 与 `window.Intl`，`NumberFormat().format/formatToParts/resolvedOptions`
+  返回基础实现；修复 Base UI Slider 的 `new Intl.NumberFormat(...).format(...)`。
+- **DOM 节点属性/方法**（`app/js/browser.yac`）：节点补 `removeAttribute/NS`、
+  `hasAttribute/NS`、`toggleAttribute`、attribute-node no-op、`matches/closest`、
+  `focus/blur/click`、`constructor.prototype`、`getRootNode`、`isConnected`、
+  `options`（select 选项集合）；`window`/裸全局补 `getComputedStyle` 返回带
+  `display/position/overflow/scrollMargin*/getPropertyValue` 的样式 stub。修复
+  React input value tracker 的 `node.constructor.prototype`、`removeAttribute`、
+  select updater 的 `node.options.length`、Base UI 的 `getRootNode()/getComputedStyle`。
+  回归：新增 `tests/app/settings_stubs.yac` 并注册到 `tests/run.yac`。
+
+##### 验证
+
+- `new148` 在 `YUI_HEADLESS=1` 下走 `选项→游戏` 设置页流程退出 RC=0；日志
+  `build/test_tmp/game_settings_new148.log` 无 `error:`/`NULL-READ`/`UNCAUGHT`，
+  DOM 树完整挂载：`div#app` 下包含 `h1`、3 个 slider
+  （`output`/`input/thumb/track`）、`select` 与 11 个 `option`、底部提示按钮。
+- `PATH="/e/soft/msys2/mingw64/bin:$PATH" make test-app`：10/10 PASS（含新增
+  `settings_stubs`；不加 MSYS2 PATH 时 YUI 测试因缺少 SDL2 DLL 依赖失败，属环境问题）。
+- `tests/pkg/lang_js.yac` 新检查经 `app/js/js.exe --run` 逐项验证输出：
+  `1:boom`、`true undefined true true`、`1 2 3 4 5`、`7`；
+  `tests/pkg/lang_js.yac` 可独立编译通过（host `make test-pkg lang_js` 仍受已知
+  Windows `--repl` 等待 stdin/超时影响）。

@@ -1,0 +1,40 @@
+/* Settings-slider browser stub regression:
+ * - React's input value tracker reads node.constructor.prototype;
+ * - Base UI reads select.options and node.getRootNode()/isConnected;
+ * - Floating UI calls ownerWindow(node).getComputedStyle(node);
+ * - Intl.NumberFormat().format() is used by the slider value label. */
+import js.browser { _dom_node, _js_st_intl0, _js_st_win0 }
+import lang.jsrt { _js_get }
+
+let node = _dom_node("div", 9001)
+let gr = _js_get(node, "getRootNode")
+let root = gr()
+let ctor = _js_get(node, "constructor")
+let proto = _js_get(ctor, "prototype")
+let ra = _js_get(node, "removeAttribute")
+let sa = _js_get(node, "setAttribute")
+let ga = _js_get(node, "getAttribute")
+let _ = sa("data-x", "7")
+let sv = ga("data-x")
+let _ = ra("data-x")
+let rv = ga("data-x")
+let opts = _js_get(node, "options")
+let okdom =
+  kind(gr) == 6 and kind(root) == 2 and kind(ctor) == 2 and kind(proto) == 2
+  and kind(ra) == 6 and sv == "7" and rv == 0 and len(opts) == 0
+
+let nfCtor = _js_get(_js_st_intl0, "NumberFormat")
+let nf = nfCtor("en-US", 0)
+let fmt = _js_get(nf, "format")
+let s = fmt(1234)
+let parts = _js_get(nf, "formatToParts")(1234)
+let okintl = kind(nfCtor) == 6 and kind(fmt) == 6 and s == "1234" and len(parts) == 1
+
+let gcs = _js_get(_js_st_win0, "getComputedStyle")
+let st = gcs(node)
+let disp = _js_get(st, "display")
+let gpv = _js_get(st, "getPropertyValue")
+let okcss =
+  kind(gcs) == 6 and kind(st) == 2 and disp == "block" and gpv("display") == ""
+
+if okdom and okintl and okcss then 42 else 0

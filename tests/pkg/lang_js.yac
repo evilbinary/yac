@@ -892,3 +892,15 @@ let _ = check("object_fmap_grow", "let o={}; for(let i=0;i<20;i++) o[\"k\"+i]=i*
  * semantics and invalidate the prototype lookup caches on mutation. */
 let _ = check("null_undefined_prop_access", "let s=''; try { let x=null; x.foo; s+='a'; } catch(e){ s+='T'; } try { let y; y.foo=1; s+='b'; } catch(e){ s+='S'; } console.log(s, ({}).missing === undefined, !![], !!{});", "TS true true true")
 let _ = check("proto_cache_mutation", "function A(){} A.prototype.x=1; let a=new A(); console.log(a.x,a.y); A.prototype.y=2; console.log(a.y); A.prototype.x=3; console.log(a.x); delete A.prototype.x; console.log(a.x,a.y); Object.defineProperty(A.prototype,'g',{get:function(){return 7;}}); console.log(a.g); Object.defineProperty(A.prototype,'g',{value:9}); console.log(a.g,a.y);", "1 undefined\n2\n3\nundefined 2\n7\n9 2")
+/* Regression: a declaration initializer that throws must stop the rest of
+ * the enclosing loop/try statement list instead of continuing with 0. React's
+ * completeWork call inside a do-while used to leak the pending exception. */
+let _ = check("decl_throw_guard", "function g(){ throw new Error('boom'); } function h(){ var out=[0]; var i=0; try { do { if(i===0){ i++; continue; } var t=g(); out.push(1); i++; } while(i<2); } catch(e) { return out.length + ':' + e.message; } return 'after:' + out.length; } console.log(h());", "1:boom")
+/* Regression: functions with no return and `return;` yield the undefined
+ * sentinel, not numeric 0; constructors returning undefined/null/false still
+ * return the fresh instance. */
+let _ = check("return_undefined", "function f(){} function g(){ return; } console.log(f() === undefined, typeof f(), g() === undefined, void 0 === f());", "true undefined true true")
+let _ = check("ctor_sentinel_return", "function A(){ this.x=1; } function B(){ this.x=2; return null; } function C(){ this.x=3; return undefined; } function D(){ this.x=4; return false; } class E { constructor(){ this.x=5; } } console.log(new A().x, new B().x, new C().x, new D().x, new E().x);", "1 2 3 4 5")
+/* Regression: a class declared later in the same function body must be
+ * visible to an earlier function declaration (useAnimationFrame -> c.create). */
+let _ = check("class_scope_earlier_fn", "function make(){ return c.create(); } class c {} c.create=function(){ return 7; }; console.log(make());", "7")
